@@ -1,6 +1,6 @@
 # Retrobit Privacy Policy / Gizlilik Politikası
 
-**Effective date / Yürürlük tarihi: 16 November 2026 / 16 Kasım 2026**
+**Effective date / Yürürlük tarihi: 26 November 2026 / 26 Kasım 2026**
 
 ## English
 
@@ -8,32 +8,40 @@ Retrobit is an Android application that organizes and runs game files selected b
 
 ### Data stored on the device
 
-Retrobit stores imported game files, library records, game metadata, playtime, save files, save-state images, settings, and access permissions granted through the Android system picker on the user's device. User-created save backups are written to the device's Downloads area only when the user requests a backup.
+Retrobit stores imported game files, library records, game metadata, playtime, save files, save-state images, settings, controller mappings and device descriptors, and access permissions granted through the Android system picker on the user's device. If the user enters an optional Supporter Pack display name, that name is also stored locally. User-created save backups are written to the device's Downloads area only when the user requests a backup.
 
-Retrobit does not operate a developer server for these records and does not upload ROMs, save files, library records, or settings. Android cloud backup and device-to-device transfer are disabled for the app's private data.
+Retrobit does not operate a developer server for these records and does not upload ROM contents, save contents, the complete library database or settings. Android cloud backup and device-to-device transfer are disabled for the app's private data.
 
 ### Network requests and third-party services
 
-Retrobit can make the following encrypted HTTPS requests:
+Retrobit makes network requests for game metadata and cover images. These lookups can run automatically when opening the library or after importing games; they are not limited to an explicit search action. Individual game titles, ROM-derived filenames, system names and paths derived from them are transmitted for these lookups, but the complete library database, ROM contents and save contents are not uploaded.
 
-- Game and system names may be sent to Wikipedia and Wikidata to retrieve optional game descriptions and metadata.
-- Cover image paths derived from game and system names may be requested from the libretro-thumbnails project hosted by GitHub. Wikipedia images may be used as a fallback.
-- Optional Supporter Pack purchases are processed by Google Play Billing. Google processes purchase and payment information under its own terms and privacy policy. Retrobit stores only the local entitlement state needed to unlock purchased features.
-- If the user chooses the external RetroArch option in Settings, Android opens its Google Play store listing. Retrobit does not install it directly.
+- Game and system names may be sent over HTTPS to Wikipedia and Wikidata to retrieve game descriptions and metadata. Wikipedia images may also be requested from Wikimedia image servers.
+- Cover image paths derived from game and system names may be requested over HTTPS from the libretro-thumbnails project hosted by GitHub.
+- Opening the web cover picker starts a Bing image search using the game title and a box-art suffix. Searches submitted in that picker send the entered query to Microsoft Bing. Result previews and the selected cover are loaded from third-party image hosts identified by the search results, so those hosts also receive image requests and connection information. Results can reference HTTP or HTTPS addresses; Android network-security restrictions apply.
+- When the user explicitly downloads a cheat pack, Retrobit requests the libretro-database index and selected cheat file from GitHub. The selected request path can identify the game or cheat pack. ROM-name matching is performed locally.
+- Optional Supporter Pack purchases are processed by Google Play Billing. On app startup, Retrobit automatically queries the `supporter_pack` product and existing Google Play purchases to determine price and restore entitlement; this does not start a payment. Google receives purchase information such as the product identifier, purchase token and order information, and processes payment information under its own terms and privacy policy. Retrobit uses the purchase response for local entitlement and acknowledgement; it stores the local entitlement state and purchase source, not payment card or bank details. Formatted price text is kept only in memory for display.
+- When the user chooses PhonePad, the phone can act as a Bluetooth HID gamepad for a paired host selected by the user. Button, axis and connection reports are sent to that host in real time and are not stored by Retrobit. A separate Bluetooth connection can send console and controller-layout identifiers, such as `gg`, `sms` or `gbc`, to the paired host. Device names and pairing information are handled by Android and may remain in the Android system pairing database.
+- If the user launches a game in a supported external emulator, Retrobit grants that emulator temporary read access to the selected game file and sends its URI, MIME type and, for RetroArch, its absolute file path. The external emulator can therefore read the selected game file; its own privacy practices apply. If the user chooses the external RetroArch option in Settings, Android opens its Google Play store listing; Retrobit does not install it directly.
+- If the user shares a generated Showcase collage, Android sends that image to the app or contact selected in the system share sheet. A user-selected personal photo used as a custom cover can be included in that collage.
 
-These providers may receive ordinary connection information such as the device's IP address and request metadata. Retrobit does not send the user's name, email address, account credentials, ROM contents, or save contents in these requests.
+These providers may receive ordinary connection information such as the device's IP address, user agent and request metadata, in addition to the game titles, system names or search queries described above. Their retention and processing are governed by their own policies; Retrobit cannot promise that third-party processing is ephemeral. Do not enter personal or confidential information in a cover search. Retrobit does not otherwise send the user's name, email address, account credentials, ROM contents or save contents in these requests.
 
 ### Accounts, advertising, and analytics
 
-Retrobit does not create user accounts and contains no advertising, behavioral analytics, tracking, or crash-reporting SDK. It does not use an advertising identifier.
+Retrobit does not create user accounts, display advertisements or add its own behavioral analytics. It does not request an advertising identifier. Google Play Billing is a third-party SDK and its processing is subject to Google's policies.
 
 ### Permissions
 
-Retrobit uses internet and network-state access for the optional services described above. On older Android versions, limited storage permissions may be used to import user-selected files. Current Android versions use the system file picker. The Google Play version does not request all-files access.
+Retrobit uses internet and network-state access for the services described above, including automatic metadata and cover lookups. On older Android versions, limited storage permissions may be used to import user-selected files. Current Android versions use the system file picker. The Google Play version does not request all-files access.
 
 ### Retention and deletion
 
-Data stored by Retrobit remains on the device until the user removes it through the app, Android application settings, or by uninstalling the app. Files intentionally exported to Downloads, and source game files outside Retrobit's private storage, are controlled separately by the user and may remain after uninstalling.
+Library records, settings, controller mappings, downloaded cheat packs, custom covers and the Supporter Pack entitlement have no automatic expiration and remain until the user removes them or clears the app's data. Successful metadata entries have a logical retention period of up to 30 days with a 512-record cache limit; cheat indexes have a logical retention period of up to 30 days. Expired entries can remain physically in the cache until a later successful write or cache cleanup. The image disk cache is limited to 10–250 MB depending on available storage. Temporary import files older than six hours are removed on a later app start.
+
+Removing a game from the library removes its library record but does not delete its imported ROM or save files. The in-app cover-cache control clears cached images, not custom covers, metadata, cheat packs, ROMs or saves. Files intentionally exported to Downloads, and source game files outside Retrobit's private storage, are controlled separately by the user and may remain after uninstalling.
+
+Some bundled emulator cores contain optional achievement, reporting or local-network code. Retrobit's normal player flow does not enable or expose those features. If such a feature is enabled by a supported configuration, the selected service or network peer may receive the relevant emulated game or connection data.
 
 Because Retrobit has no user accounts or developer server, there is no remote account data to delete.
 
@@ -57,32 +65,40 @@ Retrobit, kullanıcının seçtiği oyun dosyalarını düzenleyen ve çalışt�
 
 ### Cihazda saklanan veriler
 
-Retrobit; içe aktarılan oyun dosyalarını, kütüphane kayıtlarını, oyun üst verilerini, oynama süresini, kayıt dosyalarını, durum kaydı görsellerini, ayarları ve Android sistem dosya seçicisi aracılığıyla verilen erişim izinlerini kullanıcının cihazında saklar. Kullanıcının oluşturduğu kayıt yedekleri, yalnızca kullanıcı yedekleme istediğinde cihazın İndirilenler alanına yazılır.
+Retrobit; içe aktarılan oyun dosyalarını, kütüphane kayıtlarını, oyun üst verilerini, oynama süresini, kayıt dosyalarını, durum kaydı görsellerini, ayarları, kontrolör eşlemelerini ve cihaz tanımlayıcılarını ve Android sistem dosya seçicisi aracılığıyla verilen erişim izinlerini kullanıcının cihazında saklar. Kullanıcı isteğe bağlı bir Destekçi Paketi görünen adı girdiyse bu ad da yerel olarak saklanır. Kullanıcının oluşturduğu kayıt yedekleri, yalnızca kullanıcı yedekleme istediğinde cihazın İndirilenler alanına yazılır.
 
-Retrobit bu kayıtlar için bir geliştirici sunucusu işletmez; ROM'ları, kayıt dosyalarını, kütüphane kayıtlarını veya ayarları yüklemez. Uygulamanın özel verileri için Android bulut yedekleme ve cihazdan cihaza aktarım kapalıdır.
+Retrobit bu kayıtlar için bir geliştirici sunucusu işletmez; ROM içeriğini, kayıt içeriğini, kütüphane veritabanının tamamını veya ayarları yüklemez. Uygulamanın özel verileri için Android bulut yedekleme ve cihazdan cihaza aktarım kapalıdır.
 
 ### Ağ istekleri ve üçüncü taraf hizmetleri
 
-Retrobit aşağıdaki şifreli HTTPS isteklerini yapabilir:
+Retrobit, oyun üst verileri ve kapak görselleri için ağ istekleri yapar. Bu sorgular kütüphane açılırken veya oyunlar içe aktarıldıktan sonra otomatik çalışabilir; yalnızca açık bir arama eylemiyle sınırlı değildir. Sorgularda tekil oyun adları, ROM adından türetilen dosya adları, sistem adları ve bunlardan türetilen yollar gönderilir; kütüphane veritabanının tamamı, ROM içeriği ve kayıt içeriği yüklenmez.
 
-- İsteğe bağlı oyun açıklamalarını ve üst verilerini almak için oyun ve sistem adları Wikipedia ve Wikidata'ya gönderilebilir.
-- Oyun ve sistem adlarından türetilen kapak görseli yolları, GitHub üzerinde barındırılan libretro-thumbnails projesinden istenebilir. Wikipedia görselleri yedek kaynak olarak kullanılabilir.
-- İsteğe bağlı Destekçi Paketi satın alımları Google Play Billing tarafından işlenir. Google, satın alma ve ödeme bilgilerini kendi koşulları ve gizlilik politikası kapsamında işler. Retrobit yalnızca satın alınan özellikleri açmak için gereken yerel hak durumunu saklar.
-- Kullanıcı Ayarlar'daki harici RetroArch seçeneğini seçerse Android, uygulamanın Google Play mağaza sayfasını açar. Retrobit bu uygulamayı doğrudan kurmaz.
+- Oyun açıklamalarını ve üst verilerini almak için oyun ve sistem adları HTTPS üzerinden Wikipedia ve Wikidata'ya gönderilebilir. Wikipedia görselleri Wikimedia görsel sunucularından da istenebilir.
+- Oyun ve sistem adlarından türetilen kapak görseli yolları, HTTPS üzerinden GitHub'da barındırılan libretro-thumbnails projesinden istenebilir.
+- Web kapak seçicisini açmak, oyun adı ve kapak görseli ekiyle bir Bing görsel araması başlatır. Bu seçicide yapılan aramalar, girilen sorguyu Microsoft Bing'e gönderir. Sonuç önizlemeleri ve seçilen kapak, arama sonuçlarının işaret ettiği üçüncü taraf görsel sunucularından yüklenir; bu sunucular da görsel isteğini ve bağlantı bilgilerini alır. Sonuçlar HTTP veya HTTPS adreslerine başvurabilir; Android ağ güvenliği kısıtlamaları uygulanır.
+- Kullanıcı açıkça bir hile paketi indirdiğinde Retrobit, GitHub'dan libretro-database dizinini ve seçilen hile dosyasını ister. Seçilen istek yolu oyunu veya hile paketini belirleyebilir. ROM adıyla eşleştirme yerel olarak yapılır.
+- İsteğe bağlı Destekçi Paketi satın alımları Google Play Billing tarafından işlenir. Uygulama başlangıcında Retrobit, fiyatı ve mevcut hakkı belirlemek için `supporter_pack` ürününü ve Google Play satın alımlarını otomatik sorgular; bu sorgu ödeme başlatmaz. Google, ürün kimliği, satın alma belirteci ve sipariş bilgisi gibi satın alma verilerini alır; ödeme bilgilerini kendi koşulları ve gizlilik politikası kapsamında işler. Retrobit satın alma yanıtını yerel hak ve onay işlemi için kullanır; ödeme kartı veya banka bilgileri yerine yerel hak durumunu ve satın alma kaynağını saklar. Biçimlendirilmiş fiyat metni yalnızca ekranda göstermek için bellekte tutulur.
+- Kullanıcı PhonePad'i seçtiğinde telefon, kullanıcının seçtiği eşleşmiş ana cihaz için Bluetooth HID oyun kolu olarak çalışabilir. Düğme, eksen ve bağlantı raporları gerçek zamanlı olarak bu ana cihaza gönderilir ve Retrobit tarafından saklanmaz. Ayrı bir Bluetooth bağlantısı, eşleşmiş ana cihaza `gg`, `sms` veya `gbc` gibi konsol ve kontrolör düzeni tanımlayıcılarını gönderebilir. Cihaz adları ve eşleşme bilgileri Android tarafından yönetilir ve Android sistem eşleşme veritabanında kalabilir.
+- Kullanıcı bir oyunu desteklenen harici bir emülatörde açarsa Retrobit, bu emülatöre seçilen oyun dosyası için geçici okuma erişimi verir; URI, MIME türü ve RetroArch için dosyanın mutlak yolu gönderilir. Harici emülatör seçilen oyun dosyasını okuyabilir; kendi gizlilik uygulamaları geçerlidir. Kullanıcı Ayarlar'daki harici RetroArch seçeneğini seçerse Android, uygulamanın Google Play mağaza sayfasını açar; Retrobit bu uygulamayı doğrudan kurmaz.
+- Kullanıcı oluşturulan bir Vitrin kolajını paylaşırsa Android, bu görseli sistem paylaşım sayfasında seçilen uygulamaya veya kişiye gönderir. Özel kapak olarak kullanılan kullanıcı seçimi kişisel fotoğraf bu kolaja dahil edilebilir.
 
-Bu hizmet sağlayıcıları, cihazın IP adresi ve istek üst verileri gibi olağan bağlantı bilgilerini alabilir. Retrobit bu isteklerde kullanıcının adını, e-posta adresini, hesap bilgilerini, ROM içeriğini veya kayıt içeriğini göndermez.
+Bu hizmet sağlayıcıları, yukarıda belirtilen oyun/sistem adları ve arama sorgularının yanında cihazın IP adresi, kullanıcı aracısı ve istek üst verileri gibi olağan bağlantı bilgilerini alabilir. Saklama ve işleme süreleri kendi politikalarına bağlıdır; Retrobit üçüncü taraf işlemenin geçici olduğunu garanti edemez. Kapak aramasına kişisel veya gizli bilgi girmeyin. Retrobit bu sorgular dışında kullanıcının adını, e-posta adresini, hesap bilgilerini, ROM içeriğini veya kayıt içeriğini göndermez.
 
 ### Hesaplar, reklam ve analiz
 
-Retrobit kullanıcı hesabı oluşturmaz; reklam, davranış analizi, takip veya çökme raporlama SDK'sı içermez. Reklam kimliği kullanmaz.
+Retrobit kullanıcı hesabı oluşturmaz, reklam göstermez veya kendi davranış analizi sistemini eklemez. Reklam kimliği istemez. Google Play Billing üçüncü taraf SDK'sıdır ve işlemesi Google'ın politikalarına tabidir.
 
 ### İzinler
 
-Retrobit, yukarıda açıklanan isteğe bağlı hizmetler için internet ve ağ durumu erişimini kullanır. Eski Android sürümlerinde kullanıcı tarafından seçilen dosyaları içe aktarmak için sınırlı depolama izinleri kullanılabilir. Güncel Android sürümlerinde sistem dosya seçicisi kullanılır. Google Play sürümü tüm dosyalara erişim izni istemez.
+Retrobit, otomatik üst veri ve kapak sorguları dahil yukarıda açıklanan hizmetler için internet ve ağ durumu erişimini kullanır. Eski Android sürümlerinde kullanıcı tarafından seçilen dosyaları içe aktarmak için sınırlı depolama izinleri kullanılabilir. Güncel Android sürümlerinde sistem dosya seçicisi kullanılır. Google Play sürümü tüm dosyalara erişim izni istemez.
 
 ### Saklama ve silme
 
-Retrobit'in sakladığı veriler; kullanıcı uygulama içinden, Android uygulama ayarlarından kaldırana veya uygulamayı silene kadar cihazda kalır. İndirilenler alanına özellikle dışa aktarılan dosyalar ve Retrobit'in özel depolaması dışındaki kaynak oyun dosyaları kullanıcının denetimindedir ve uygulama kaldırıldıktan sonra kalabilir.
+Kütüphane kayıtlarının, ayarların, kontrolör eşlemelerinin, indirilen hile paketlerinin, özel kapakların ve Destekçi Paketi hakkının otomatik sona erme süresi yoktur; kullanıcı kaldırana veya uygulama verilerini temizleyene kadar kalır. Başarılı üst verisi kayıtlarının mantıksal saklama süresi en fazla 30 gün ve 512 kayıt sınırıdır; hile dizinlerinin mantıksal saklama süresi en fazla 30 gündür. Süresi dolan kayıtlar, sonraki başarılı yazma veya önbellek temizliğine kadar fiziksel olarak önbellekte kalabilir. Görsel disk önbelleği kullanılabilir depolamaya bağlı olarak 10–250 MB ile sınırlıdır. Altı saatten eski geçici içe aktarma dosyaları sonraki uygulama başlangıcında silinir.
+
+Bir oyunu kütüphaneden kaldırmak kütüphane kaydını siler; içe aktarılan ROM veya kayıt dosyalarını silmez. Uygulama içi kapak önbelleği denetimi yalnızca önbelleğe alınmış görselleri temizler; özel kapakları, üst verileri, hile paketlerini, ROM'ları veya kayıtları silmez. İndirilenler alanına özellikle dışa aktarılan dosyalar ve Retrobit'in özel depolaması dışındaki kaynak oyun dosyaları kullanıcının denetimindedir ve uygulama kaldırıldıktan sonra kalabilir.
+
+Bazı paketlenmiş emülatör çekirdekleri isteğe bağlı başarım, raporlama veya yerel ağ kodu içerir. Retrobit'in normal oynatıcı akışı bu özellikleri etkinleştirmez veya sunmaz. Desteklenen bir yapılandırmayla bu özelliklerden biri etkinleştirilirse ilgili hizmet veya ağ eşi, gereken emüle edilmiş oyun veya bağlantı verisini alabilir.
 
 Retrobit kullanıcı hesabı veya geliştirici sunucusu kullanmadığı için silinecek uzak hesap verisi yoktur.
 
