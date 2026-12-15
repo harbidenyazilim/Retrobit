@@ -173,35 +173,10 @@ class RetrobitDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NA
         db.delete(TABLE_GAMES, null, null)
     }
 
-    /** Drops a retired console's rows and their favorites together; returns the removed row count. */
-    fun purgeConsole(consoleId: String): Int {
-        val db = writableDatabase
-        val ids = mutableListOf<String>()
-        val catalogIds = mutableSetOf<String>()
-        db.query(TABLE_GAMES, arrayOf(COL_ID, COL_CATALOG_ID), "$COL_CONSOLE_ID = ?", arrayOf(consoleId), null, null, null)
-            .use { c ->
-                while (c.moveToNext()) {
-                    ids += c.getString(0)
-                    if (!c.isNull(1)) catalogIds += c.getString(1)
-                }
-            }
-        if (ids.isEmpty()) return 0
-        db.beginTransaction()
-        try {
-            ids.forEach { db.delete(TABLE_FAVORITES, "$COL_FAV_KEY = ?", arrayOf("lib:$it")) }
-            catalogIds.forEach { catalogId ->
-                val shared = db.query(
-                    TABLE_GAMES, arrayOf(COL_ID), "$COL_CATALOG_ID = ? AND $COL_CONSOLE_ID != ?",
-                    arrayOf(catalogId, consoleId), null, null, null, "1"
-                ).use { it.moveToFirst() }
-                if (!shared) db.delete(TABLE_FAVORITES, "$COL_FAV_KEY = ?", arrayOf("catalog:$catalogId"))
-            }
-            val removed = db.delete(TABLE_GAMES, "$COL_CONSOLE_ID = ?", arrayOf(consoleId))
-            db.setTransactionSuccessful()
-            return removed
-        } finally {
-            db.endTransaction()
-        }
+    /** Moves a merged console's rows under the surviving id; favorites and saves key off game ids. */
+    fun remapConsole(from: String, to: String): Int {
+        val cv = ContentValues().apply { put(COL_CONSOLE_ID, to) }
+        return writableDatabase.update(TABLE_GAMES, cv, "$COL_CONSOLE_ID = ?", arrayOf(from))
     }
 
     fun markPlayed(id: String, timestamp: Long) {

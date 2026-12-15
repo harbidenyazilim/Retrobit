@@ -1,0 +1,7 @@
+<resources>
+    <string name="archive_mode_title">Lege fest, wie Spiele hinzugefügt werden</string>
+    <string name="archive_mode_description">Normal importieren (Empfohlen · Am stabilsten): Entpackt alle Spiele in den App-Speicher. Löschst du das ursprüngliche ZIP danach, wird genauso viel Platz belegt wie bei Platz sparen – mit schnelleren Starts und ohne Berechtigungsprobleme.\n\nPlatz sparen: Das Archiv bleibt verknüpft und jedes Spiel wird beim Start nur vorübergehend entpackt. Beim Import wird vorübergehender Zusatzspeicher gespart, aber große PS1-/PSP-Spiele starten langsamer, ein dauerhafter Provider-Zugriff ist nötig und Ordnerspiele mit mehreren Dateien werden übersprungen.</string>
+    <string name="crt_game_loading">Wird geladen, bitte warten.</string>
+    <string name="archive_mode_saving">Platz sparen</string>
+    <string name="archive_mode_import">Normal importieren</string>
+</resources>

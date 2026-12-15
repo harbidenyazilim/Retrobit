@@ -6,26 +6,45 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.sp
+import com.retrobit.app.ui.components.ConsoleIcon
 import com.retrobit.app.ui.components.ConsoleWordmark
+import com.retrobit.app.ui.components.CrtPowerOff
+import com.retrobit.app.ui.components.CrtPowerOn
+import com.retrobit.app.data.UiEffect
+import com.retrobit.app.ui.components.deviceLayout
+import com.retrobit.app.ui.components.LocalUiEffects
 import com.retrobit.app.ui.components.LocalIsTv
+import com.retrobit.app.ui.components.LocalPadUse
+import com.retrobit.app.ui.components.GamepadSession
 import com.retrobit.app.ui.components.LocalRetroTheme
 import com.retrobit.app.ui.components.consoleStyle
+import com.retrobit.app.ui.components.LocalConstrained
 import com.retrobit.app.ui.components.focusGlow
 import com.retrobit.app.ui.components.gamepadClickable
+import com.retrobit.app.ui.components.rememberGamepadPresent
 import com.retrobit.app.ui.components.onAccent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.Build
 import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
@@ -33,8 +52,12 @@ import android.view.View
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Tv
 import androidx.activity.ComponentActivity
+import com.retrobit.app.ui.screens.PhonePadLan
+import com.retrobit.app.ui.screens.TouchLayoutEditor
+import com.retrobit.app.ui.screens.openPhonepad
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,7 +66,6 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -53,32 +75,47 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import com.retrobit.app.data.TouchScreenBounds
+import com.retrobit.app.data.touchScreenBounds
+import com.retrobit.app.ui.components.normalizeGameFrame
+import com.retrobit.app.ui.components.rememberGameFramePreview
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -99,6 +136,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,36 +148,59 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retrobit.app.R
 import com.retrobit.app.RetrobitApplication
 import com.retrobit.app.data.ConsoleCatalog
+import com.retrobit.app.data.CheatRepository
+import com.retrobit.app.data.CoreManager
+import com.retrobit.app.data.DeviceClass
+import com.retrobit.app.data.FrameRateSampler
+import com.retrobit.app.data.GamePerformancePolicy
+import com.retrobit.app.data.GamePerformancePrefs
 import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.data.LibretroCore
 import com.retrobit.app.data.SettingsData
@@ -154,21 +215,59 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.FilterChip
 import com.retrobit.app.ui.components.ConsoleGlyph
 import com.retrobit.app.ui.components.consoleColor
-import com.retrobit.app.ui.components.rememberIsTv
 import com.retrobit.app.ui.components.RequestFocusOnWindowFocus
 import com.retrobit.app.ui.components.tvFocus
 import com.retrobit.app.ui.theme.consoleGradient
+import com.retrobit.app.ui.theme.PixelFont
+import com.retrobit.app.ui.theme.TechFont
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.GLRetroViewData
+import com.swordfish.libretrodroid.LibretroDroid
 import com.swordfish.libretrodroid.ShaderConfig
 import com.swordfish.libretrodroid.Variable
 import com.swordfish.libretrodroid.ViewportAlignment
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.io.File
-import kotlin.math.roundToInt
+
+internal val playerGamepadKeys = setOf(
+    KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
+    KeyEvent.KEYCODE_BUTTON_C, KeyEvent.KEYCODE_BUTTON_X,
+    KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_Z,
+    KeyEvent.KEYCODE_BUTTON_1, KeyEvent.KEYCODE_BUTTON_2,
+    KeyEvent.KEYCODE_BUTTON_3, KeyEvent.KEYCODE_BUTTON_4,
+    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+    KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+    KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
+    KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT,
+    KeyEvent.KEYCODE_BUTTON_MODE,
+    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+    KeyEvent.KEYCODE_DPAD_CENTER,
+    KeyEvent.KEYCODE_DPAD_UP_LEFT, KeyEvent.KEYCODE_DPAD_UP_RIGHT,
+    KeyEvent.KEYCODE_DPAD_DOWN_LEFT, KeyEvent.KEYCODE_DPAD_DOWN_RIGHT
+)
+
+// Final saves must finish after activity teardown and before the next session reads them.
+// Serialize them on shared IO workers without retaining a dedicated player thread.
+private val saveWriteDispatcher = Dispatchers.IO.limitedParallelism(1)
+private val saveWriteScope = CoroutineScope(SupervisorJob() + saveWriteDispatcher)
+
+internal suspend fun awaitPendingSaveWrites() {
+    withContext(saveWriteDispatcher) { }
+}
 
 class PlayerController {
     var session: RetainedPlayerSession = RetainedPlayerSession()
@@ -197,6 +296,8 @@ class PlayerController {
 
     @Volatile
     var sramFile: File? = null
+    var rtcFile: File? = null
+    @Volatile var rtcRestoreFailed: Boolean = false
 
     @Volatile
     var savesDir: File? = null
@@ -211,23 +312,57 @@ class PlayerController {
     var autoSaveEnabled: Boolean = true
 
     @Volatile
+    var onRumbleEvent: ((Int, Float, Float) -> Unit)? = null
+
+    @Volatile
+    var onRequestPause: (() -> Unit)? = null
+
+    @Volatile
     var currentShader: String = SettingsData.SHADER_DEFAULT
 
     /**
      * Pack ids are drawn by a Compose overlay on top of the surface; the engine shader underneath
      * only carries the base look, so these map to the closest preset.
      */
-    fun shaderConfigFor(id: String): ShaderConfig = when (id) {
-        SettingsData.SHADER_CRT,
-        SettingsData.SHADER_APERTURE,
-        SettingsData.SHADER_SCANLINE -> ShaderConfig.CRT
+    var romName: String = ""
+    @Volatile var constrainedDevice: Boolean = false
+    var savesDirectory: File? = null
+    var onSaveWriteFailed: (() -> Unit)? = null
 
-        SettingsData.SHADER_LCD,
-        SettingsData.SHADER_DOTMATRIX,
-        SettingsData.SHADER_GHOST -> ShaderConfig.LCD
+    fun shaderConfigFor(id: String): ShaderConfig {
+        val effective = if (id == SettingsData.SHADER_AUTO ||
+            ((ConsoleCatalog.isHandheld(consoleId) ||
+                (consoleId == "genesis" && romName.endsWith(".gg", true))) && id in listOf(
+                SettingsData.SHADER_CRT, SettingsData.SHADER_APERTURE, SettingsData.SHADER_SCANLINE
+            ))
+        ) SettingsData.automaticShader(consoleId, romName, constrainedDevice && id == SettingsData.SHADER_AUTO) else id
+        return when (effective) {
+            SettingsData.SHADER_CRT, SettingsData.SHADER_APERTURE,
+            SettingsData.SHADER_SCANLINE -> ShaderConfig.CRT
+            SettingsData.SHADER_LCD, SettingsData.SHADER_DOTMATRIX,
+            SettingsData.SHADER_GHOST -> ShaderConfig.LCD
+            SettingsData.SHADER_SHARP -> ShaderConfig.Sharp
+            else -> ShaderConfig.Default
+        }
+    }
 
-        SettingsData.SHADER_SHARP -> ShaderConfig.Sharp
-        else -> ShaderConfig.Default
+    @Volatile var fastForwardSpeed: Int = 1
+
+    fun setFastForward(enabled: Boolean) {
+        val current = view ?: return
+        val maxSpeed = com.retrobit.app.data.CoreManager.maxFastForwardSpeed(consoleId)
+        val speed = if (enabled && inputReady && !emulationPaused) {
+            (if (fastForwardSpeed > 1) fastForwardSpeed else 2).coerceIn(1, maxSpeed)
+        } else 1
+        if (current.frameSpeed != speed) runCatching { current.frameSpeed = speed }
+    }
+
+    fun applySpeed(speed: Int) {
+        val maxSpeed = com.retrobit.app.data.CoreManager.maxFastForwardSpeed(consoleId)
+        fastForwardSpeed = speed.coerceIn(1, maxSpeed)
+        val current = view ?: return
+        val target = if (inputReady && !emulationPaused) fastForwardSpeed else 1
+        if (current.frameSpeed != target) runCatching { current.frameSpeed = target }
     }
 
     fun setShader(shaderId: String) {
@@ -235,11 +370,11 @@ class PlayerController {
         val v = view ?: return
         val target = shaderConfigFor(shaderId)
         runCatching {
-            Thread {
+            v.queueEvent {
                 runCatching { v.shader = target }
                 // A paused view only redraws on request, so show the new filter immediately.
                 if (emulationPaused) runCatching { v.requestRender() }
-            }.start()
+            }
         }
     }
 
@@ -261,6 +396,7 @@ class PlayerController {
     fun setEmulationPaused(paused: Boolean) {
         val current = view ?: return
         if (paused == emulationPaused || (paused && !coreLoaded)) return
+        if (paused) setFastForward(false)
         emulationPaused = paused
         val now = SystemClock.elapsedRealtime()
         if (paused) pausedSince = now else pausedTotalMs += now - pausedSince
@@ -269,6 +405,9 @@ class PlayerController {
             else GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
         runCatching { current.audioEnabled = !paused }
+        if (!paused && fastForwardSpeed > 1 && inputReady) {
+            runCatching { current.frameSpeed = fastForwardSpeed }
+        }
     }
 
     fun cycleShader(supporterUnlocked: Boolean): String {
@@ -285,11 +424,16 @@ class PlayerController {
 
     /** True while the player menu or another overlay owns gamepad input. */
     var onInputReset: (() -> Unit)? = null
+    var onDisposeSurface: (() -> Unit)? = null
+    var padCount: () -> Int = { 0 }
+    var onSwapPlayers: (() -> Boolean)? = null
+    var onTouchKey: ((Int, Int) -> Unit)? = null
+    var onTouchMotion: ((Int, Float, Float) -> Unit)? = null
 
     @Volatile
     var menuOpen = false
         set(value) {
-            if (value && !field) onInputReset?.invoke()
+            if (value && !field) resetControllerInput()
             field = value
         }
 
@@ -315,6 +459,10 @@ class PlayerController {
 
     fun autoStateFile(): File? = savesDir?.let { File(it, "${gameId}_auto.state") }
 
+    /** Two rolled-over copies of the newest auto state, so a damaged snapshot is not the only one. */
+    private fun previousAutoStateFile(level: Int): File? =
+        savesDir?.let { File(it, "${gameId}_auto.prev$level.state") }
+
     fun autoTimestamp(): Long? =
         autoStateFile()?.takeIf { it.isFile }?.lastModified()?.takeIf { it > 0L }
 
@@ -323,51 +471,231 @@ class PlayerController {
         return if (file.isFile) file.lastModified() else null
     }
 
-    fun saveState(slot: Int = activeSlot, thumbnail: Bitmap? = null): Boolean {
-        if (!writesAllowed) return false
-        val current = view ?: return false
+    // JNI snapshots must stay on main so disposal cannot destroy the core while they are queued.
+    fun captureState(): ByteArray? {
+        if (!writesAllowed) return null
+        val current = view ?: return null
+        return runCatching { current.serializeState().takeIf { it.isNotEmpty() } }.getOrNull()
+    }
+
+    fun saveState(slot: Int, data: ByteArray, thumbnail: Bitmap? = null): Boolean {
         val dir = savesDir ?: return false
         val file = File(dir, "${gameId}_slot$slot.state")
         val saved = runCatching {
-            val data = current.serializeState()
-            if (data.isEmpty()) false else {
-                com.retrobit.app.data.AtomicFiles.write(file) { it.write(data) }
-                true
-            }
+            com.retrobit.app.data.AtomicFiles.write(file) { it.write(data) }
+            true
         }.getOrDefault(false)
         if (saved && thumbnail != null) writeThumbnail(thumbnailFileForSlot(slot), thumbnail)
         return saved
     }
 
+    private val autoStateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val autoWriteLock = Any()
+    private val autoFrameLock = Any()
+    private var autoGeneration = 0L
+    private var autoWrittenGeneration = 0L
+
+    /** Last frame captured while the surface was alive; used when exiting torn it down. */
+    private var autoFrame: Bitmap? = null
+
     /**
-     * Recovery state kept apart from the user's slots so a periodic write can never
-     * overwrite a deliberate save.
+     * Grabs a frame when the menu opens, while the surface is guaranteed to be alive. Exiting
+     * immediately afterwards must not lose the screenshot just because PixelCopy was too slow.
      */
-    fun saveAutoState(): Boolean {
-        if (!writesAllowed) return false
-        val current = view ?: return false
-        val file = autoStateFile() ?: return false
-        val saved = runCatching {
-            val data = current.serializeState()
-            if (data.isEmpty()) false else {
-                com.retrobit.app.data.AtomicFiles.write(file) { it.write(data) }
-                true
-            }
-        }.getOrDefault(false)
-        if (saved) captureGameFrame(current) { frame ->
-            if (frame != null) {
-                writeThumbnail(savesDir?.let { File(it, "${gameId}_auto.png") }, frame)
-                frame.recycle()
+    fun cacheAutoFrame() {
+        val current = view ?: return
+        autoStateScope.launch {
+            val frame = captureFrame(current) ?: return@launch
+            synchronized(autoFrameLock) {
+                autoFrame?.recycle()
+                autoFrame = frame
             }
         }
-        return saved
     }
 
-    fun loadAutoState(): Boolean {
-        if (!writesAllowed) return false
-        val current = view ?: return false
-        val file = autoStateFile()?.takeIf { it.isFile } ?: return false
-        return runCatching { current.unserializeState(file.readBytes()) }.getOrDefault(false)
+    /** Captures state bytes on the main thread, then writes them without waiting for a frame. */
+    fun saveAutoState(): Deferred<Boolean>? {
+        val data = captureState() ?: return null
+        val file = autoStateFile() ?: return null
+        val current = view
+        val generation = ++autoGeneration
+        return saveWriteScope.async {
+            val saved = writeAutoState(generation, data, file)
+            if (saved && current != null) {
+                autoStateScope.launch { writeAutoThumbnail(generation, current) }
+            }
+            saved
+        }
+    }
+
+    /** Capture while the core is alive and commit on the serialized IO queue. */
+    fun saveAutoStateNow(preCaptured: ByteArray? = null): Boolean {
+        val data = preCaptured?.takeIf { it.isNotEmpty() } ?: captureState() ?: return false
+        val file = autoStateFile() ?: return false
+        val current = view
+        val generation = ++autoGeneration
+        saveWriteScope.launch {
+            val saved = writeAutoState(generation, data, file)
+            if (saved && current != null) {
+                autoStateScope.launch { writeAutoThumbnail(generation, current, preferCached = true) }
+            } else if (!saved) {
+                onSaveWriteFailed?.invoke()
+            }
+        }
+        return true
+    }
+
+    private fun writeAutoState(generation: Long, data: ByteArray, file: File): Boolean {
+        synchronized(autoWriteLock) {
+            // A newer snapshot already landed; an older write must never win.
+            if (generation <= autoWrittenGeneration) return false
+            val staged = File(file.parentFile, ".${file.name}.next")
+            val written = runCatching {
+                com.retrobit.app.data.AtomicFiles.write(staged) { it.write(data) }
+                true
+            }.getOrDefault(false)
+            if (!written) {
+                android.util.Log.e("PlayerController", "Automatic state write failed: ${file.name}")
+                runCatching { staged.delete() }
+                return false
+            }
+            // Rotate only after the replacement snapshot is synced to disk so a failed write
+            // never hides the last auto-save behind _auto.prev1.state.
+            rotateAutoState(file)
+            val moved = runCatching {
+                java.nio.file.Files.move(
+                    staged.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+                true
+            }.recoverCatching {
+                java.nio.file.Files.move(
+                    staged.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+                true
+            }.getOrDefault(false)
+            if (!moved) {
+                android.util.Log.e("PlayerController", "Automatic state commit failed: ${file.name}")
+                runCatching { staged.delete() }
+                return false
+            }
+            autoWrittenGeneration = generation
+            return true
+        }
+    }
+
+    /** Renames, never rewrites: rotation must not add another multi-MB write on the pause path. */
+    private fun rotateAutoState(current: File) {
+        val baseName = current.name.removeSuffix("_auto.state")
+        val prev1 = File(current.parentFile, "${baseName}_auto.prev1.state")
+        val prev2 = File(current.parentFile, "${baseName}_auto.prev2.state")
+        if (!current.isFile || current.length() == 0L) return
+        runCatching {
+            prev2.delete()
+            if (prev1.isFile) {
+                java.nio.file.Files.move(
+                    prev1.toPath(), prev2.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+            java.nio.file.Files.move(
+                current.toPath(), prev1.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+        }
+    }
+
+    private suspend fun writeAutoThumbnail(generation: Long, source: View, preferCached: Boolean = false) {
+        val thumbnail = savesDir?.let { File(it, "${gameId}_auto.png") } ?: return
+        // A quick exit can tear the surface down before PixelCopy answers; the frame cached when
+        // the menu opened still shows the player's last screen.
+        var cached = synchronized(autoFrameLock) {
+            autoFrame?.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        if (cached != null && cached.isBlankCapture()) {
+            cached.recycle()
+            cached = null
+        }
+        var live = captureFrame(source)
+        if (live != null && live.isBlankCapture()) {
+            live.recycle()
+            live = null
+        }
+        // On the pause path the cached frame predates the teardown that can blacken PixelCopy.
+        val frame = (if (preferCached) cached ?: live else live ?: cached) ?: return
+        if (frame !== cached) cached?.recycle() else live?.recycle()
+        try {
+            synchronized(autoWriteLock) {
+                if (generation < autoWrittenGeneration) return
+                writeThumbnail(thumbnail, frame)
+            }
+        } finally {
+            frame.recycle()
+        }
+    }
+
+    /** A torn-down surface can answer PixelCopy with a fully black frame; never publish it. */
+    private fun Bitmap.isBlankCapture(): Boolean {
+        val stepX = (width / 24).coerceAtLeast(1)
+        val stepY = (height / 24).coerceAtLeast(1)
+        var dark = 0
+        var total = 0
+        var y = 0
+        while (y < height) {
+            var x = 0
+            while (x < width) {
+                val pixel = getPixel(x, y)
+                val luma = ((pixel shr 16 and 0xFF) + (pixel shr 8 and 0xFF) + (pixel and 0xFF)) / 3
+                if (luma < 8) dark++
+                total++
+                x += stepX
+            }
+            y += stepY
+        }
+        return total > 0 && dark >= total * 0.995
+    }
+
+    /**
+     * PixelCopy normally answers within a frame. If the surface is being torn down the callback
+     * may never arrive, so the wait is bounded and a late frame is recycled instead of leaked.
+     */
+    private suspend fun captureFrame(source: View, timeoutMs: Long = 1500L): Bitmap? =
+        withContext(Dispatchers.Main) {
+            withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine { continuation ->
+                    captureGameFrame(source, touchScreenAspect(consoleId, romName)) { frame ->
+                        if (continuation.isActive) {
+                            continuation.resume(frame)
+                        } else {
+                            frame?.recycle()
+                        }
+                    }
+                }
+            }
+        }
+
+    /** 0 = none accepted, 1 = newest, 2..3 = rotated recovery points, oldest last. */
+    fun loadAutoState(): Int {
+        if (!writesAllowed) return 0
+        val current = view ?: return 0
+        val candidates = listOfNotNull(
+            autoStateFile(),
+            previousAutoStateFile(1),
+            previousAutoStateFile(2)
+        )
+        candidates.forEachIndexed { index, file ->
+            if (!file.isFile || file.length() == 0L) return@forEachIndexed
+            val loaded = runCatching { current.unserializeState(file.readBytes()) }
+                .getOrDefault(false)
+            if (loaded) {
+                return index + 1
+            }
+        }
+        return 0
     }
 
     private fun writeThumbnail(target: File?, bitmap: Bitmap) {
@@ -383,9 +711,10 @@ class PlayerController {
         if (!writesAllowed) return false
         val current = view ?: return false
         val file = stateFileForSlot(slot).takeIf { it.isFile } ?: return false
-        return runCatching {
+        val loaded = runCatching {
             current.unserializeState(file.readBytes())
         }.getOrDefault(false)
+        return loaded
     }
 
     /** Removes a user slot and its thumbnail; the automatic recovery state is untouched. */
@@ -406,80 +735,230 @@ class PlayerController {
         return deleted
     }
 
-    fun pauseForSave() {
+    fun pauseForSave(useCapturedSession: Boolean = false) {
         val current = view ?: return
         val ready = coreLoaded
         releaseInput()
+        val preState = if (useCapturedSession) session.state else null
+        val preSram = if (useCapturedSession) session.sram else null
         // Write the recovery state while the emulation thread is still alive.
-        if (ready && autoSaveEnabled) saveAutoState()
+        if (ready && autoSaveEnabled) saveAutoStateNow(preState)
         coreLoaded = false
         if (!ready) return
+        runCatching { current.audioEnabled = false }
         runCatching { current.onPause() }
-        saveSram()
+        saveSram(preSram)
     }
 
-    /** Releases every virtual RetroPad input so nothing stays stuck between pauses. */
-    fun releaseInput() {
+    fun dispose() {
+        autoStateScope.cancel()
+        synchronized(autoFrameLock) {
+            autoFrame?.recycle()
+            autoFrame = null
+        }
+    }
+
+    fun resetControllerInput() {
+        val reset = onInputReset
+        if (reset != null) reset() else releaseInput()
+    }
+
+    /** Neutralize each affected port together on the GL thread before it next steps the core. */
+    fun releaseInput(ports: Set<Int> = setOf(0), pressedKeys: Set<Pair<Int, Int>> = emptySet()) {
         val current = view ?: return
-        val keys = intArrayOf(
-            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
-            KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
-            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
-            KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
-            KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
-            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT,
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT
-        )
-        keys.forEach { key ->
-            runCatching { current.sendKeyEvent(KeyEvent.ACTION_UP, key, 0) }
-        }
+        setFastForward(false)
+        val resetPorts = ports + pressedKeys.map { it.first }
+        val extraKeys = pressedKeys.filter { (_, key) -> key !in playerGamepadKeys }
         runCatching {
-            current.sendMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, 0f, 0f, 0)
-        }
-        runCatching {
-            current.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, 0f, 0f, 0)
-        }
-        runCatching {
-            current.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, 0f, 0f, 0)
+            current.queueEvent {
+                resetPorts.forEach { port ->
+                    playerGamepadKeys.forEach { key ->
+                        LibretroDroid.onKeyEvent(port, KeyEvent.ACTION_UP, key)
+                    }
+                    LibretroDroid.onMotionEvent(port, GLRetroView.MOTION_SOURCE_DPAD, 0f, 0f)
+                    LibretroDroid.onMotionEvent(port, GLRetroView.MOTION_SOURCE_ANALOG_LEFT, 0f, 0f)
+                    LibretroDroid.onMotionEvent(port, GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, 0f, 0f)
+                }
+                extraKeys.forEach { (port, key) ->
+                    LibretroDroid.onKeyEvent(port, KeyEvent.ACTION_UP, key)
+                }
+            }
         }
     }
 
-    fun saveSram(): Boolean {
+    fun saveSram(preCaptured: ByteArray? = null): Boolean {
         if (!writesAllowed) return false
         val current = view ?: return false
         val file = sramFile ?: return false
-        return runCatching {
-            val data = current.serializeSRAM(useEmulationThread = false)
-            if (data.isEmpty()) false else {
-                com.retrobit.app.data.AtomicFiles.write(file) { it.write(data) }
-                true
+        val data = runCatching {
+            preCaptured?.takeIf { it.isNotEmpty() }
+                ?: current.serializeSRAM(useEmulationThread = false)
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return false
+        val savesDir = savesDirectory ?: file.parentFile
+        val rtcTarget = if (rtcRestoreFailed) null else rtcFile
+        val rtcData = if (rtcTarget != null) {
+            runCatching { current.serializeRTC(useEmulationThread = false) }
+                .getOrNull()?.takeIf { it.isNotEmpty() }
+        } else null
+        saveWriteScope.launch {
+            runCatching {
+                val sramUnchanged = file.isFile && file.length() == data.size.toLong() &&
+                    runCatching { file.readBytes().contentEquals(data) }.getOrDefault(false)
+                val rtcUnchanged = rtcTarget == null || rtcData == null || (
+                    rtcTarget.isFile && rtcTarget.length() == rtcData.size.toLong() &&
+                        runCatching { rtcTarget.readBytes().contentEquals(rtcData) }.getOrDefault(false)
+                    )
+                if (sramUnchanged && rtcUnchanged) return@runCatching
+                // Back up both files before replacing either so saves-previous stays consistent.
+                if (savesDir != null) {
+                    if (!sramUnchanged) com.retrobit.app.data.SaveBackupManager.backupSramBeforeOverwrite(savesDir, file)
+                    if (!rtcUnchanged) {
+                        com.retrobit.app.data.SaveBackupManager.backupSramBeforeOverwrite(savesDir, rtcTarget)
+                    }
+                }
+                if (!sramUnchanged) com.retrobit.app.data.AtomicFiles.write(file) { it.write(data) }
+                if (!rtcUnchanged) {
+                    com.retrobit.app.data.AtomicFiles.write(rtcTarget) { it.write(rtcData) }
+                }
+            }.onFailure {
+                android.util.Log.e("PlayerController", "SRAM write failed", it)
+                onSaveWriteFailed?.invoke()
             }
-        }.getOrDefault(false)
+        }
+        return true
     }
 
     fun reset() {
         runCatching { view?.reset(useEmulationThread = false) }
     }
+
+    fun availableDisks(): Int = runCatching { view?.getAvailableDisks() ?: 0 }.getOrDefault(0)
+
+    fun currentDisk(): Int = runCatching { view?.getCurrentDisk() ?: 0 }.getOrDefault(0)
+
+    fun changeDisk(index: Int): Boolean {
+        val current = view ?: return false
+        return runCatching {
+            current.changeDisk(index)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun setCheat(index: Int, enabled: Boolean, code: String) {
+        runCatching { view?.setCheat(index, enabled, code) }
+    }
+
+    /** Clears all active cheats first (many cores ignore enabled=false), then applies only active codes. */
+    fun applyCheatCodes(codes: List<Pair<Int, String>>, onComplete: (() -> Unit)? = null) {
+        val current = view ?: run {
+            onComplete?.invoke()
+            return
+        }
+        runCatching {
+            current.queueEvent {
+                try {
+                    runCatching { LibretroDroid.resetCheat() }
+                    codes.forEach { (idx, code) ->
+                        runCatching { LibretroDroid.setCheat(idx, true, code) }
+                    }
+                } finally {
+                    onComplete?.invoke()
+                }
+            }
+        }.onFailure { onComplete?.invoke() }
+    }
+
+    /** Re-applies the player's stored switches after a fresh core load. */
+    fun applyCheats(entries: List<com.retrobit.app.data.CheatRepository.CheatEntry>) {
+        applyCheatCodes(entries.filter { it.enabled }.map { it.index to it.code })
+    }
 }
 
-/** Give each surface its own lifecycle so a replaced view's internal observers also stop. */
+// LibretroDroid surfaces share one native core, so ownership must outlive activity boundaries.
 private class PlayerSurfaceLifecycle(
     private val activityLifecycle: Lifecycle,
-    val view: GLRetroView
+    val view: GLRetroView,
+    private val controller: PlayerController
 ) : LifecycleOwner, LifecycleEventObserver {
     private val registry = LifecycleRegistry(this)
+    private var disposed = false
     override val lifecycle: Lifecycle get() = registry
+
     init {
+        active?.dispose()
+        active = this
         registry.addObserver(view)
         activityLifecycle.addObserver(this)
+        controller.onDisposeSurface = { dispose() }
     }
+
     override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
-        if (registry.currentState != Lifecycle.State.DESTROYED) registry.handleLifecycleEvent(event)
+        if (event == Lifecycle.Event.ON_DESTROY) dispose()
+        else if (!disposed) registry.handleLifecycleEvent(event)
     }
+
     fun dispose() {
+        if (disposed) return
+        disposed = true
         activityLifecycle.removeObserver(this)
-        if (registry.currentState != Lifecycle.State.DESTROYED) registry.currentState = Lifecycle.State.DESTROYED
+        if (controller.view === view) {
+            controller.resetControllerInput()
+            controller.inputReady = false
+            controller.writesAllowed = false
+            controller.coreLoaded = false
+            controller.view = null
+        }
+        controller.onDisposeSurface = null
+        // Stop audio and pause the GL thread before destroying the lifecycle observer so AAudio releases immediately.
+        runCatching { view.audioEnabled = false }
+        runCatching { view.onPause() }
+        if (registry.currentState != Lifecycle.State.INITIALIZED &&
+            registry.currentState != Lifecycle.State.DESTROYED
+        ) {
+            registry.currentState = Lifecycle.State.DESTROYED
+        }
+        registry.removeObserver(view)
+        if (active === this) active = null
+    }
+
+    private companion object {
+        var active: PlayerSurfaceLifecycle? = null
+    }
+}
+
+internal fun playerPrefersLowLatencyAudio(consoleId: String, constrained: Boolean): Boolean =
+    consoleId != "gba" && !constrained
+
+internal fun needsMvsBootMask(consoleId: String, variables: Map<String, String>): Boolean =
+    consoleId == "neogeo" && variables["geolith_system_type"] == "mvs"
+
+@Composable
+private fun MvsBootMask(running: Boolean, animate: Boolean, onDone: () -> Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val opacity = remember { Animatable(1f) }
+    var remaining by remember { androidx.compose.runtime.mutableLongStateOf(2_400L) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Only count time while the game can advance, never while the menu is paused.
+            val start = SystemClock.uptimeMillis()
+            try {
+                delay(remaining)
+            } finally {
+                remaining = (remaining - (SystemClock.uptimeMillis() - start)).coerceAtLeast(0L)
+            }
+            if (animate) opacity.animateTo(0f, tween(200))
+            onDone()
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }.background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.player_neogeo_bios_row, stringResource(R.string.neogeo_bios_mvs)), color = Color.White)
+            if (running && animate) CircularProgressIndicator(Modifier.padding(top = 16.dp).size(28.dp))
+        }
     }
 }
 
@@ -487,7 +966,7 @@ private class PlayerSurfaceLifecycle(
 fun PlayerScreen(
     game: LibraryGame,
     controller: PlayerController,
-    onExit: () -> Unit
+    onExit: (reason: String) -> Unit
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as RetrobitApplication }
@@ -497,18 +976,32 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
 
     val console = remember(game.consoleId) { ConsoleCatalog.get(game.consoleId) }
-    var core by remember(game.id) { mutableStateOf(coreManager.coreFor(game.consoleId, game.filePath)) }
-    val analogConsole = game.consoleId in setOf("n64", "ps1", "psp")
+    var core by remember(game.id) { mutableStateOf(coreManager.coreFor(game.consoleId, game.pendingEntry ?: game.filePath)) }
     val isTr = remember { java.util.Locale.getDefault().language == "tr" }
-    val storedSettings by app.container.settingsRepository.settings
-        .collectAsStateWithLifecycle(SettingsData())
-    val isTv = rememberIsTv(storedSettings.layoutMode)
+    // Core options are applied once, so wait for persisted preferences before creating the view.
+    val storedSettings = app.container.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = null).value ?: return
+    val deviceLayout = context.deviceLayout(storedSettings.layoutMode, LocalConfiguration.current)
+    val isTv = deviceLayout == SettingsData.LAYOUT_TV
+    val padPresent = rememberGamepadPresent()
+    val padUse = isTv || padPresent || GamepadSession.inputSeen
+    val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
 
     val sramFile = remember(game.id) { File(coreManager.savesDirectory, "${game.id}.srm") }
+    val rtcFile = remember(game.id) { File(coreManager.savesDirectory, "${game.id}.rtc") }
     controller.sramFile = sramFile
+    controller.rtcFile = rtcFile
+    controller.savesDirectory = coreManager.savesDirectory
+    controller.constrainedDevice = remember(context) { com.retrobit.app.data.DeviceClass.isConstrained(context) }
     controller.savesDir = coreManager.savesDirectory
     controller.gameId = game.id
     controller.consoleId = game.consoleId
+    DisposableEffect(game.id) {
+        val link = PhoneConsoleLink.publish(context, game.consoleId, game.pendingEntry ?: game.fileName) {
+            controller.coreLoaded && controller.inputReady && !controller.menuOpen
+        }
+        onDispose { link.close() }
+    }
 
     // Activity state/retained bytes turn an already-started game into Resume on recreation.
     // A saveable copy of the original Fresh choice would otherwise boot fresh after process death.
@@ -516,16 +1009,21 @@ fun PlayerScreen(
     var startupProgress by remember(game.id) { mutableStateOf<StartupProgress?>(null) }
     var startupFailed by remember { mutableStateOf(false) }
     var sramReadFailed by remember { mutableStateOf(false) }
+    var skipBootSram by remember(game.id) { mutableStateOf(false) }
     var startupScanVersion by remember { mutableIntStateOf(0) }
     var bootPrepared by remember { mutableStateOf(false) }
     var bootSram by remember { mutableStateOf<ByteArray?>(null) }
     var sessionReady by remember { mutableStateOf(false) }
+    var bootFlash by remember(game.id) { mutableStateOf(false) }
+    var exitingCrt by remember(game.id) { mutableStateOf(false) }
     val effectiveGamepad = storedSettings.effectiveGamepad(game.id, game.consoleId)
 
     // Resolving the initial choice must not cancel the preparation that resolved it.
     LaunchedEffect(game.id, startupScanVersion) {
         bootPrepared = false
         val preferences = app.container.settingsRepository.settings.first()
+        // Do not read a previous game session until all queued snapshots have committed.
+        awaitPendingSaveWrites()
         val inventory = withContext(Dispatchers.IO) {
             runCatching { scanStartupProgress(coreManager.savesDirectory, game.id) }
         }
@@ -543,8 +1041,21 @@ fun PlayerScreen(
         startupChoice = choice
         controller.session.choice = choice
         controller.onInputReset?.invoke()
-        val result = withContext(Dispatchers.IO) {
-            runCatching { controller.session.sram ?: available.sram?.read() }
+        val result = if (skipBootSram) {
+            Result.success(null)
+        } else {
+            withContext(Dispatchers.IO) {
+                val cached = controller.session.sram
+                if (cached != null) {
+                    Result.success(cached)
+                } else {
+                    when (val read = com.retrobit.app.data.SaveBackupManager.readSramSafely(sramFile)) {
+                        com.retrobit.app.data.SramReadResult.Missing -> Result.success(null)
+                        is com.retrobit.app.data.SramReadResult.Loaded -> Result.success(read.bytes)
+                        is com.retrobit.app.data.SramReadResult.ReadError -> Result.failure(read.cause)
+                    }
+                }
+            }
         }
         sramReadFailed = result.isFailure
         startupFailed = result.isFailure || (choice == SettingsData.STARTUP_RESUME &&
@@ -554,8 +1065,14 @@ fun PlayerScreen(
     }
 
     val displayOverride = storedSettings.gameDisplayOverrides[game.id]
+    val consoleDisplay = storedSettings.consoleDisplayPrefs[game.consoleId]
     val supporterUnlocked = storedSettings.supporterUnlocked
-    val preferredShader = (displayOverride?.shader ?: storedSettings.defaultShader).let {
+    val effectiveSmoothSound = displayOverride?.smoothSound ?: consoleDisplay?.smoothSound ?: storedSettings.smoothSound
+    val effectiveScreenSize = displayOverride?.screenSize ?: consoleDisplay?.screenSize ?: storedSettings.screenSize
+    val effectivePs1Enhanced = displayOverride?.ps1EnhancedRes ?: consoleDisplay?.ps1EnhancedRes ?: storedSettings.ps1EnhancedRes
+    val requestedShader = displayOverride?.shader ?: consoleDisplay?.shader ?: storedSettings.defaultShader
+    controller.romName = game.pendingEntry ?: game.fileName.ifBlank { game.filePath }
+    val preferredShader = requestedShader.let {
         if (!supporterUnlocked && it in SettingsData.SUPPORTER_SHADERS) {
             SettingsData.SHADER_DEFAULT
         } else {
@@ -563,14 +1080,57 @@ fun PlayerScreen(
         }
     }
     val slotLimit = if (supporterUnlocked) SettingsData.SUPPORTER_SLOTS else SettingsData.FREE_SLOTS
+    val performanceMode = GamePerformancePolicy.normalizeMode(displayOverride?.performance?.mode)
+    val currentPerformanceMode by rememberUpdatedState(performanceMode)
+    val pspConstrained = game.consoleId == "psp" && (
+        DeviceClass.isConstrained(context) || Build.SUPPORTED_ABIS.firstOrNull().let {
+            it == "armeabi-v7a" || it == "armeabi"
+        }
+        )
+    var activePerformanceMode by remember(game.id) {
+        mutableStateOf(GamePerformancePolicy.resolvedMode(displayOverride?.performance))
+    }
+    var appliedPerformanceMode by remember(game.id) { mutableStateOf<String?>(null) }
+    val performanceVariables = remember(activePerformanceMode, pspConstrained) {
+        if (game.consoleId == "psp") GamePerformancePolicy.variables(activePerformanceMode, pspConstrained)
+        else emptyMap()
+    }
+
+    // Live samples use automaticMode's hysteresis. Re-reading each persisted sample here
+    // would switch back to Balanced as soon as the 50 fps entry threshold is crossed.
+    LaunchedEffect(game.id, performanceMode, displayOverride?.performance != null) {
+        activePerformanceMode = GamePerformancePolicy.resolvedMode(displayOverride?.performance)
+    }
+    val cyclePerformanceMode: () -> Unit = {
+        val next = GamePerformancePolicy.nextMode(performanceMode)
+        activePerformanceMode = GamePerformancePolicy.resolvedMode(
+            GamePerformancePrefs(mode = next, averageFps = displayOverride?.performance?.averageFps)
+        )
+        scope.launch {
+            app.container.settingsRepository.setGamePerformance(
+                game.id,
+                GamePerformancePrefs(
+                    mode = next,
+                    averageFps = displayOverride?.performance?.averageFps,
+                    sampledAt = displayOverride?.performance?.sampledAt ?: 0L
+                )
+            )
+        }
+    }
 
     var activeSlot by remember { mutableIntStateOf(controller.activeSlot) }
     var slotVersion by remember { mutableIntStateOf(0) }
     var currentShader by remember { mutableStateOf(preferredShader) }
+    var previewShader by remember { mutableStateOf<String?>(null) }
+    var previewShaderSeconds by remember { mutableIntStateOf(0) }
+    var supporterUpgradeHighlight by remember { mutableStateOf<String?>(null) }
+    var playerSupporterPrice by remember { mutableStateOf<String?>(null) }
+    var playerBillingGateway by remember { mutableStateOf<com.retrobit.app.billing.SupporterPurchaseGateway?>(null) }
 
-    LaunchedEffect(preferredShader) {
-        currentShader = preferredShader
-        controller.currentShader = preferredShader
+    LaunchedEffect(preferredShader, previewShader) {
+        val target = previewShader ?: preferredShader
+        currentShader = target
+        controller.setShader(target)
     }
 
     LaunchedEffect(supporterUnlocked) {
@@ -587,16 +1147,201 @@ fun PlayerScreen(
     var coreFailed by remember { mutableStateOf(false) }
     var playerView by remember { mutableStateOf<GLRetroView?>(null) }
     var surfaceLifecycle by remember { mutableStateOf<PlayerSurfaceLifecycle?>(null) }
+
+    LaunchedEffect(activePerformanceMode, playerView, pspConstrained) {
+        if (game.consoleId != "psp") return@LaunchedEffect
+        val view = playerView ?: return@LaunchedEffect
+        if (appliedPerformanceMode == activePerformanceMode) return@LaunchedEffect
+        appliedPerformanceMode = activePerformanceMode
+        val updates = GamePerformancePolicy.runtimeVariables(activePerformanceMode, pspConstrained)
+        if (updates.isNotEmpty()) {
+            runCatching { view.updateVariables(*updates.map { (key, value) -> Variable(key, value) }.toTypedArray()) }
+            runCatching { view.requestRender() }
+        }
+    }
+
     var surfaceReady by remember { mutableStateOf(false) }
     var glError by remember { mutableStateOf<Int?>(null) }
     var viewGeneration by remember { mutableIntStateOf(0) }
     // The stored layout mode arrives a frame after the first composition, so derive the overlay
     // visibility instead of latching it: a TV has no touchscreen to press these buttons with.
     var overlayRequested by remember { mutableStateOf(true) }
+    // New games and pad connection changes clear the eye override; ordinary recomposition keeps it.
+    var touchForced by remember(game.id, padPresent) { mutableStateOf(false) }
     val overlayVisible = overlayRequested && !isTv
+    val showTouch = touchControlsVisible(overlayVisible, padPresent, touchForced)
+    // Portrait touch play splits the stage: the picture keeps the top band, the thumbs own the bottom.
+    val portraitStage = portrait && showTouch
+
     var menuVisible by remember { mutableStateOf(false) }
     var autoSaveStamp by remember { mutableStateOf<Long?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(supporterUnlocked) {
+        if (supporterUnlocked) {
+            previewShader = null
+            previewShaderSeconds = 0
+            supporterUpgradeHighlight = null
+            playerBillingGateway = null
+            onDispose { }
+        } else {
+            val gw = com.retrobit.app.billing.SupporterPurchase.create(app) { result ->
+                when (result) {
+                    is com.retrobit.app.billing.SupporterPurchaseResult.Price ->
+                        playerSupporterPrice = result.label
+                    is com.retrobit.app.billing.SupporterPurchaseResult.Purchased -> {
+                        val activePreview = previewShader
+                        previewShader = null
+                        previewShaderSeconds = 0
+                        supporterUpgradeHighlight = null
+                        scope.launch {
+                            app.container.settingsRepository.setSupporter(true, result.source)
+                            if (activePreview != null) {
+                                app.container.settingsRepository.setGameDisplay(game.id, activePreview)
+                            }
+                        }
+                        status = context.getString(R.string.supporter_unlocked_msg)
+                    }
+                    com.retrobit.app.billing.SupporterPurchaseResult.Pending ->
+                        status = context.getString(R.string.supporter_purchase_pending)
+                    is com.retrobit.app.billing.SupporterPurchaseResult.Failed ->
+                        status = context.getString(R.string.supporter_purchase_failed)
+                    else -> Unit
+                }
+            }
+            playerBillingGateway = gw
+            runCatching { gw.start() }
+            onDispose {
+                runCatching { gw.close() }
+                if (playerBillingGateway === gw) playerBillingGateway = null
+            }
+        }
+    }
+
+    LaunchedEffect(previewShader) {
+        val active = previewShader ?: return@LaunchedEffect
+        var left = 12
+        previewShaderSeconds = left
+        while (left > 0 && previewShader == active) {
+            delay(1_000L)
+            if (!menuVisible && supporterUpgradeHighlight == null) {
+                left--
+                previewShaderSeconds = left
+            }
+        }
+        if (previewShader == active) {
+            previewShader = null
+            previewShaderSeconds = 0
+        }
+    }
+    var slotBusy by remember { mutableStateOf(false) }
+    var quickSaveSlot by remember { mutableStateOf<Int?>(null) }
+
+    val cheatRepository = app.container.cheatRepository
+    var cheatPack by remember(game.id) { mutableStateOf<CheatRepository.CheatPack?>(null) }
+    var cheatsLoaded by remember(game.id) { mutableStateOf(false) }
+    var cheatBusy by remember { mutableStateOf(false) }
+    var cheatError by remember { mutableStateOf<String?>(null) }
+
+    val saveWriteFailedLabel = stringResource(R.string.player_save_write_failed)
+    val cheatsCrashDisabledLabel = stringResource(R.string.player_cheats_crash_disabled)
+    LaunchedEffect(saveWriteFailedLabel) {
+        controller.onSaveWriteFailed = {
+            scope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                status = saveWriteFailedLabel
+            }
+        }
+    }
+
+    // The core starts without cheats, so the switches saved for this game are re-applied here.
+    LaunchedEffect(game.id, sessionReady) {
+        if (!sessionReady) return@LaunchedEffect
+        val crashedWithCheats = cheatRepository.checkCrashAndDisableCheats(game.id)
+        val stored = cheatRepository.load(game.id)
+        if (stored != null) {
+            cheatPack = stored
+            if (crashedWithCheats) {
+                status = cheatsCrashDisabledLabel
+            } else {
+                val codes = cheatRepository.activeCodesToApply(game.consoleId, stored)
+                if (codes.isNotEmpty()) {
+                    cheatRepository.markApplying(game.id)
+                    controller.applyCheatCodes(codes) {
+                        cheatRepository.clearApplying()
+                        cheatRepository.markSessionActive(game.id)
+                    }
+                }
+            }
+        }
+        cheatsLoaded = true
+    }
+
+    // DualShock vs Digital on PS1 across all 4 ports based on console/game preset,
+    // with automatic Digital fallback for known pre-DualShock titles unless overridden per game.
+    val hasExplicitGamePreset = storedSettings.gamepadGameOverrides[game.id]?.consolePreset?.isNotBlank() == true
+    val effectiveConsolePreset = storedSettings.effectiveConsolePreset(game.id, game.consoleId)
+    val autoPreDualShock = game.consoleId == "ps1" && !hasExplicitGamePreset &&
+        isPreDualShockPs1Game(game.title, game.pendingEntry ?: game.fileName)
+    val effectivePs1Digital = game.consoleId == "ps1" && (
+        effectiveConsolePreset == com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL ||
+            autoPreDualShock
+        )
+    LaunchedEffect(playerView, sessionReady, game.consoleId, effectivePs1Digital) {
+        if (!sessionReady || game.consoleId != "ps1") return@LaunchedEffect
+        val view = playerView ?: return@LaunchedEffect
+        val wantDigital = effectivePs1Digital
+        view.queueEvent {
+            runCatching {
+                val allControllers = view.getControllers()
+                for (port in 0 until minOf(4, allControllers.size)) {
+                    val types = allControllers[port]
+                    val match = if (wantDigital) {
+                        types.firstOrNull {
+                            val d = it.description?.lowercase(java.util.Locale.ROOT).orEmpty()
+                            "standard" in d || "digital" in d || "retropad" in d
+                        }
+                    } else {
+                        types.firstOrNull {
+                            val d = it.description?.lowercase(java.util.Locale.ROOT).orEmpty()
+                            "dualshock" in d || "analog" in d
+                        }
+                    }
+                    if (match != null && match.id >= 0) view.setControllerType(port, match.id)
+                }
+            }
+        }
+    }
+
+    // Auto-select touch Light Gun controller on phones/tablets only (never on TV).
+    LaunchedEffect(playerView, sessionReady, isTv, game.id) {
+        if (isTv || !sessionReady) return@LaunchedEffect
+        val view = playerView ?: return@LaunchedEffect
+        if (!LightGunGames.isLightGunGame(game.consoleId, game.title, controller.romName)) return@LaunchedEffect
+        val targetPort = if (game.consoleId == "genesis") 0 else 1
+        view.queueEvent {
+            runCatching {
+                val allControllers = view.getControllers()
+                if (targetPort < allControllers.size) {
+                    val match = allControllers[targetPort].firstOrNull {
+                        val d = it.description?.lowercase(java.util.Locale.ROOT).orEmpty()
+                        "zapper" in d || "superscope" in d || "super scope" in d || "light phaser" in d || "lightgun" in d
+                    }
+                    if (match != null && match.id >= 0) view.setControllerType(targetPort, match.id)
+                }
+            }
+        }
+    }
+
+    // Collect Libretro rumble events and dispatch to physical controllers / Wi-Fi PhonePads.
+    LaunchedEffect(playerView, sessionReady) {
+        val view = playerView ?: return@LaunchedEffect
+        if (!sessionReady) return@LaunchedEffect
+        runCatching {
+            view.getRumbleEvents().collect { rumble ->
+                controller.onRumbleEvent?.invoke(rumble.port, rumble.strengthWeak, rumble.strengthStrong)
+            }
+        }
+    }
 
     LaunchedEffect(storedSettings.autoSaveState) {
         controller.autoSaveEnabled = storedSettings.autoSaveState
@@ -609,9 +1354,9 @@ fun PlayerScreen(
         autoSaveStamp = withContext(Dispatchers.IO) { controller.autoTimestamp() }
         while (true) {
             delay(120_000)
-            if (controller.coreLoaded) {
-                controller.saveAutoState()
-                autoSaveStamp = controller.autoTimestamp()
+            if (controller.coreLoaded && !controller.emulationPaused) {
+                controller.saveAutoState()?.await()
+                autoSaveStamp = withContext(Dispatchers.IO) { controller.autoTimestamp() }
             }
         }
     }
@@ -619,17 +1364,25 @@ fun PlayerScreen(
     val savedLabel = stringResource(R.string.player_state_saved)
     val stateFailedLabel = stringResource(R.string.player_state_failed)
     val stateLoadedLabel = stringResource(R.string.player_state_loaded)
+    val olderStateLoadedLabel = stringResource(R.string.player_state_loaded_older)
     val resetLabel = stringResource(R.string.player_reset_done)
-    val applyAllLabel = stringResource(R.string.player_apply_all_done)
+    val cheatNotFoundLabel = stringResource(R.string.player_cheats_not_found)
+    val cheatOfflineLabel = stringResource(R.string.player_cheats_offline)
+
+    var confirmExitOpen by remember(game.id) { mutableStateOf(false) }
 
     SideEffect {
-        controller.menuOpen = menuVisible || startupChoice == null || startupFailed || !sessionReady
-        controller.inputReady = sessionReady && surfaceReady && glError == null && playerView === controller.view
-        controller.setEmulationPaused(menuVisible || !sessionReady || startupFailed || glError != null)
+        controller.menuOpen = menuVisible || confirmExitOpen || quickSaveSlot != null || slotBusy || exitingCrt || supporterUpgradeHighlight != null || startupChoice == null || startupFailed || !sessionReady
+        controller.inputReady = sessionReady && surfaceReady && glError == null && !exitingCrt && !confirmExitOpen && supporterUpgradeHighlight == null && playerView === controller.view
+        controller.setEmulationPaused(menuVisible || confirmExitOpen || quickSaveSlot != null || slotBusy || exitingCrt || supporterUpgradeHighlight != null || !sessionReady || startupFailed || glError != null)
     }
 
-    LaunchedEffect(attempt, bootPrepared) {
-        if (!bootPrepared || startupChoice == null) return@LaunchedEffect
+    var firmwareProblem by remember(game.id) { mutableStateOf<String?>(null) }
+    var hleInUse by remember(game.id) { mutableStateOf(false) }
+    var runtimeVars by remember(game.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var uiSpeed by remember(game.id) { mutableIntStateOf(controller.fastForwardSpeed) }
+    LaunchedEffect(attempt, game.id) {
+        firmwareProblem = null
         coreFile = null
         romFile = null
         romFailed = false
@@ -638,6 +1391,23 @@ fun PlayerScreen(
             coreFailed = true
             return@LaunchedEffect
         }
+        val neoVariables = if (game.consoleId == "neogeo") {
+            val fw = withContext(Dispatchers.IO) {
+                com.retrobit.app.data.NeoGeoFirmware.read(coreManager.systemDirectory)
+            }
+            val variables = fw.variables(storedSettings.neogeoBiosMode)
+            val mode = variables.getValue("geolith_system_type")
+            val missing = fw.missing(mode)
+            android.util.Log.i("RetroPlayer", "firmware mode=$mode missing=$missing")
+            if (missing.isNotEmpty()) {
+                val archive = if (mode == "aes") "aes.zip" else "neogeo.zip"
+                firmwareProblem = "$archive · " + context.getString(R.string.bios_entries_missing, missing.joinToString(", ")) +
+                    "\n" + context.getString(R.string.player_neogeo_incomplete)
+                coreFailed = true
+                return@LaunchedEffect
+            }
+            variables
+        } else null
         val resolved = try {
             importer.prepareRom(game)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -656,16 +1426,107 @@ fun PlayerScreen(
             coreFailed = true
             return@LaunchedEffect
         }
-        try {
-            coreManager.prepareSystemFiles(selected)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            coreFailed = true
-            return@LaunchedEffect
+        val (preparedVars, missingPs1Bios) = withContext(Dispatchers.IO) {
+            coreManager.prepareSystemAssets(game.consoleId)
+            val mode = if (game.filePath.startsWith("content://")) "linked" else "imported"
+            val bios = runCatching { coreManager.installedBiosNames() }.getOrDefault(emptyList())
+            android.util.Log.i("RetroPlayer", "session_start consoleId=${game.consoleId} " +
+                "core=${coreManager.coreFile(selected).name} mode=$mode rom=${resolved.name} " +
+                "biosCount=${bios.size} bios=[${bios.joinToString(",")}]")
+            val gameOpts = storedSettings.gameDisplayOverrides[game.id]?.coreOptions.orEmpty()
+            val ps1Override = if (game.consoleId == "ps1" && displayOverride?.ps1EnhancedRes != null) {
+                val flag = if (effectivePs1Enhanced) "enabled" else "disabled"
+                mapOf("pcsx_rearmed_neon_enhancement_enable" to flag)
+            } else emptyMap()
+            val variables = neoVariables ?: coreManager.runtimeInitVariables(
+                consoleId = game.consoleId,
+                settings = storedSettings,
+                userOptions = gameOpts + ps1Override,
+                smoothSound = effectiveSmoothSound
+            )
+            variables to (game.consoleId == "ps1" && variables["pcsx_rearmed_bios"] == "auto" && !coreManager.hasPs1Bios())
         }
+        hleInUse = missingPs1Bios || preparedVars["pcsx_rearmed_bios"] == "HLE"
+        val launchNotice = when {
+            missingPs1Bios -> R.string.player_ps1_hle_notice
+            game.consoleId == "psp" && DeviceClass.isConstrained(context) -> R.string.player_psp_constrained_notice
+            else -> null
+        }
+        launchNotice?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+        runtimeVars = preparedVars
         coreFile = coreManager.coreFile(selected)
-        romFile = resolved
+        romFile = if (game.consoleId == "neogeo") withContext(Dispatchers.IO) {
+            com.retrobit.app.data.NeoGeoZipConverter.forPlayback(resolved, context.cacheDir)
+        } else resolved
+    }
+
+    val mvsBoot = needsMvsBootMask(game.consoleId, runtimeVars)
+    var mvsRevealed by remember(playerView) { mutableStateOf(false) }
+    val maskMvs = mvsBoot && !mvsRevealed && startupChoice != null && !startupFailed &&
+        !coreFailed && !romFailed && glError == null && !exitingCrt
+    var bootFlashStarted by remember(game.id, viewGeneration) { mutableStateOf(false) }
+    LaunchedEffect(startupChoice, startupFailed, glError, coreFailed, romFailed, core, viewGeneration, runtimeVars) {
+        if (mvsBoot || coreFailed || romFailed || startupFailed || glError != null || core == null) {
+            bootFlash = false
+        } else if (!bootFlashStarted && startupChoice != null && storedSettings.animates(UiEffect.PLAYER) &&
+            (game.consoleId != "neogeo" || runtimeVars.isNotEmpty())
+        ) {
+            bootFlashStarted = true
+            bootFlash = true
+        }
+    }
+
+    var firstFrameRendered by remember(playerView) { mutableStateOf(false) }
+    var frameTimedOut by remember(playerView) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var beforeWarningWrites by remember(playerView) { mutableStateOf(false) }
+    var frozen by remember(playerView) { mutableStateOf(false) }
+    var pictureChecked by remember(playerView) { mutableStateOf(false) }
+    val monitor = game.consoleId == "neogeo" && sessionReady && firstFrameRendered &&
+        !pictureChecked && !bootFlash && !maskMvs && !menuVisible && !confirmExitOpen && !slotBusy &&
+        quickSaveSlot == null && !exitingCrt && glError == null
+    LaunchedEffect(playerView, lifecycle, monitor) {
+        val view = playerView ?: return@LaunchedEffect
+        if (!monitor) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // A GL draw event alone says nothing about whether the core is producing a picture.
+            // Sample the game surface only. A failed copy is never a black frame.
+            val initial = sampleStartupPicture(view) ?: return@repeatOnLifecycle
+            // Once the picture changes, startup succeeded. Avoid ongoing PixelCopy during play.
+            for (sample in 1..4) {
+                delay(5_000)
+                if (controller.view !== view || controller.emulationPaused) return@repeatOnLifecycle
+                val next = sampleStartupPicture(view) ?: return@repeatOnLifecycle
+                if (!initial.contentEquals(next)) {
+                    pictureChecked = true
+                    return@repeatOnLifecycle
+                }
+            }
+            pictureChecked = true
+            android.util.Log.w("RetroPlayer", "startup_picture_static seconds=20 black=" +
+                initial.all { (it and 0xffffff) == 0 })
+            beforeWarningWrites = controller.writesAllowed
+            frozen = true
+            controller.onInputReset?.invoke()
+            controller.writesAllowed = false
+            sessionReady = false
+            controller.setEmulationPaused(true)
+        }
+    }
+    val waitingForFrame = playerView != null && !firstFrameRendered && !startupFailed && glError == null &&
+        (!surfaceReady || sessionReady) && !menuVisible && !confirmExitOpen && quickSaveSlot == null && !slotBusy && !exitingCrt
+    LaunchedEffect(playerView, lifecycle, waitingForFrame) {
+        if (!waitingForFrame) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(15_000L)
+            if (firstFrameRendered || controller.view !== playerView || menuVisible || confirmExitOpen ||
+                quickSaveSlot != null || slotBusy || exitingCrt || startupFailed || glError != null) return@repeatOnLifecycle
+            controller.writesAllowed = false
+            controller.inputReady = false
+            sessionReady = false
+            frameTimedOut = true
+            startupFailed = true
+        }
     }
 
     LaunchedEffect(playerView) {
@@ -679,37 +1540,54 @@ fun PlayerScreen(
         val view = playerView ?: return@LaunchedEffect
         val restoreGate = StartupRestoreGate()
         launch {
-            view.getGLRetroEvents().collect { event ->
-                if (controller.view !== view) return@collect
-                // The flow replays only its latest event: a frame can replace SurfaceCreated
-                // before we subscribe. Frames also restore readiness after a preserved-EGL pause.
-                if (event is GLRetroView.GLRetroEvents.SurfaceCreated ||
-                    event is GLRetroView.GLRetroEvents.FrameRendered
-                ) {
+            // A preserved EGL surface can resume with a replayed frame. Subscribe just until
+            // readiness on each resume. Never cancel a restore halfway through a disk read.
+            lifecycle.currentStateFlow.collect { state ->
+                if (state != Lifecycle.State.RESUMED) return@collect
+                view.getGLRetroEvents().first { event ->
+                    if (controller.view !== view || frameTimedOut || glError != null) return@first true
+                    val frame = event is GLRetroView.GLRetroEvents.FrameRendered
+                    if (!frame && event !is GLRetroView.GLRetroEvents.SurfaceCreated) return@first false
+                    if (frame) firstFrameRendered = true
                     surfaceReady = true
-                    val resumed = (context as? ComponentActivity)?.lifecycle?.currentState
-                        ?.isAtLeast(Lifecycle.State.RESUMED) == true
-                    if (resumed) {
+                    if (lifecycle.currentState == Lifecycle.State.RESUMED) {
                         controller.coreLoaded = true
                         if (restoreGate.begin()) {
                             // Freeze before reading/restoring. No input, stats, timer or writes yet.
                             controller.setEmulationPaused(true)
                             val restore = startupChoice == "resume" || controller.session.state != null
-                            val (result, sramOk) = withContext(Dispatchers.IO) {
-                                val batteryOk = runCatching {
-                                    controller.view === view && (bootSram?.let { view.unserializeSRAM(it) } ?: true)
-                                }.getOrDefault(false)
-                                val restored = batteryOk && runCatching {
-                                    val bytes = if (restore) controller.session.state
-                                        ?: startupProgress?.snapshot?.read() else null
+                            val snapshot = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    if (restore) controller.session.state ?: startupProgress?.snapshot?.read() else null
+                                }
+                            }
+                            if (controller.view !== view) return@first true
+                            val sramOk = runCatching {
+                                bootSram?.let { view.unserializeSRAM(it) } ?: true
+                            }.getOrDefault(false)
+                            if (sramOk && !skipBootSram) {
+                                val rtcResult = withContext(Dispatchers.IO) {
+                                    com.retrobit.app.data.SaveBackupManager.readSramSafely(rtcFile)
+                                }
+                                controller.rtcRestoreFailed = when (rtcResult) {
+                                    com.retrobit.app.data.SramReadResult.Missing -> false
+                                    is com.retrobit.app.data.SramReadResult.ReadError -> true
+                                    is com.retrobit.app.data.SramReadResult.Loaded -> {
+                                        if (rtcResult.bytes.isEmpty()) false
+                                        else !runCatching { view.unserializeRTC(rtcResult.bytes) }.getOrDefault(false)
+                                    }
+                                }
+                            } else {
+                                controller.rtcRestoreFailed = false
+                            }
+                            val result = sramOk && snapshot.fold(onSuccess = { bytes ->
+                                runCatching {
                                     if (bytes != null) {
                                         check(bytes.isNotEmpty())
-                                        if (controller.view !== view) false else view.unserializeState(bytes)
+                                        view.unserializeState(bytes)
                                     } else !restore || startupProgress?.sram != null || controller.session.sram != null
                                 }.getOrDefault(false)
-                                restored to batteryOk
-                            }
-                            if (controller.view !== view) return@collect
+                            }, onFailure = { false })
                             val accepted = result && glError == null
                             restoreGate.complete(accepted)
                             controller.writesAllowed = restoreGate.writesAllowed
@@ -718,9 +1596,44 @@ fun PlayerScreen(
                             startupFailed = !accepted
                             controller.onInputReset?.invoke()
                         }
-                        controller.inputReady = sessionReady && glError == null
-                        controller.setEmulationPaused(menuVisible || !sessionReady || startupFailed || glError != null)
+                        controller.inputReady = sessionReady && glError == null && !confirmExitOpen && !exitingCrt
+                        controller.setEmulationPaused(menuVisible || confirmExitOpen || quickSaveSlot != null ||
+                            slotBusy || exitingCrt || !sessionReady || startupFailed || glError != null)
                     }
+                    frame || startupFailed
+                }
+            }
+        }
+        if (game.consoleId == "psp") launch {
+            val frameRateSampler = FrameRateSampler()
+            var lastPerformanceChangeMs = 0L
+            view.getGLRetroEvents().collect { event ->
+                if (event !is GLRetroView.GLRetroEvents.FrameRendered || controller.view !== view) return@collect
+                if (sessionReady && !controller.emulationPaused && view.frameSpeed == 1) {
+                    val now = SystemClock.uptimeMillis()
+                    frameRateSampler.onFrame(now)
+                    val averageFps = frameRateSampler.sample(now)
+                    if (averageFps != null) {
+                        val nextMode = if (currentPerformanceMode == GamePerformancePolicy.AUTO) {
+                            GamePerformancePolicy.automaticMode(activePerformanceMode, averageFps)
+                        } else activePerformanceMode
+                        if (nextMode != activePerformanceMode && now - lastPerformanceChangeMs >= 15_000L) {
+                            activePerformanceMode = nextMode
+                            lastPerformanceChangeMs = now
+                        }
+                        scope.launch {
+                            app.container.settingsRepository.setGamePerformance(
+                                game.id,
+                                GamePerformancePrefs(
+                                    mode = currentPerformanceMode,
+                                    averageFps = averageFps,
+                                    sampledAt = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    frameRateSampler.reset()
                 }
             }
         }
@@ -754,6 +1667,13 @@ fun PlayerScreen(
                 val pausedMs = controller.pausedMillis() - pausedAtStart
                 val seconds = (SystemClock.elapsedRealtime() - startedAt - pausedMs) / 1000
                 if (seconds >= 5) libraryRepository.recordPlayTime(game.id, seconds)
+                if (seconds >= com.retrobit.app.review.InAppReviewPolicy.MIN_COUNTED_SESSION_SECONDS &&
+                    glError == null && !startupFailed
+                ) {
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        app.container.settingsRepository.recordCompletedPlaySession(seconds)
+                    }
+                }
             }
         }
     }
@@ -766,8 +1686,8 @@ fun PlayerScreen(
     }
 
     val closeMenu: () -> Unit = {
-        controller.onInputReset?.invoke()
-        controller.releaseInput()
+        com.retrobit.app.ui.screens.PhonePadLobby.showCode = false
+        controller.resetControllerInput()
         menuVisible = false
         controller.menuOpen = false
         controller.setEmulationPaused(false)
@@ -775,20 +1695,117 @@ fun PlayerScreen(
 
     val openMenu: () -> Unit = {
         if (!menuVisible && sessionReady && surfaceReady && glError == null && controller.view != null) {
+            bootFlash = false
             // Own input immediately, not one coroutine/recomposition after BACK was released.
+            if (controller.menuOpen) controller.resetControllerInput()
             controller.menuOpen = true
             controller.setEmulationPaused(true)
             controller.currentShader = currentShader
-            controller.releaseInput()
+            // Capture here, while the surface is alive: exit may dispose it before PixelCopy.
+            controller.cacheAutoFrame()
             controller.saveSram()
             autoSaveStamp = controller.autoTimestamp()
             menuVisible = true
         }
     }
+    LaunchedEffect(openMenu) {
+        controller.onRequestPause = openMenu
+    }
 
+    fun stopAfterFailedRestore() {
+        controller.writesAllowed = false
+        controller.inputReady = false
+        controller.resetControllerInput()
+        controller.setEmulationPaused(true)
+        sessionReady = false
+        menuVisible = false
+        quickSaveSlot = null
+        startupFailed = true
+    }
+    fun saveSlot(slot: Int) {
+        if (slotBusy || slot !in 1..slotLimit) return
+        val glView = controller.view
+        controller.releaseInput()
+        controller.setEmulationPaused(true)
+        val data = controller.captureState()
+        if (glView == null || data == null) {
+            status = stateFailedLabel
+            if (!menuVisible) controller.setEmulationPaused(false)
+            return
+        }
+        slotBusy = true
+        captureGameFrame(glView, touchScreenAspect(game.consoleId, controller.romName)) { frame ->
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    val ok = withContext(NonCancellable + Dispatchers.IO) {
+                        controller.saveState(slot, data, frame)
+                    }
+                    status = if (ok) savedLabel else stateFailedLabel
+                    if (ok) {
+                        activeSlot = slot
+                        controller.activeSlot = slot
+                        slotVersion++
+                    }
+                } finally {
+                    frame?.recycle()
+                    slotBusy = false
+                    if (!menuVisible && sessionReady && !startupFailed) controller.setEmulationPaused(false)
+                }
+            }
+        }
+    }
+    fun quickLoad() {
+        if (slotBusy || !controller.hasState(activeSlot)) {
+            status = stateFailedLabel
+            return
+        }
+        controller.resetControllerInput()
+        controller.setEmulationPaused(true)
+        val ok = controller.loadState(activeSlot)
+        status = if (ok) stateLoadedLabel else stateFailedLabel
+        if (ok) {
+            slotVersion++
+            controller.setEmulationPaused(false)
+        } else stopAfterFailedRestore()
+    }
+
+    val finishPlayer = {
+        surfaceLifecycle?.dispose()
+        surfaceLifecycle = null
+        onExit(when {
+            frozen -> "static_frame"
+            frameTimedOut -> "no_frame"
+            glError != null -> "gl_error"
+            romFailed -> "rom_unavailable"
+            coreFailed -> "core_unavailable"
+            startupFailed -> "startup_failed"
+            else -> "user_exit"
+        })
+    }
     val exitPlayer: () -> Unit = {
-        controller.pauseForSave()
-        onExit()
+        if (!exitingCrt) {
+            confirmExitOpen = false
+            cheatRepository.clearSessionActive()
+            runCatching { playerView?.audioEnabled = false }
+            controller.cacheAutoFrame()
+            controller.pauseForSave()
+            if (storedSettings.animates(UiEffect.PLAYER) && surfaceReady && glError == null) {
+                menuVisible = false
+                quickSaveSlot = null
+                exitingCrt = true
+            } else {
+                finishPlayer()
+            }
+        }
+    }
+
+    val requestExit: () -> Unit = {
+        if (storedSettings.confirmExit && sessionReady && glError == null) {
+            menuVisible = false
+            confirmExitOpen = true
+        } else {
+            exitPlayer()
+        }
     }
 
     // A GL/library failure can be a stale surface or a transient driver error; rebuild the view
@@ -815,6 +1832,10 @@ fun PlayerScreen(
 
     BackHandler {
         when {
+            exitingCrt -> Unit
+            frozen || frameTimedOut -> exitPlayer()
+            confirmExitOpen -> confirmExitOpen = false
+            quickSaveSlot != null -> { quickSaveSlot = null; closeMenu() }
             startupChoice == null || startupFailed -> exitPlayer()
             glError != null -> exitPlayer()
             menuVisible -> closeMenu()
@@ -823,8 +1844,216 @@ fun PlayerScreen(
         }
     }
 
-    CompositionLocalProvider(LocalIsTv provides isTv) {
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    CompositionLocalProvider(
+        LocalConstrained provides controller.constrainedDevice,
+        LocalIsTv provides isTv,
+        LocalUiEffects provides storedSettings,
+        LocalPadUse provides padUse
+    ) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+        val stage = if (portraitStage) {
+            portraitStageFor(
+                game.consoleId,
+                game.pendingEntry ?: game.fileName.ifBlank { game.filePath },
+                maxHeight,
+                storedSettings.touchLayout(game.consoleId, true).deckFraction
+            )
+        } else null
+        val touchLayout = storedSettings.touchLayout(game.consoleId, portrait)
+        val screen = if (showTouch) {
+            touchScreenBounds(
+                maxWidth.value, maxHeight.value, portrait, touchLayout,
+                touchScreenAspect(game.consoleId, controller.romName),
+                if (portrait) 0f else touchLandscapeInset(
+                    game.consoleId, controller.romName, storedSettings.touchThemeFor(game.consoleId)
+                )
+            )
+        } else TouchScreenBounds(0f, 0f, maxWidth.value, maxHeight.value)
+        val screenModifier = Modifier.offset(screen.left.dp, screen.top.dp)
+            .size(screen.width.dp, screen.height.dp)
+        val holeFor: (Size) -> Rect = { size ->
+            val sx = size.width / maxWidth.value
+            val sy = size.height / maxHeight.value
+            Rect(screen.left * sx, screen.top * sy,
+                (screen.left + screen.width) * sx, (screen.top + screen.height) * sy)
+        }
+        val shellShape = remember(screen) {
+            object : Shape {
+                override fun createOutline(
+                    size: Size,
+                    layoutDirection: LayoutDirection,
+                    density: Density
+                ): Outline {
+                    return Outline.Generic(
+                        Path().apply {
+                            fillType = PathFillType.EvenOdd
+                            addRect(Rect(0f, 0f, size.width, size.height))
+                            addRect(holeFor(size))
+                        }
+                    )
+                }
+            }
+        }
+        var softFrame by remember(playerView) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(playerView, portraitStage, storedSettings.portraitFill, menuVisible) {
+            if (!portraitStage || storedSettings.portraitFill != SettingsData.FILL_BLUR) {
+                softFrame = null
+                return@LaunchedEffect
+            }
+            if (menuVisible) return@LaunchedEffect
+            var liveBitmap: Bitmap? = null
+            var retiringBitmap: Bitmap? = null
+            try {
+                while (true) {
+                    delay(700)
+                    val surface = playerView ?: continue
+                    if (surface.width <= 0 || surface.height <= 0) continue
+                    val tiny = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+                    val frame = suspendCancellableCoroutine<Bitmap?> { cont ->
+                        runCatching {
+                            PixelCopy.request(surface, tiny, { result ->
+                                if (result == PixelCopy.SUCCESS && cont.isActive) cont.resume(tiny)
+                                else {
+                                    tiny.recycle()
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            }, Handler(Looper.getMainLooper()))
+                        }.onFailure {
+                            tiny.recycle()
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                    if (frame != null) {
+                        retiringBitmap?.recycle()
+                        retiringBitmap = liveBitmap
+                        liveBitmap = frame
+                        softFrame = frame.asImageBitmap()
+                    }
+                }
+            } finally {
+                if (!portraitStage || storedSettings.portraitFill != SettingsData.FILL_BLUR) {
+                    softFrame = null
+                }
+                retiringBitmap?.recycle()
+                retiringBitmap = null
+                liveBitmap = null
+            }
+        }
+        val shellFill: @Composable () -> Unit = {
+            if (stage != null && storedSettings.portraitFill != SettingsData.FILL_BLACK) {
+                val shellClip = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        shape = shellShape
+                        clip = true
+                    }
+                when (storedSettings.portraitFill) {
+                    SettingsData.FILL_BLUR -> Box(shellClip) {
+                        softFrame?.let { image ->
+                            Image(image, contentDescription = null, contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.Medium, modifier = Modifier.fillMaxSize())
+                        }
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
+                        Box(
+                            Modifier.fillMaxSize().drawBehind {
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        0f to stage.tint.copy(alpha = 0.10f),
+                                        1f to stage.tint.copy(alpha = 0.30f)
+                                    )
+                                )
+                            }
+                        )
+                    }
+                    else -> Box(
+                        shellClip.drawBehind {
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.35f to stage.tint.copy(alpha = 0.22f),
+                                    1f to stage.tint.copy(alpha = 0.50f)
+                                )
+                            )
+                            val bodyTop = (size.height - stage.panelHeight.toPx() - 8.dp.toPx())
+                                .coerceAtLeast(0f)
+                            val corner = minOf(26.dp.toPx(), bodyTop)
+                            val body = Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        Rect(0f, bodyTop, size.width, size.height),
+                                        CornerRadius(corner)
+                                    )
+                                )
+                            }
+                            drawPath(body, stage.tint.copy(alpha = 0.26f))
+                            drawLine(
+                                Color.White.copy(alpha = 0.16f),
+                                Offset(corner, bodyTop + 1.dp.toPx()),
+                                Offset(size.width - corner, bodyTop + 1.dp.toPx()),
+                                1.5.dp.toPx()
+                            )
+                        }
+                    )
+                }
+                Box(
+                    shellClip.drawBehind {
+                        val hole = holeFor(size)
+                        val step = 6.dp.toPx()
+                        var y = step
+                        while (y < size.height) {
+                            drawLine(
+                                Color.White.copy(alpha = 0.02f),
+                                Offset(0f, y),
+                                Offset(size.width, y),
+                                1f
+                            )
+                            y += step
+                        }
+                        val glow = 16.dp.toPx()
+                        if (hole.bottom < size.height) {
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to stage.tint.copy(alpha = 0.34f),
+                                    1f to Color.Transparent
+                                ),
+                                topLeft = Offset(hole.left, hole.bottom),
+                                size = Size(hole.width, glow)
+                            )
+                        }
+                        if (hole.top > 0f) {
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    1f to stage.tint.copy(alpha = 0.34f)
+                                ),
+                                topLeft = Offset(hole.left, hole.top - glow),
+                                size = Size(hole.width, glow)
+                            )
+                        }
+                        if (hole.left > 0f) {
+                            drawRect(
+                                Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    1f to stage.tint.copy(alpha = 0.30f)
+                                ),
+                                topLeft = Offset(hole.left - glow, hole.top),
+                                size = Size(glow, hole.height)
+                            )
+                        }
+                        if (hole.right < size.width) {
+                            drawRect(
+                                Brush.horizontalGradient(
+                                    0f to stage.tint.copy(alpha = 0.30f),
+                                    1f to Color.Transparent
+                                ),
+                                topLeft = Offset(hole.right, hole.top),
+                                size = Size(glow, hole.height)
+                            )
+                        }
+                    }
+                )
+            }
+        }
         val readyCore = coreFile
         val readyRom = romFile
         if (startupChoice != null && bootPrepared && readyCore != null && readyRom != null) {
@@ -836,26 +2065,39 @@ fun PlayerScreen(
                         gameFilePath = readyRom.absolutePath
                         systemDirectory = coreManager.systemDirectory.absolutePath
                         savesDirectory = coreManager.savesDirectory.absolutePath
-                        variables = core?.variables.orEmpty()
+                        variables = (core?.variables.orEmpty() + runtimeVars + performanceVariables)
                             .map { (key, value) -> Variable(key, value) }.toTypedArray()
-                        saveRAMState = bootSram
+                        // Loaded and verified once after core surface initialization so a mismatched .srm
+                        // does not double-load or permanently block a fresh start.
+                        saveRAMState = null
                         shader = controller.shaderConfigFor(preferredShader)
-                        viewportAlignment = ViewportAlignment.CENTER
+                        viewportAlignment = when (storedSettings.viewportAlignment) {
+                            SettingsData.VIEWPORT_TOP -> ViewportAlignment.TOP
+                            SettingsData.VIEWPORT_BOTTOM -> ViewportAlignment.BOTTOM
+                            else -> ViewportAlignment.CENTER
+                        }
+                        // GBA's small low-latency buffer is prone to underruns.
+                        preferLowLatencyAudio = playerPrefersLowLatencyAudio(
+                            game.consoleId, com.retrobit.app.data.DeviceClass.isConstrained(ctx)
+                        )
                     }
                     GLRetroView(ctx, data).also { view ->
+                        view.aspectRatioOverride = ScreenSize.ratioOf(effectiveScreenSize)
+                        view.fastForwardAudioMode = storedSettings.ffAudioMode
+                        view.audioFilter = desiredAudioFilter(game.consoleId, controller.romName, effectiveSmoothSound)
                         // Activity routes ROM input; the native surface must never steal menu focus.
                         view.isFocusable = false
                         view.isFocusableInTouchMode = false
                         controller.inputReady = false
                         controller.coreLoaded = false
-                        controller.bindView(view)
                         (ctx as? ComponentActivity)?.lifecycle?.let {
-                            surfaceLifecycle = PlayerSurfaceLifecycle(it, view)
+                            surfaceLifecycle = PlayerSurfaceLifecycle(it, view, controller)
                         }
+                        controller.bindView(view)
                         playerView = view
                     }
                 },
-                modifier = Modifier.fillMaxSize().focusProperties { canFocus = false },
+                modifier = screenModifier.focusProperties { canFocus = false },
                 onRelease = { released ->
                     if (surfaceLifecycle?.view === released) {
                         surfaceLifecycle?.dispose()
@@ -874,41 +2116,71 @@ fun PlayerScreen(
                 }
             )
             }
-            if (currentShader in SettingsData.SUPPORTER_SHADERS && glError == null) {
-                ShaderPackOverlay(packId = currentShader)
+            val overlayShader = when {
+                currentShader in SettingsData.SUPPORTER_SHADERS -> {
+                    val handheld = ConsoleCatalog.isHandheld(game.consoleId) ||
+                        (game.consoleId == "genesis" && controller.romName.endsWith(".gg", true))
+                    if (handheld && currentShader in listOf(
+                        SettingsData.SHADER_APERTURE, SettingsData.SHADER_SCANLINE
+                    )) SettingsData.SHADER_DOTMATRIX else currentShader
+                }
+                // Hardware-rendered GLES3 cores (N64) bypass LibretroDroid's software shader pass,
+                // so render crisp Compose CRT/LCD/Sharp overlays directly over the viewport.
+                game.consoleId == "n64" -> {
+                    val resolved = if (currentShader == SettingsData.SHADER_AUTO) {
+                        SettingsData.automaticShader(game.consoleId, controller.romName, controller.constrainedDevice)
+                    } else currentShader
+                    resolved.takeIf {
+                        it in setOf(
+                            SettingsData.SHADER_CRT,
+                            SettingsData.SHADER_LCD,
+                            SettingsData.SHADER_SHARP
+                        )
+                    }
+                }
+                else -> null
+            }
+            if (overlayShader != null && glError == null) {
+                ShaderPackOverlay(packId = overlayShader, modifier = screenModifier)
             }
         }
+        shellFill()
 
-        if (startupChoice != null && !startupFailed && (readyCore == null || readyRom == null)) {
+        if (startupChoice != null && !startupFailed && (coreFailed || romFailed || core == null)) {
             CoreSetup(
                 game = game,
                 core = core,
                 isTr = isTr,
-                failed = coreFailed || romFailed,
+                failed = coreFailed || romFailed || core == null,
                 failureMessage = when {
+                    firmwareProblem != null -> firmwareProblem
                     romFailed -> stringResource(R.string.player_error_game)
                     coreFailed || core == null ->
                         if (core == null) stringResource(R.string.player_core_missing)
                         else stringResource(R.string.player_core_failed_desc, core?.displayName ?: "")
                     else -> null
                 },
-                busyLabel = if (bootPrepared && readyRom == null && !romFailed) {
-                    stringResource(R.string.player_rom_unpacking)
-                } else null,
+                busyLabel = null,
                 onRetry = { attempt++ },
                 onExit = exitPlayer
             )
         }
 
+        if (startupChoice != null && !startupFailed && glError == null &&
+            !coreFailed && !romFailed && core != null && !sessionReady && !bootFlash && !frozen
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black))
+        }
+
         val view = playerView
-        if (sessionReady && view != null && glError == null && !menuVisible) {
+        LaunchedEffect(view) { view?.viewportAlignment = ViewportAlignment.CENTER }
+        if (sessionReady && view != null && glError == null && !menuVisible && quickSaveSlot == null && !slotBusy && !bootFlash && !maskMvs && !exitingCrt) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .safeDrawingPadding()
             ) {
                 // On a TV BACK or the gamepad combo opens the menu; its Exit action leaves the game.
-                if (!isTv) {
+                if (!isTv && !showTouch) {
                     Row(
                         Modifier
                             .align(Alignment.TopStart)
@@ -916,11 +2188,22 @@ fun PlayerScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        GlassButton(icon = Icons.Rounded.Menu) { openMenu() }
+                        if (!showTouch) GlassButton(
+                            icon = Icons.Rounded.Menu,
+                            contentDescription = stringResource(R.string.hint_menu)
+                        ) { openMenu() }
                         Spacer(Modifier.width(10.dp))
                         GlassButton(
-                            icon = if (overlayVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility
-                        ) { overlayRequested = !overlayVisible }
+                            icon = if (showTouch) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = stringResource(
+                                if (showTouch) R.string.player_hide_controls else R.string.player_show_controls
+                            )
+                        ) {
+                            if (padPresent) {
+                                touchForced = !showTouch
+                                overlayRequested = true
+                            } else overlayRequested = !overlayVisible
+                        }
                         Spacer(Modifier.width(14.dp))
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -937,56 +2220,50 @@ fun PlayerScreen(
                             )
                         }
                         Spacer(Modifier.weight(1f))
-                        GlassButton(icon = Icons.Rounded.Close) { exitPlayer() }
+                        if (!showTouch) GlassButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.player_exit)
+                        ) { exitPlayer() }
                     }
                 }
 
-                if (overlayVisible) {
-                    Row(
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 20.dp, end = 12.dp, bottom = 18.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ShoulderButton("L2", KeyEvent.KEYCODE_BUTTON_L2, view)
-                                ShoulderButton("L1", KeyEvent.KEYCODE_BUTTON_L1, view)
-                            }
-                            Dpad(view)
-                        }
-                        if (analogConsole) {
-                            AnalogStick(view)
-                        }
-                    }
-
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 20.dp, bottom = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ShoulderButton("R1", KeyEvent.KEYCODE_BUTTON_R1, view)
-                            ShoulderButton("R2", KeyEvent.KEYCODE_BUTTON_R2, view)
-                        }
-                        FaceButtons(view)
-                    }
-
-                    Row(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        PillButton("SELECT", KeyEvent.KEYCODE_BUTTON_SELECT, view)
-                        PillButton("START", KeyEvent.KEYCODE_BUTTON_START, view)
-                    }
+                if (showTouch) {
+                    // Touch labels are logical RetroPad keys; physical gamepad preferences do not remap them.
+                    TouchControlsOverlay(
+                        view = view,
+                        consoleId = game.consoleId,
+                        romName = game.pendingEntry ?: game.fileName.ifBlank { game.filePath },
+                        sizeSetting = storedSettings.touchSize,
+                        opacitySetting = storedSettings.touchOpacity,
+                        haptics = storedSettings.touchHaptics,
+                        hapticsRelease = storedSettings.touchHapticsRelease,
+                        themeSetting = storedSettings.touchThemeFor(game.consoleId),
+                        sensitivitySetting = storedSettings.touchSensitivity,
+                        onKey = { action, key -> controller.onTouchKey?.invoke(action, key) },
+                        onMotion = { source, x, y -> controller.onTouchMotion?.invoke(source, x, y) },
+                        preset = storedSettings.touchPreset(game.consoleId),
+                        portrait = portrait,
+                        custom = storedSettings.touchLayout(game.consoleId, portrait),
+                        onMenu = openMenu,
+                        onExit = exitPlayer,
+                        onQuickSave = {
+                            if (controller.hasState(activeSlot)) {
+                                controller.resetControllerInput()
+                                controller.setEmulationPaused(true)
+                                quickSaveSlot = activeSlot
+                            } else saveSlot(activeSlot)
+                        },
+                        onQuickLoad = { quickLoad() },
+                        onHideTouch = if (padPresent) ({ touchForced = false }) else null,
+                        speed = uiSpeed,
+                        onCycleSpeed = {
+                            val next = when (controller.fastForwardSpeed) { 1 -> 2; 2 -> 3; else -> 1 }
+                            controller.applySpeed(next)
+                            uiSpeed = next
+                            status = context.getString(R.string.player_speed_row, "${next}×")
+                        },
+                        localFloatingDpad = storedSettings.touchFloatingDpad
+                    )
                 }
 
                 if (!menuVisible) {
@@ -1009,8 +2286,50 @@ fun PlayerScreen(
             }
         }
 
-        glError?.let { code ->
-            GlErrorOverlay(code = code, onRetry = {
+        val isHandheldBoot = ConsoleCatalog.isHandheld(game.consoleId) ||
+            (game.consoleId == "genesis" && controller.romName.endsWith(".gg", ignoreCase = true))
+        if (maskMvs) {
+            key(playerView) {
+                MvsBootMask(
+                    running = firstFrameRendered && sessionReady && !menuVisible && !confirmExitOpen &&
+                        quickSaveSlot == null && !slotBusy,
+                    animate = storedSettings.animates(UiEffect.PLAYER),
+                    onDone = { mvsRevealed = true }
+                )
+            }
+        } else if (bootFlash) {
+            if (isHandheldBoot) {
+                com.retrobit.app.ui.components.HandheldPowerOn(
+                    console = console,
+                    ready = sessionReady,
+                    modifier = Modifier.fillMaxSize()
+                ) { bootFlash = false }
+            } else {
+                CrtPowerOn(ready = sessionReady, modifier = Modifier.fillMaxSize()) { bootFlash = false }
+            }
+        }
+        if (exitingCrt) {
+            val finishExit = {
+                playerView?.visibility = View.INVISIBLE
+                finishPlayer()
+            }
+            if (isHandheldBoot) {
+                com.retrobit.app.ui.components.HandheldPowerOff(
+                    console = console,
+                    modifier = Modifier.fillMaxSize(),
+                    onDone = finishExit
+                )
+            } else {
+                CrtPowerOff(Modifier.fillMaxSize(), onDone = finishExit)
+            }
+        }
+
+        if (glError != null || frameTimedOut || frozen) {
+            GlErrorOverlay(code = glError, neoGeo = game.consoleId == "neogeo", onContinue = if (frozen && glError == null) ({
+                frozen = false
+                controller.writesAllowed = beforeWarningWrites
+                sessionReady = true
+            }) else null, onRetry = {
                 bootPrepared = false
                 retryPlayerView()
                 startupChoice = controller.session.choice ?: SettingsData.STARTUP_FRESH
@@ -1019,14 +2338,16 @@ fun PlayerScreen(
             }, onExit = exitPlayer)
         }
 
-        if (glError == null && (startupChoice == null || startupFailed)) {
+        if (glError == null && !frameTimedOut && (startupChoice == null || startupFailed)) {
             StartupChooser(
                 title = game.title,
                 available = startupProgress,
                 failed = startupFailed,
-                freshEnabled = startupProgress != null && !sramReadFailed,
+                neoGeo = game.consoleId == "neogeo",
+                freshEnabled = startupProgress != null || sramReadFailed,
                 onResume = {
                     controller.onInputReset?.invoke()
+                    skipBootSram = false
                     if (startupFailed) {
                         bootPrepared = false
                         retryPlayerView()
@@ -1038,6 +2359,11 @@ fun PlayerScreen(
                 },
                 onFresh = {
                     controller.onInputReset?.invoke()
+                    if (sramReadFailed) {
+                        skipBootSram = true
+                        controller.session.sram = null
+                        sramReadFailed = false
+                    }
                     bootPrepared = false
                     if (playerView != null) retryPlayerView()
                     controller.session.state = null
@@ -1050,49 +2376,89 @@ fun PlayerScreen(
             )
         }
 
+        quickSaveSlot?.let { slot ->
+            val first = remember { FocusRequester() }
+            PlayerModal(stringResource(R.string.player_slot_actions_title, slot)) {
+                Text(stringResource(R.string.player_slot_actions_desc))
+                MenuRow(Icons.Rounded.Save, stringResource(R.string.player_slot_overwrite), true,
+                    { quickSaveSlot = null; saveSlot(slot) }, modifier = Modifier.focusRequester(first), compact = true)
+                MenuRow(Icons.Rounded.Close, stringResource(R.string.cancel), true,
+                    { quickSaveSlot = null; closeMenu() }, compact = true)
+            }
+            LaunchedEffect(slot, padUse) { withFrameNanos { }; runCatching { first.requestFocus() } }
+            RequestFocusOnWindowFocus(first)
+        }
         AnimatedVisibility(
             visible = menuVisible && sessionReady && glError == null,
-            enter = fadeIn(tween(if (storedSettings.reducedMotion) 0 else 140)),
-            exit = fadeOut(tween(if (storedSettings.reducedMotion) 0 else 160))
+            enter = fadeIn(tween(if (!storedSettings.animates(UiEffect.PLAYER)) 0 else 140)),
+            exit = fadeOut(tween(if (!storedSettings.animates(UiEffect.PLAYER)) 0 else 160))
         ) {
-            fun stopAfterFailedRestore() {
-                controller.writesAllowed = false
-                controller.inputReady = false
-                controller.onInputReset?.invoke()
-                controller.setEmulationPaused(true)
-                sessionReady = false
-                menuVisible = false
-                startupFailed = true
-            }
-            fun saveSlot(slot: Int) {
-                val glView = controller.view
-                if (glView == null) {
-                    status = stateFailedLabel
-                    return
-                }
-                captureGameFrame(glView) { frame ->
-                    val ok = controller.saveState(slot, frame)
-                    status = if (ok) savedLabel else stateFailedLabel
-                    if (ok) {
-                        activeSlot = slot
-                        controller.activeSlot = slot
-                        slotVersion++
+            fun fetchCheats() {
+                if (cheatBusy) return
+                cheatBusy = true
+                cheatError = null
+                scope.launch {
+                    val result = cheatRepository.fetch(
+                        game.consoleId,
+                        game.title,
+                        game.pendingEntry ?: game.fileName
+                    )
+                    when (result) {
+                        is CheatRepository.Result.Found -> {
+                            val merged = cheatRepository.mergeStates(result.pack, cheatPack)
+                            cheatPack = merged
+                            cheatRepository.store(game.id, merged)
+                            val codes = cheatRepository.activeCodesToApply(game.consoleId, merged)
+                            cheatRepository.markApplying(game.id)
+                            controller.applyCheatCodes(codes) {
+                                cheatRepository.clearApplying()
+                                if (codes.isNotEmpty()) cheatRepository.markSessionActive(game.id)
+                                else cheatRepository.clearSessionActive()
+                            }
+                        }
+                        CheatRepository.Result.NotFound -> cheatError = cheatNotFoundLabel
+                        is CheatRepository.Result.Failed -> cheatError = cheatOfflineLabel
                     }
-                    frame?.recycle()
+                    cheatsLoaded = true
+                    cheatBusy = false
                 }
+            }
+            fun toggleCheat(entry: CheatRepository.CheatEntry) {
+                val pack = cheatPack ?: return
+                val turningOff = entry.enabled
+                val next = pack.copy(
+                    entries = pack.entries.map {
+                        if (it.index == entry.index) it.copy(enabled = !it.enabled) else it
+                    }
+                )
+                cheatPack = next
+                val codes = cheatRepository.activeCodesToApply(
+                    game.consoleId,
+                    next,
+                    justDisabled = if (turningOff) entry else null
+                )
+                cheatRepository.markApplying(game.id)
+                controller.applyCheatCodes(codes) {
+                    cheatRepository.clearApplying()
+                    if (next.entries.any { it.enabled }) cheatRepository.markSessionActive(game.id)
+                    else cheatRepository.clearSessionActive()
+                }
+                scope.launch { cheatRepository.store(game.id, next) }
             }
             CompositionLocalProvider(LocalRetroTheme provides storedSettings.retroTheme) {
                 PlayerMenu(
                     game = game,
+                    hleInUse = hleInUse,
                     retro = storedSettings.retroTheme,
-                    reducedMotion = storedSettings.reducedMotion,
+                    reducedMotion = !storedSettings.animates(UiEffect.PLAYER),
                     core = core,
                     isTr = isTr,
                     isTv = isTv,
+                    showPhonePad = deviceLayout != SettingsData.LAYOUT_PHONE,
                     activeSlot = activeSlot,
                     slotLimit = slotLimit,
                     onTapSlot = { slot ->
-                        if (slot <= slotLimit) {
+                        if (!slotBusy && slot <= slotLimit) {
                             activeSlot = slot
                             controller.activeSlot = slot
                             // A filled slot loads on tap; an empty one starts a new save.
@@ -1110,17 +2476,145 @@ fun PlayerScreen(
                             }
                         }
                     },
+                    onLockedSlot = { _ ->
+                        supporterUpgradeHighlight = context.getString(R.string.premium_perk_slots)
+                    },
                     slotTimestamp = { slot -> controller.slotTimestamp(slot) },
                     slotThumbnail = { slot -> controller.thumbnailFileForSlot(slot) },
                     slotVersion = slotVersion,
                     autoSaveStamp = autoSaveStamp,
                     currentShader = currentShader,
+                    fastForwardSpeed = uiSpeed,
+                    onCycleSpeed = {
+                        val maxSpeed = CoreManager.maxFastForwardSpeed(game.consoleId)
+                        val steps = listOf(1, 2, 4, 6, 8).filter { it <= maxSpeed }
+                        val idx = steps.indexOf(controller.fastForwardSpeed)
+                        val next = steps[(idx + 1) % steps.size]
+                        controller.applySpeed(next)
+                        uiSpeed = next
+                        if (next > 1) {
+                            scope.launch { app.container.settingsRepository.setLastFastForwardSpeed(next) }
+                        }
+                        status = context.getString(R.string.player_speed_row, "${next}×")
+                    },
+                    onCycleNeoGeoBios = {
+                        val next = when (storedSettings.neogeoBiosMode) {
+                            SettingsData.NEOGEO_BIOS_AUTO -> SettingsData.NEOGEO_BIOS_AES
+                            SettingsData.NEOGEO_BIOS_AES -> SettingsData.NEOGEO_BIOS_MVS
+                            else -> SettingsData.NEOGEO_BIOS_AUTO
+                        }
+                        scope.launch {
+                            app.container.settingsRepository.setNeoGeoBiosMode(next)
+                            status = context.getString(R.string.player_core_option_restart_hint)
+                        }
+                    },
+                    onTogglePs1Enhanced = {
+                        val next = !effectivePs1Enhanced
+                        val flag = if (next) "enabled" else "disabled"
+                        scope.launch {
+                            app.container.settingsRepository.updateGameDisplayPrefs(game.id) {
+                                it.copy(ps1EnhancedRes = next)
+                            }
+                            status = context.getString(R.string.player_restart_to_apply)
+                        }
+                    },
+                    ps1EnhancedEnabled = effectivePs1Enhanced,
+                    ps1DigitalActive = effectivePs1Digital,
+                    onTogglePs1Controller = {
+                        val nextPreset = if (effectivePs1Digital) {
+                            com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DUALSHOCK
+                        } else {
+                            com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL
+                        }
+                        scope.launch {
+                            val currentPrefs = storedSettings.gamepadGameOverrides[game.id] ?: effectiveGamepad
+                            app.container.settingsRepository.setGamepadForGame(
+                                game.id,
+                                currentPrefs.copy(consolePreset = nextPreset)
+                            )
+                        }
+                    },
+                    smoothSoundEnabled = effectiveSmoothSound,
+                    onToggleSmoothSound = {
+                        val next = !effectiveSmoothSound
+                        scope.launch {
+                            app.container.settingsRepository.updateGameDisplayPrefs(game.id) {
+                                it.copy(smoothSound = next)
+                            }
+                            controller.view?.audioFilter = desiredAudioFilter(game.consoleId, controller.romName, next)
+                            if (game.consoleId == "gba") {
+                                runCatching {
+                                    controller.view?.updateVariables(
+                                        Variable("mgba_audio_low_pass_filter", if (next) "enabled" else "disabled")
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    screenSizeValue = effectiveScreenSize,
+                    onCycleScreenSize = {
+                        val idx = ScreenSize.ALL_VALUES.indexOf(effectiveScreenSize)
+                        val next = ScreenSize.ALL_VALUES[(idx + 1) % ScreenSize.ALL_VALUES.size]
+                        controller.view?.aspectRatioOverride = ScreenSize.ratioOf(next)
+                        scope.launch {
+                            app.container.settingsRepository.updateGameDisplayPrefs(game.id) {
+                                it.copy(screenSize = next)
+                            }
+                        }
+                    },
+                    ffAudioMode = storedSettings.ffAudioMode,
+                    onCycleFfAudioMode = {
+                        val next = (storedSettings.ffAudioMode + 1) % 3
+                        controller.view?.fastForwardAudioMode = next
+                        scope.launch {
+                            app.container.settingsRepository.setFfAudioMode(next)
+                        }
+                    },
+                    availableDisks = controller.availableDisks(),
+                    currentDisk = controller.currentDisk(),
+                    onCycleDisk = {
+                        val total = controller.availableDisks()
+                        if (total > 1) {
+                            val next = (controller.currentDisk() + 1) % total
+                            if (controller.changeDisk(next)) {
+                                status = context.getString(R.string.player_disk_n, next + 1)
+                            }
+                        }
+                    },
+                    onUpdateCoreOption = { key, value, forThisGameOnly ->
+                        scope.launch {
+                            if (forThisGameOnly) {
+                                app.container.settingsRepository.setGameCoreOption(game.id, key, value)
+                            } else {
+                                app.container.settingsRepository.setConsoleCoreOption(game.consoleId, key, value)
+                            }
+                            if (key in CoreManager.RESTART_ONLY_VARIABLES) {
+                                status = context.getString(R.string.player_restart_to_apply)
+                            } else {
+                                runCatching {
+                                    controller.view?.updateVariables(Variable(key, value))
+                                }
+                            }
+                        }
+                    },
+                    performanceMode = performanceMode,
+                    onCyclePerformanceMode = cyclePerformanceMode,
                     supporterUnlocked = supporterUnlocked,
+                    touchEditor = { done ->
+                        var upright by remember(game.id, portrait) { mutableStateOf(portrait) }
+                        val id = game.consoleId
+                        TouchLayoutEditor(id, console?.localizedName(isTr) ?: id,
+                            game.pendingEntry ?: game.fileName, upright, storedSettings, consoleStyle(console).accent,
+                            storedSettings.touchLayout(id, upright), { upright = it },
+                            onSave = { layout ->
+                                val direction = upright
+                                scope.launch { app.container.settingsRepository.setTouchLayout(id, direction, layout) }
+                            }, onClose = done)
+                    },
                     onModalInputReset = { controller.onInputReset?.invoke() },
                     gamepadPrefs = effectiveGamepad,
                     onSaveGamepad = { prefs, applyConsole ->
-                        controller.onInputReset?.invoke()
-                        controller.releaseInput()
+                        controller.resetControllerInput()
                         if (applyConsole) {
                             val ids = withContext(Dispatchers.IO) {
                                 libraryRepository.loaded.first { it }
@@ -1131,35 +2625,55 @@ fun PlayerScreen(
                             app.container.settingsRepository.setGamepadForGame(game.id, prefs)
                         }
                     },
-                    onToggleShader = {
-                        val next = controller.cycleShader(supporterUnlocked)
-                        currentShader = next
-                        scope.launch {
-                            app.container.settingsRepository.setGameDisplay(game.id, next)
+                    onSelectShader = { shaderId ->
+                        if (!supporterUnlocked && shaderId in SettingsData.SUPPORTER_SHADERS) {
+                            previewShader = shaderId
+                            closeMenu()
+                        } else {
+                            previewShader = null
+                            previewShaderSeconds = 0
+                            currentShader = shaderId
+                            controller.setShader(shaderId)
+                            scope.launch {
+                                app.container.settingsRepository.setGameDisplay(game.id, shaderId)
+                            }
+                            val name = context.getString(shaderLabelRes(shaderId))
+                            status = context.getString(R.string.player_shader, name)
                         }
-                        val name = context.getString(shaderLabelRes(next))
-                        status = context.getString(R.string.player_shader, name)
                     },
-                    onApplyDisplayToAll = {
-                        scope.launch {
-                            app.container.settingsRepository.applyDisplayToAll(currentShader)
-                        }
-                        status = applyAllLabel
-                    },
-                    overlayVisible = overlayVisible,
+                    overlayVisible = showTouch,
                     showControlsToggle = !isTv,
+                    cheats = cheatPack,
+                    cheatsLoaded = cheatsLoaded,
+                    cheatsBusy = cheatBusy,
+                    cheatsError = cheatError,
+                    onFetchCheats = { fetchCheats() },
+                    onToggleCheat = { toggleCheat(it) },
+                    padCount = controller.padCount(),
+                    onSwapPlayers = {
+                        if (controller.onSwapPlayers?.invoke() == true) {
+                            closeMenu()
+                            status = context.getString(R.string.player_players_swapped)
+                        }
+                    },
                     onResume = closeMenu,
                     onOverwriteSlot = { slot -> saveSlot(slot) },
                     onDeleteSlot = { slot ->
+                        if (slotBusy) return@PlayerMenu
                         val ok = controller.deleteState(slot)
                         status = if (ok) context.getString(R.string.player_slot_deleted, slot)
                         else context.getString(R.string.player_slot_delete_failed, slot)
                         if (ok) slotVersion++
                     },
                     onLoadAutoState = {
+                        if (slotBusy) return@PlayerMenu
                         val loaded = controller.loadAutoState()
-                        status = if (loaded) stateLoadedLabel else stateFailedLabel
-                        if (loaded) closeMenu() else stopAfterFailedRestore()
+                        status = when (loaded) {
+                            0 -> stateFailedLabel
+                            1 -> stateLoadedLabel
+                            else -> olderStateLoadedLabel
+                        }
+                        if (loaded > 0) closeMenu() else stopAfterFailedRestore()
                     },
                     onReset = {
                         controller.reset()
@@ -1167,12 +2681,122 @@ fun PlayerScreen(
                         closeMenu()
                     },
                     onToggleControls = {
-                        overlayRequested = !overlayVisible
+                        if (padPresent) {
+                            touchForced = !showTouch
+                            overlayRequested = true
+                        } else overlayRequested = !overlayVisible
                         closeMenu()
                     },
-                    onExit = exitPlayer,
+                    onExit = requestExit,
                     onDismiss = { closeMenu() }
                 )
+            }
+        }
+        AnimatedVisibility(
+            visible = previewShader != null && !menuVisible && supporterUpgradeHighlight == null && glError == null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 10.dp, start = 12.dp, end = 12.dp)
+        ) {
+            previewShader?.let { activeShader ->
+                val shaderName = stringResource(shaderLabelRes(activeShader))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xE810131C),
+                    border = BorderStroke(1.2.dp, Color(0xFF9B7BFF).copy(alpha = 0.85f)),
+                    shadowElevation = 8.dp
+                ) {
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            stringResource(R.string.supporter_shader_live_preview_hint, shaderName, previewShaderSeconds),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        androidx.compose.material3.Button(
+                            onClick = { supporterUpgradeHighlight = shaderName },
+                            shape = RoundedCornerShape(50),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF9B7BFF),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(
+                                playerSupporterPrice?.let { "$it · ${stringResource(R.string.supporter_live_preview_unlock)}" }
+                                    ?: stringResource(R.string.supporter_live_preview_unlock),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFFD166),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                previewShader = null
+                                previewShaderSeconds = 0
+                            },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text("✕", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
+                        }
+                    }
+                }
+            }
+        }
+        if (supporterUpgradeHighlight != null) {
+            com.retrobit.app.ui.components.SupporterUpgradeDialog(
+                supporterPrice = playerSupporterPrice,
+                featureHighlight = supporterUpgradeHighlight,
+                onBuy = {
+                    (context as? android.app.Activity)?.let { act ->
+                        runCatching { playerBillingGateway?.purchase(act) }
+                            .onFailure { status = context.getString(R.string.supporter_purchase_failed) }
+                    }
+                },
+                onDismiss = { supporterUpgradeHighlight = null }
+            )
+        }
+        if (confirmExitOpen) {
+            val stayFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { withFrameNanos { }; runCatching { stayFocus.requestFocus() } }
+            PlayerModal(
+                title = stringResource(R.string.player_confirm_exit_title),
+                onBack = { confirmExitOpen = false }
+            ) {
+                Text(
+                    stringResource(R.string.player_confirm_exit_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PlayerAction(
+                        stringResource(R.string.player_confirm_exit_stay),
+                        primary = true,
+                        modifier = Modifier.weight(1f).focusRequester(stayFocus),
+                        onClick = { confirmExitOpen = false }
+                    )
+                    PlayerAction(
+                        stringResource(R.string.player_confirm_exit_leave),
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = exitPlayer
+                    )
+                }
             }
         }
     }
@@ -1180,7 +2804,7 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun PlayerModal(title: String, content: @Composable () -> Unit) {
+private fun PlayerModal(title: String, onBack: (() -> Unit)? = null, content: @Composable () -> Unit) {
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.82f))
             .pointerInput(Unit) { detectTapGestures { } },
@@ -1192,11 +2816,56 @@ private fun PlayerModal(title: String, content: @Composable () -> Unit) {
                 shape = RoundedCornerShape(18.dp)
             ) {
                 Column(Modifier.padding(18.dp).focusGroup()) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onBack != null) {
+                            Spacer(Modifier.width(10.dp))
+                            ModalBackButton(onBack)
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     MenuOverflowBody(Modifier.fillMaxWidth().weight(1f, fill = false), content)
                 }
             }
+        }
+    }
+}
+
+/** Visible back target for sub-menus; same effect as gamepad B/BACK without guessing the key. */
+@Composable
+private fun ModalBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val accent = LocalMenuAccent.current ?: MaterialTheme.colorScheme.primary
+    val retro = LocalRetroTheme.current
+    val shape = if (retro) CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp) else RoundedCornerShape(50)
+    Surface(
+        shape = shape,
+        color = if (retro) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (retro) Color.White else MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
+        modifier = modifier
+            .height(34.dp)
+            .tvFocus(shape, if (retro) Color.White else accent)
+            .then(if (LocalPadUse.current) Modifier.focusProperties { canFocus = true } else Modifier)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                stringResource(R.string.hint_back),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1206,12 +2875,14 @@ private fun StartupChooser(
     title: String,
     available: StartupProgress?,
     failed: Boolean,
+    neoGeo: Boolean,
     freshEnabled: Boolean,
     onResume: () -> Unit,
     onFresh: () -> Unit,
     onCancel: () -> Unit
 ) {
     val firstFocus = remember { FocusRequester() }
+    val padUse = LocalPadUse.current
     val resumeEnabled = failed || available?.canResume == true
     PlayerModal(title) {
         Text(
@@ -1219,6 +2890,7 @@ private fun StartupChooser(
             style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(10.dp))
+        if (failed && neoGeo) Text(stringResource(R.string.player_neogeo_bios_hint))
         if (available == null && !failed) CircularProgressIndicator(Modifier.size(24.dp))
         MenuRow(
             Icons.Rounded.History,
@@ -1242,46 +2914,81 @@ private fun StartupChooser(
             compact = true
         )
     }
-    LaunchedEffect(resumeEnabled, freshEnabled) {
+    LaunchedEffect(resumeEnabled, freshEnabled, padUse) {
         withFrameNanos { }
         runCatching { firstFocus.requestFocus() }
     }
     RequestFocusOnWindowFocus(firstFocus)
 }
 
-/** Copies the emulator surface (not the Compose menu above it) for the slot picker. */
-private fun captureGameFrame(view: View, onCaptured: (Bitmap?) -> Unit) {
+/** Samples only the emulator surface, excluding Compose overlays. */
+private suspend fun sampleStartupPicture(view: SurfaceView): IntArray? =
+    suspendCancellableCoroutine { continuation ->
+        val sample = Bitmap.createBitmap(48, 32, Bitmap.Config.ARGB_8888)
+        try {
+            PixelCopy.request(view, sample, { result ->
+                val pixels = if (result == PixelCopy.SUCCESS && continuation.isActive) {
+                    IntArray(48 * 32).also { sample.getPixels(it, 0, 48, 0, 0, 48, 32) }
+                } else null
+                sample.recycle()
+                if (continuation.isActive) continuation.resume(pixels)
+            }, Handler(Looper.getMainLooper()))
+        } catch (_: IllegalArgumentException) {
+            sample.recycle()
+            if (continuation.isActive) continuation.resume(null)
+        }
+    }
+
+private fun captureGameFrame(
+    view: View,
+    expectedAspect: Float = 4f / 3f,
+    onCaptured: (Bitmap?) -> Unit
+) {
     val width = view.width
     val height = view.height
     if (width <= 0 || height <= 0 || view !is SurfaceView) {
         onCaptured(null)
         return
     }
-    val full = runCatching {
-        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    // PixelCopy scales into the destination, so no full-screen ARGB bitmap is ever allocated.
+    val targetW = minOf(480, width)
+    val targetH = (height * targetW / width).coerceAtLeast(1)
+    val frame = runCatching {
+        Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
     }.getOrNull() ?: run {
         onCaptured(null)
         return
     }
     runCatching {
-        PixelCopy.request(view, full, { result ->
+        PixelCopy.request(view, frame, { result ->
             if (result == PixelCopy.SUCCESS) {
-                val targetW = 480
-                val targetH = (height * targetW / width).coerceAtLeast(1)
-                val scaled = runCatching {
-                    Bitmap.createScaledBitmap(full, targetW, targetH, true)
-                }.getOrNull()
-                if (scaled !== full) full.recycle()
-                onCaptured(scaled)
+                val normalized = normalizeGameFrame(frame)
+                if (normalized !== frame) frame.recycle()
+                val landscape = if (normalized.height > normalized.width) {
+                    val cropped = com.retrobit.app.ui.components.cropPortraitGameFrame(normalized, expectedAspect)
+                    if (cropped !== normalized) normalized.recycle()
+                    cropped
+                } else normalized
+                onCaptured(landscape)
             } else {
-                full.recycle()
+                frame.recycle()
                 onCaptured(null)
             }
         }, Handler(Looper.getMainLooper()))
     }.onFailure {
-        full.recycle()
+        frame.recycle()
         onCaptured(null)
     }
+}
+
+@Composable
+private fun PlayerMenuHeading(label: Int) {
+    Text(
+        stringResource(label),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+    )
 }
 
 @Composable
@@ -1380,12 +3087,17 @@ private fun CoreSetup(
 
 @Composable
 private fun GlErrorOverlay(
-    code: Int,
+    code: Int?,
+    neoGeo: Boolean,
+    onContinue: (() -> Unit)?,
     onRetry: () -> Unit,
     onExit: () -> Unit
 ) {
     val message = when (code) {
         GLRetroView.ERROR_LOAD_LIBRARY -> stringResource(R.string.player_error_core)
+        null -> stringResource(if (onContinue != null) R.string.player_static_notice else R.string.player_no_frame_notice)
+        7101 -> stringResource(R.string.player_mvs_required)
+        7102 -> stringResource(R.string.player_neogeo_incomplete)
         GLRetroView.ERROR_LOAD_GAME -> stringResource(R.string.player_error_game)
         GLRetroView.ERROR_GL_NOT_COMPATIBLE -> stringResource(R.string.player_error_gl)
         else -> stringResource(R.string.error_generic)
@@ -1413,10 +3125,18 @@ private fun GlErrorOverlay(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 14.dp)
             )
+            if (neoGeo && (code == 7101 || code == GLRetroView.ERROR_LOAD_GAME)) {
+                Text(stringResource(R.string.player_neogeo_bios_hint), color = Color.White, textAlign = TextAlign.Center)
+            }
             Spacer(Modifier.height(22.dp))
             val retryFocus = remember { FocusRequester() }
             LaunchedEffect(Unit) { runCatching { retryFocus.requestFocus() } }
-            PlayerAction(stringResource(R.string.retry), primary = true, onClick = onRetry, modifier = Modifier.focusRequester(retryFocus))
+            if (onContinue != null) {
+                PlayerAction(stringResource(R.string.continue_playing), primary = true, onClick = onContinue, modifier = Modifier.focusRequester(retryFocus))
+                Spacer(Modifier.height(8.dp))
+            }
+            PlayerAction(stringResource(R.string.retry), primary = onContinue == null, onClick = onRetry,
+                modifier = if (onContinue == null) Modifier.focusRequester(retryFocus) else Modifier)
             Spacer(Modifier.height(10.dp))
             PlayerAction(stringResource(R.string.player_exit), onClick = onExit)
         }
@@ -1425,7 +3145,14 @@ private fun GlErrorOverlay(
 
 private val LocalMenuAccent = compositionLocalOf<Color?> { null }
 
+private fun performanceLabelRes(mode: String): Int = when (mode) {
+    GamePerformancePolicy.BALANCED -> R.string.player_performance_balanced
+    GamePerformancePolicy.PERFORMANCE -> R.string.player_performance_performance
+    else -> R.string.player_performance_auto
+}
+
 private fun shaderLabelRes(id: String): Int = when (id) {
+    SettingsData.SHADER_AUTO -> R.string.player_shader_auto
     SettingsData.SHADER_CRT -> R.string.player_shader_crt
     SettingsData.SHADER_LCD -> R.string.player_shader_lcd
     SettingsData.SHADER_SHARP -> R.string.player_shader_sharp
@@ -1439,11 +3166,13 @@ private fun shaderLabelRes(id: String): Int = when (id) {
 @Composable
 private fun PlayerMenu(
     game: LibraryGame,
+    hleInUse: Boolean,
     retro: Boolean,
     reducedMotion: Boolean,
     core: LibretroCore?,
     isTr: Boolean,
     isTv: Boolean,
+    showPhonePad: Boolean,
     activeSlot: Int,
     slotLimit: Int,
     slotTimestamp: (Int) -> Long?,
@@ -1451,16 +3180,44 @@ private fun PlayerMenu(
     slotVersion: Int,
     autoSaveStamp: Long?,
     currentShader: String,
+    fastForwardSpeed: Int,
+    onCycleSpeed: () -> Unit,
+    onCycleNeoGeoBios: () -> Unit,
+    onTogglePs1Enhanced: () -> Unit,
+    ps1EnhancedEnabled: Boolean,
+    ps1DigitalActive: Boolean,
+    onTogglePs1Controller: () -> Unit,
+    smoothSoundEnabled: Boolean,
+    onToggleSmoothSound: () -> Unit,
+    screenSizeValue: String,
+    onCycleScreenSize: () -> Unit,
+    ffAudioMode: Int,
+    onCycleFfAudioMode: () -> Unit,
+    availableDisks: Int,
+    currentDisk: Int,
+    onCycleDisk: () -> Unit,
+    onUpdateCoreOption: (key: String, value: String, forThisGameOnly: Boolean) -> Unit,
+    performanceMode: String,
+    onCyclePerformanceMode: () -> Unit,
     supporterUnlocked: Boolean,
-    onToggleShader: () -> Unit,
-    onApplyDisplayToAll: () -> Unit,
+    onSelectShader: (String) -> Unit,
+    touchEditor: @Composable (onClose: () -> Unit) -> Unit,
     onModalInputReset: () -> Unit,
     gamepadPrefs: GamepadPrefs,
     onSaveGamepad: suspend (GamepadPrefs, Boolean) -> Unit,
     overlayVisible: Boolean,
     showControlsToggle: Boolean,
+    cheats: CheatRepository.CheatPack?,
+    cheatsLoaded: Boolean,
+    cheatsBusy: Boolean,
+    cheatsError: String?,
+    onFetchCheats: () -> Unit,
+    onToggleCheat: (CheatRepository.CheatEntry) -> Unit,
+    padCount: Int,
+    onSwapPlayers: () -> Unit,
     onResume: () -> Unit,
     onTapSlot: (Int) -> Unit,
+    onLockedSlot: (Int) -> Unit,
     onOverwriteSlot: (Int) -> Unit,
     onDeleteSlot: (Int) -> Unit,
     onLoadAutoState: () -> Unit,
@@ -1469,20 +3226,44 @@ private fun PlayerMenu(
     onExit: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val phonePadContext = LocalContext.current
+    val app = remember(phonePadContext) { phonePadContext.applicationContext as RetrobitApplication }
+    val storedSettings by app.container.settingsRepository.settings.collectAsStateWithLifecycle(SettingsData())
+    val phonePadConnected = PhonePadLan.peerSeats.count { it.value }
+    com.retrobit.app.ui.screens.PhonePadPairingDialog()
+
     val console = ConsoleCatalog.get(game.consoleId)
     val accent = consoleStyle(console).accent
     val firstFocus = remember { FocusRequester() }
+    val activeSlotFocus = remember { FocusRequester() }
+    val padUse = LocalPadUse.current
     var heldSlot by remember { mutableStateOf<Int?>(null) }
     var gamepadDraft by remember { mutableStateOf<GamepadPrefs?>(null) }
-    val subdialogOpen = heldSlot != null || gamepadDraft != null
+    var cheatsOpen by remember { mutableStateOf(false) }
+    var coreOptionsOpen by remember { mutableStateOf(false) }
+    var shaderPickerOpen by remember { mutableStateOf(false) }
+    var coreOptionsForThisGame by remember(game.id) { mutableStateOf(true) }
+    var editingTouch by remember { mutableStateOf(false) }
+    val subdialogOpen = editingTouch || heldSlot != null || gamepadDraft != null || cheatsOpen || coreOptionsOpen || shaderPickerOpen
     LaunchedEffect(subdialogOpen) { onModalInputReset() }
     BackHandler(enabled = subdialogOpen) {
-        if (heldSlot != null) heldSlot = null else gamepadDraft = null
+        when {
+            editingTouch -> editingTouch = false
+            heldSlot != null -> heldSlot = null
+            gamepadDraft != null -> gamepadDraft = null
+            coreOptionsOpen -> coreOptionsOpen = false
+            shaderPickerOpen -> shaderPickerOpen = false
+            else -> cheatsOpen = false
+        }
     }
     val appear = remember(reducedMotion) { Animatable(if (reducedMotion) 1f else 0f) }
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) appear.snapTo(1f)
         else appear.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+    }
+    if (editingTouch) {
+        touchEditor { editingTouch = false }
+        return
     }
     if (!subdialogOpen) {
     Box(
@@ -1499,7 +3280,8 @@ private fun PlayerMenu(
             // Use the window's actual safe space, including split-screen and TV insets.
             val twoColumns = maxWidth >= 600.dp && (isTv || maxWidth > maxHeight)
             val compact = twoColumns || maxHeight < 420.dp
-            val shape = RoundedCornerShape(if (retro) 18.dp else 24.dp)
+            val shape = if (retro) CutCornerShape(topStart = 18.dp, bottomEnd = 18.dp)
+            else RoundedCornerShape(24.dp)
             val autoTime = remember(autoSaveStamp) {
                 autoSaveStamp?.takeIf { it > 0L }?.let {
                     java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.getDefault())
@@ -1508,7 +3290,7 @@ private fun PlayerMenu(
             }
             Surface(
                 modifier = Modifier
-                    .widthIn(max = if (twoColumns) 880.dp else 440.dp)
+                    .widthIn(max = if (twoColumns) 920.dp else 440.dp)
                     .fillMaxWidth()
                     .heightIn(max = maxHeight)
                     .graphicsLayer {
@@ -1516,7 +3298,7 @@ private fun PlayerMenu(
                         scaleX = s
                         scaleY = s
                     }
-                    .then(if (retro) Modifier.focusGlow({ appear.value }, accent, shape, 16.dp) else Modifier)
+                    .then(if (retro && !LocalConstrained.current) Modifier.focusGlow({ appear.value }, accent, shape, 16.dp) else Modifier)
                     .pointerInput(Unit) { detectTapGestures { } },
                 shape = shape,
                 color = if (retro) Color(0xF20C0C14) else MaterialTheme.colorScheme.surface,
@@ -1528,53 +3310,102 @@ private fun PlayerMenu(
                 }
             ) {
                 CompositionLocalProvider(LocalMenuAccent provides accent) {
-                    Column(Modifier.focusGroup().padding(if (compact) 16.dp else 20.dp)) {
-                        if (retro && !compact) {
-                            ConsoleWordmark(console, size = 22.sp, showStrip = true)
-                            Spacer(Modifier.height(10.dp))
+                    Column(Modifier.focusGroup().padding(if (compact) 12.dp else 18.dp)) {
+                        // Cartridge label strip: the paused state reads like a cart sticker.
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(accent.copy(alpha = 0.92f), accent.copy(alpha = 0.45f))
+                                    )
+                                )
+                                .padding(horizontal = 12.dp, vertical = if (compact) 5.dp else 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                stringResource(R.string.player_paused),
+                                fontFamily = PixelFont,
+                                fontSize = 11.sp,
+                                color = onAccent(accent),
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                stringResource(R.string.player_menu_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = onAccent(accent).copy(alpha = 0.8f),
+                                // In the single-column (portrait) cart the strip is narrow, so let the
+                                // hint wrap instead of ellipsising to nothing.
+                                maxLines = if (twoColumns) 1 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                console?.shortName ?: game.consoleId.uppercase(java.util.Locale.ROOT),
+                                fontFamily = TechFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = onAccent(accent).copy(alpha = 0.9f),
+                                maxLines = 1
+                            )
                         }
+                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     game.title,
                                     style = if (compact) MaterialTheme.typography.titleMedium
                                     else MaterialTheme.typography.titleLarge,
-                                    maxLines = if (compact) 1 else 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    listOfNotNull(console?.localizedName(isTr), core?.displayName)
+                                    listOfNotNull(console?.localizedName(isTr), if (hleInUse) stringResource(R.string.ps1_bios_hle) else null, core?.displayName)
                                         .joinToString("  •  "),
                                     style = MaterialTheme.typography.labelSmall,
+                                    lineHeight = 18.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 3.dp)
+                                    modifier = Modifier.padding(top = 2.dp)
                                 )
                             }
-                            if (retro && compact) {
+                            if (retro) {
+                                val badgeText = console?.shortName
+                                    ?: game.consoleId.uppercase(java.util.Locale.ROOT)
                                 Spacer(Modifier.width(12.dp))
-                                ConsoleWordmark(console, size = 18.sp, showStrip = false)
+                                ConsoleIcon(
+                                    console?.id,
+                                    com.retrobit.app.ui.components.consoleStyle(console).accent,
+                                    Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.clearAndSetSemantics { contentDescription = badgeText }) {
+                                    ConsoleWordmark(console, size = 16.sp, showStrip = false)
+                                }
                             }
                         }
-                        Text(
-                            stringResource(R.string.player_menu_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                            maxLines = if (compact) 2 else 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = if (compact) 6.dp else 10.dp)
-                        )
-                        Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
-                        // These actions and the heading are outside the only scrollable viewport.
+                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                        // Quick actions outside scroll: Resume | Restart | Exit.
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MenuRow(
                                 Icons.Rounded.PlayArrow,
                                 stringResource(R.string.resume),
                                 true,
                                 onResume,
-                                modifier = Modifier.weight(1f).focusRequester(firstFocus),
-                                compact = compact
+                                modifier = Modifier.weight(1f).focusRequester(firstFocus)
+                                    .then(if (padUse) Modifier.focusProperties { down = activeSlotFocus } else Modifier),
+                                compact = true
+                            )
+                            MenuRow(
+                                Icons.Rounded.RestartAlt,
+                                stringResource(R.string.player_reset),
+                                true,
+                                onReset,
+                                modifier = Modifier.weight(1f),
+                                compact = true
                             )
                             MenuRow(
                                 Icons.Rounded.PowerSettingsNew,
@@ -1583,94 +3414,187 @@ private fun PlayerMenu(
                                 onExit,
                                 danger = true,
                                 modifier = Modifier.weight(1f),
-                                compact = compact
+                                compact = true
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        val slots: @Composable () -> Unit = {
-                            SaveSlotSelector(
-                                activeSlot = activeSlot,
-                                slotLimit = slotLimit,
-                                onTapSlot = onTapSlot,
-                                onHoldSlot = { slot -> heldSlot = slot },
-                                slotTimestamp = slotTimestamp,
-                                slotThumbnail = slotThumbnail,
-                                slotVersion = slotVersion
-                            )
-                            if (!supporterUnlocked) {
-                                Text(
-                                    stringResource(R.string.player_slots_hint),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                    modifier = Modifier.padding(top = 4.dp)
+                        Spacer(Modifier.height(6.dp))
+                        val leftCol: @Composable () -> Unit = {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                PlayerMenuHeading(R.string.player_menu_saves)
+                                SaveSlotSelector(
+                                    activeSlot = activeSlot,
+                                    slotLimit = slotLimit,
+                                    onTapSlot = onTapSlot,
+                                    onLockedSlot = onLockedSlot,
+                                    onHoldSlot = { slot -> heldSlot = slot },
+                                    slotTimestamp = slotTimestamp,
+                                    slotThumbnail = slotThumbnail,
+                                    slotVersion = slotVersion,
+                                    slotFocus = activeSlotFocus,
+                                    resumeFocus = firstFocus
                                 )
-                            }
-                            Text(
-                                stringResource(R.string.player_slot_tap_hint),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            MenuRow(
-                                Icons.Rounded.History,
-                                if (autoTime != null) stringResource(R.string.player_load_auto, autoTime)
-                                else stringResource(R.string.player_load_auto_empty),
-                                autoTime != null,
-                                onLoadAutoState,
-                                compact = compact
-                            )
-                        }
-                        val actions: @Composable () -> Unit = {
-                            MenuRow(
-                                Icons.Rounded.SportsEsports,
-                                stringResource(R.string.player_gamepad_edit),
-                                true,
-                                { gamepadDraft = gamepadPrefs.copy(mapping = gamepadPrefs.mapping.toMap()) },
-                                compact = compact
-                            )
-                            val shaderName = stringResource(shaderLabelRes(currentShader))
-                            MenuRow(
-                                Icons.Rounded.Tv,
-                                stringResource(R.string.player_shader, shaderName),
-                                true,
-                                onToggleShader,
-                                compact = compact
-                            )
-                            MenuRow(
-                                Icons.Rounded.DoneAll,
-                                stringResource(R.string.player_apply_all),
-                                true,
-                                onApplyDisplayToAll,
-                                compact = compact
-                            )
-                            MenuRow(
-                                Icons.Rounded.RestartAlt,
-                                stringResource(R.string.player_reset),
-                                true,
-                                onReset,
-                                compact = compact
-                            )
-                            if (showControlsToggle) {
-                                MenuRow(
-                                    if (overlayVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    if (overlayVisible) stringResource(R.string.player_hide_controls)
-                                    else stringResource(R.string.player_show_controls),
-                                    true,
-                                    onToggleControls,
-                                    compact = compact
-                                )
-                            }
-                        }
-                        MenuOverflowBody(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                            if (twoColumns) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                                    Column(Modifier.weight(1f)) { slots() }
-                                    Column(Modifier.weight(1f)) { actions() }
+                                if (!supporterUnlocked) {
+                                    Text(
+                                        stringResource(R.string.player_slots_hint_upgrade),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        lineHeight = 18.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            } else {
-                                slots()
-                                actions()
+                                Text(
+                                    stringResource(R.string.player_slot_tap_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    lineHeight = 18.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    maxLines = if (twoColumns) 1 else 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                MenuRow(
+                                    Icons.Rounded.History,
+                                    if (autoTime != null) stringResource(R.string.player_load_auto, autoTime)
+                                    else stringResource(R.string.player_load_auto_empty),
+                                    autoTime != null,
+                                    onLoadAutoState,
+                                    compact = true
+                                )
+                                val enabledCheats = cheats?.entries?.count { it.enabled } ?: 0
+                                MenuRow(
+                                    Icons.Rounded.Code,
+                                    if (enabledCheats > 0) stringResource(R.string.player_cheats_active, enabledCheats)
+                                    else stringResource(R.string.player_cheats),
+                                    true, { cheatsOpen = true }, compact = true
+                                )
+                                MenuRow(
+                                    Icons.Rounded.Speed,
+                                    stringResource(R.string.player_speed_row, "${fastForwardSpeed}×"),
+                                    true, onCycleSpeed, compact = true
+                                )
+                                val ffAudioRes = when (ffAudioMode) {
+                                    SettingsData.FF_AUDIO_KEEP_PITCH -> R.string.ff_audio_keep_pitch
+                                    SettingsData.FF_AUDIO_MUTE -> R.string.ff_audio_mute
+                                    else -> R.string.ff_audio_classic
+                                }
+                                MenuRow(
+                                    Icons.Rounded.Tune,
+                                    "${stringResource(R.string.player_ff_audio_title)}: ${stringResource(ffAudioRes)}",
+                                    true, onCycleFfAudioMode, compact = true
+                                )
+                                if (availableDisks > 1) {
+                                    MenuRow(
+                                        Icons.Rounded.Tv,
+                                        "${stringResource(R.string.player_change_disk)}: ${stringResource(R.string.player_disk_n, currentDisk + 1)}",
+                                        true, onCycleDisk, compact = true
+                                    )
+                                }
+                            }
+                        }
+                        val rightCol: @Composable () -> Unit = {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                PlayerMenuHeading(R.string.player_menu_display_game)
+                                MenuRow(
+                                    Icons.Rounded.Tv,
+                                    stringResource(R.string.player_shader, stringResource(shaderLabelRes(currentShader))),
+                                    true, { shaderPickerOpen = true }, compact = true
+                                )
+                                MenuRow(
+                                    Icons.Rounded.Tv,
+                                    "${stringResource(R.string.settings_screen_size_title)}: ${stringResource(ScreenSize.labelRes(screenSizeValue))}",
+                                    true, onCycleScreenSize, compact = true
+                                )
+                                if (game.consoleId == "gba" || game.consoleId == "gb") {
+                                    MenuRow(
+                                        Icons.Rounded.Tune,
+                                        "${stringResource(R.string.settings_smooth_sound_title)}: ${if (smoothSoundEnabled) "✓" else "—"}",
+                                        true, onToggleSmoothSound, compact = true
+                                    )
+                                }
+                                val exposedOpts = remember(game.consoleId) {
+                                    CoreManager.exposedOptionsFor(game.consoleId, com.retrobit.app.data.GpuLimits.maxTextureSize())
+                                }
+                                if (exposedOpts.isNotEmpty()) {
+                                    MenuRow(
+                                        Icons.Rounded.Tune,
+                                        stringResource(R.string.player_core_options_title),
+                                        true, { coreOptionsOpen = true }, compact = true
+                                    )
+                                }
+                                if (game.consoleId == "neogeo") {
+                                    val biosRes = when (storedSettings.neogeoBiosMode) {
+                                        SettingsData.NEOGEO_BIOS_AES -> R.string.neogeo_bios_aes
+                                        SettingsData.NEOGEO_BIOS_MVS -> R.string.neogeo_bios_mvs
+                                        else -> R.string.neogeo_bios_auto
+                                    }
+                                    MenuRow(
+                                        Icons.Rounded.Tv,
+                                        stringResource(R.string.player_neogeo_bios_row, stringResource(biosRes)),
+                                        true, onCycleNeoGeoBios, compact = true
+                                    )
+                                }
+                                if (game.consoleId == "ps1") {
+                                    MenuRow(
+                                        Icons.Rounded.Tv,
+                                        stringResource(
+                                            if (ps1EnhancedEnabled) R.string.player_ps1_res_3d
+                                            else R.string.player_ps1_res_2d
+                                        ),
+                                        true, onTogglePs1Enhanced, compact = true
+                                    )
+                                    MenuRow(
+                                        Icons.Rounded.SportsEsports,
+                                        "${stringResource(R.string.player_controller_type)}: ${stringResource(if (ps1DigitalActive) R.string.controller_ps1_digital else R.string.controller_ps1_dualshock)}",
+                                        true, onTogglePs1Controller, compact = true
+                                    )
+                                }
+                                if (game.consoleId == "psp") {
+                                    MenuRow(
+                                        Icons.Rounded.Speed,
+                                        stringResource(R.string.player_performance_row, stringResource(performanceLabelRes(performanceMode))),
+                                        true, onCyclePerformanceMode, compact = true
+                                    )
+                                }
+                                PlayerMenuHeading(R.string.player_menu_controls)
+                                if (!isTv) {
+                                    MenuRow(Icons.Rounded.Smartphone, stringResource(R.string.pad_customize), true,
+                                        { editingTouch = true }, compact = true)
+                                }
+                                MenuRow(Icons.Rounded.SportsEsports, stringResource(R.string.player_gamepad_edit), true,
+                                    { gamepadDraft = gamepadPrefs.copy(mapping = gamepadPrefs.mapping.toMap()) }, compact = true)
+                                if (showPhonePad) {
+                                    val padTitle = stringResource(R.string.pad_title)
+                                    val padLabel = if (phonePadConnected > 0) {
+                                        "$padTitle · ${pluralStringResource(R.plurals.pad_lan_connected_count, phonePadConnected, phonePadConnected)}"
+                                    } else {
+                                        padTitle
+                                    }
+                                    MenuRow(Icons.Rounded.Smartphone, padLabel, true,
+                                        { phonePadContext.openPhonepad(storedSettings.layoutMode) }, compact = true)
+                                }
+                                if (padCount >= 2) {
+                                    MenuRow(Icons.Rounded.SportsEsports, stringResource(R.string.player_swap_players, padCount),
+                                        true, onSwapPlayers, compact = true)
+                                }
+                                if (showControlsToggle) {
+                                    MenuRow(
+                                        if (overlayVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        stringResource(if (overlayVisible) R.string.player_hide_controls else R.string.player_show_controls),
+                                        true, onToggleControls, compact = true
+                                    )
+                                }
+                            }
+                        }
+                        if (twoColumns) {
+                            MenuOverflowBody(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                                    Column(Modifier.weight(1f)) { leftCol() }
+                                    Column(Modifier.weight(1f)) { rightCol() }
+                                }
+                            }
+                        } else {
+                            MenuOverflowBody(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                                leftCol()
+                                rightCol()
                             }
                         }
                     }
@@ -1678,7 +3602,7 @@ private fun PlayerMenu(
             }
             // Request after placement rather than relying on a fixed delay; regain focus after
             // a slot dialog/window interruption too. Native/touch gameplay targets are excluded.
-            LaunchedEffect(twoColumns, compact, subdialogOpen) {
+            LaunchedEffect(twoColumns, compact, subdialogOpen, padUse) {
                 if (!subdialogOpen) {
                     withFrameNanos { }
                     runCatching { firstFocus.requestFocus() }
@@ -1703,99 +3627,553 @@ private fun PlayerMenu(
             )
             MenuRow(Icons.Rounded.Close, stringResource(R.string.cancel), true, { heldSlot = null }, compact = true)
         }
-        LaunchedEffect(slot) { withFrameNanos { }; runCatching { slotFocus.requestFocus() } }
+        LaunchedEffect(slot, padUse) { withFrameNanos { }; runCatching { slotFocus.requestFocus() } }
         RequestFocusOnWindowFocus(slotFocus)
     }
     gamepadDraft?.let { initial ->
-        PlayerGamepadEditor(
-            initial = initial,
-            consoleName = console?.localizedName(isTr) ?: game.consoleId,
-            onSave = onSaveGamepad,
-            onDismiss = { gamepadDraft = null }
-        )
+        CompositionLocalProvider(LocalMenuAccent provides accent) {
+            PlayerGamepadEditor(
+                initial = initial,
+                defaultTurboRateHz = storedSettings.gamepadTurboRateHz,
+                consoleName = console?.localizedName(isTr) ?: game.consoleId,
+                onSave = onSaveGamepad,
+                onDismiss = { gamepadDraft = null }
+            )
+        }
     }
+    if (shaderPickerOpen) {
+        CompositionLocalProvider(LocalMenuAccent provides accent) {
+            val allShaders = remember { SettingsData.FREE_SHADERS + SettingsData.SUPPORTER_SHADERS }
+            PlayerModal(
+                title = stringResource(R.string.supporter_shader_picker_title),
+                onBack = { shaderPickerOpen = false }
+            ) {
+                if (!supporterUnlocked) {
+                    Text(
+                        stringResource(R.string.supporter_shader_picker_pro_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(allShaders, key = { it }) { shaderId ->
+                        val isPro = shaderId in SettingsData.SUPPORTER_SHADERS
+                        val locked = isPro && !supporterUnlocked
+                        val selected = shaderId == currentShader
+                        val label = stringResource(shaderLabelRes(shaderId))
+                        val rowText = buildString {
+                            if (locked) append("🔒 ")
+                            append(label)
+                            if (selected) append("  ✓")
+                        }
+                        MenuRow(
+                            icon = if (locked) Icons.Rounded.Lock else Icons.Rounded.Tv,
+                            label = rowText,
+                            enabled = true,
+                            onClick = {
+                                shaderPickerOpen = false
+                                onSelectShader(shaderId)
+                            },
+                            compact = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (cheatsOpen) {
+        CompositionLocalProvider(LocalMenuAccent provides accent) {
+            PlayerCheatsDialog(
+                retro = retro,
+                pack = cheats,
+                loaded = cheatsLoaded,
+                busy = cheatsBusy,
+                error = cheatsError,
+                onFetch = onFetchCheats,
+                onToggle = onToggleCheat,
+                onDismiss = { cheatsOpen = false }
+            )
+        }
+    }
+    if (coreOptionsOpen) {
+        CompositionLocalProvider(LocalMenuAccent provides accent) {
+            val specs = remember(game.consoleId) {
+                CoreManager.exposedOptionsFor(game.consoleId, com.retrobit.app.data.GpuLimits.maxTextureSize())
+            }
+            val gameOpts = storedSettings.gameDisplayOverrides[game.id]?.coreOptions.orEmpty()
+            val consoleOpts = storedSettings.consoleCoreOptions[game.consoleId].orEmpty()
+            PlayerModal(
+                title = stringResource(R.string.player_core_options_title),
+                onBack = { coreOptionsOpen = false }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PlayerAction(
+                        stringResource(R.string.player_scope_this_game),
+                        primary = coreOptionsForThisGame,
+                        modifier = Modifier.weight(1f),
+                        onClick = { coreOptionsForThisGame = true }
+                    )
+                    PlayerAction(
+                        stringResource(R.string.player_scope_all_console),
+                        primary = !coreOptionsForThisGame,
+                        modifier = Modifier.weight(1f),
+                        onClick = { coreOptionsForThisGame = false }
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(specs, key = { it.key }) { spec ->
+                        val activeVal = if (coreOptionsForThisGame) {
+                            gameOpts[spec.key] ?: consoleOpts[spec.key] ?: spec.defaultValue
+                        } else {
+                            consoleOpts[spec.key] ?: spec.defaultValue
+                        }
+                        val labelRes = coreOptionLabelRes(spec.key)
+                        val title = if (labelRes != 0) stringResource(labelRes) else spec.key
+                        MenuRow(
+                            Icons.Rounded.Tune,
+                            "$title: $activeVal",
+                            true,
+                            onClick = {
+                                val idx = spec.values.indexOf(activeVal)
+                                val nextVal = spec.values[(idx + 1) % spec.values.size]
+                                onUpdateCoreOption(spec.key, nextVal, coreOptionsForThisGame)
+                            },
+                            compact = true
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                PlayerAction(
+                    stringResource(R.string.close),
+                    primary = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { coreOptionsOpen = false }
+                )
+            }
+        }
+    }
+}
+
+private fun desiredAudioFilter(consoleId: String, romName: String, smoothSound: Boolean): Int {
+    if (!smoothSound) return GLRetroView.AUDIO_FILTER_NONE
+    return when (consoleId) {
+        "gb" -> if (romName.endsWith(".gbc", ignoreCase = true)) {
+            GLRetroView.AUDIO_FILTER_GAME_BOY_COLOR
+        } else {
+            GLRetroView.AUDIO_FILTER_GAME_BOY
+        }
+        else -> GLRetroView.AUDIO_FILTER_NONE
+    }
+}
+
+private fun coreOptionLabelRes(key: String): Int = when (key) {
+    "gambatte_gb_internal_palette" -> R.string.core_opt_gb_palette
+    "gambatte_mix_frames" -> R.string.core_opt_gb_mix_frames
+    "gambatte_gbc_color_correction" -> R.string.core_opt_gbc_color_correction
+    "mgba_solar_sensor_level" -> R.string.core_opt_gba_solar_sensor
+    "mgba_interframe_blending" -> R.string.core_opt_gba_interframe
+    "mgba_color_correction" -> R.string.core_opt_gba_color_correction
+    "fceumm_overscan_h" -> R.string.core_opt_nes_overscan_h
+    "fceumm_overscan_v" -> R.string.core_opt_nes_overscan_v
+    "fceumm_nospritelimit" -> R.string.core_opt_nes_no_sprite_limit
+    "mupen64plus-43screensize" -> R.string.core_opt_n64_res
+    "mupen64plus-BilinearMode" -> R.string.core_opt_n64_bilinear
+    "mupen64plus-pak1" -> R.string.core_opt_n64_pak1
+    "ppsspp_internal_resolution" -> R.string.core_opt_psp_res
+    "pcsx_rearmed_neon_enhancement_enable" -> R.string.core_opt_ps1_enhanced_res
+    else -> 0
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PlayerCheatsDialog(
+    retro: Boolean,
+    pack: CheatRepository.CheatPack?,
+    loaded: Boolean,
+    busy: Boolean,
+    error: String?,
+    onFetch: () -> Unit,
+    onToggle: (CheatRepository.CheatEntry) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalMenuAccent.current ?: MaterialTheme.colorScheme.primary
+    val firstFocus = remember { FocusRequester() }
+    val firstEntryFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val entries = pack?.entries.orEmpty()
+    val entryIds = entries.map { it.index }
+    val padUse = LocalPadUse.current
+    // Automatically start searching for cheats as soon as the dialog opens if none are loaded yet.
+    LaunchedEffect(Unit) {
+        if (entries.isEmpty() && !busy) onFetch()
+    }
+    val enterList = Modifier.onPreviewKeyEvent { event ->
+        if (entries.isEmpty() || event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) {
+            false
+        } else {
+            if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN && event.nativeKeyEvent.repeatCount == 0) {
+                scope.launch {
+                    listState.scrollToItem(0)
+                    withFrameNanos { }
+                    runCatching { firstEntryFocus.requestFocus() }
+                }
+            }
+            true
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.85f))
+            .pointerInput(Unit) { detectTapGestures { } }
+    ) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val shape = if (retro) CutCornerShape(topStart = 18.dp, bottomEnd = 18.dp)
+            else RoundedCornerShape(20.dp)
+            Surface(
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().heightIn(max = maxHeight),
+                shape = shape,
+                color = if (retro) Color(0xF20C0C14) else MaterialTheme.colorScheme.surface,
+                border = if (retro) BorderStroke(2.dp, accent.copy(alpha = 0.75f)) else null
+            ) {
+                Column(Modifier.padding(16.dp).focusGroup()) {
+                    val titleText = stringResource(R.string.player_cheats)
+                    val countText = pack?.let { stringResource(R.string.player_cheats_count, it.entries.size) }
+                    if (retro) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(topStart = 8.dp, bottomEnd = 8.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(accent.copy(alpha = 0.92f), accent.copy(alpha = 0.45f))
+                                        )
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    titleText,
+                                    fontFamily = PixelFont,
+                                    fontSize = 12.sp,
+                                    color = onAccent(accent),
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (countText != null) {
+                                    Text(
+                                        countText,
+                                        fontFamily = TechFont,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = onAccent(accent).copy(alpha = 0.85f),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            ModalBackButton(onDismiss)
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                titleText,
+                                style = MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (countText != null) {
+                                Text(
+                                    countText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            ModalBackButton(onDismiss)
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.player_cheats_source),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (retro) accent.copy(alpha = 0.75f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MenuRow(
+                            Icons.Rounded.Code,
+                            when {
+                                busy -> stringResource(R.string.player_cheats_busy)
+                                pack == null -> stringResource(R.string.player_cheats_find)
+                                else -> stringResource(R.string.player_cheats_find_again)
+                            },
+                            !busy,
+                            onFetch,
+                            modifier = Modifier.weight(1f).focusRequester(firstFocus).then(enterList),
+                            compact = true
+                        )
+                        MenuRow(
+                            Icons.Rounded.Close,
+                            stringResource(R.string.cancel),
+                            true,
+                            onDismiss,
+                            modifier = Modifier.weight(1f).focusRequester(cancelFocus).then(enterList),
+                            compact = true
+                        )
+                    }
+                    error?.let {
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (entries.isEmpty()) {
+                        Text(
+                            stringResource(
+                                if (loaded) R.string.player_cheats_empty else R.string.player_cheats_hint
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        LazyColumn(
+                            Modifier.fillMaxWidth().weight(1f),
+                            state = listState,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(entries, key = { it.index }) { entry ->
+                                CheatToggleRow(
+                                    label = entry.desc,
+                                    active = entry.enabled,
+                                    onToggle = { onToggle(entry) },
+                                    modifier = if (entry.index == entries.first().index) {
+                                        Modifier.focusRequester(firstEntryFocus).focusProperties {
+                                            if (!busy) up = firstFocus
+                                        }
+                                    } else Modifier
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            stringResource(R.string.player_cheats_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(padUse, busy, entryIds) {
+        if (!padUse) return@LaunchedEffect
+        if (!busy && entries.isNotEmpty()) listState.scrollToItem(0)
+        withFrameNanos { }
+        runCatching {
+            when {
+                busy -> cancelFocus
+                entries.isNotEmpty() -> firstEntryFocus
+                else -> firstFocus
+            }.requestFocus()
+        }
+    }
+    RequestFocusOnWindowFocus(if (busy || entries.isNotEmpty()) cancelFocus else firstFocus)
+}
+
+private fun isPairSwapped(mapping: Map<Int, Int>, a: Int, b: Int): Boolean =
+    mapping[a] == b && mapping[b] == a
+
+private fun togglePairSwap(mapping: Map<Int, Int>, a: Int, b: Int): Map<Int, Int> {
+    val next = mapping.toMutableMap()
+    if (isPairSwapped(mapping, a, b)) {
+        next.remove(a)
+        next.remove(b)
+    } else {
+        next[a] = b
+        next[b] = a
+    }
+    return next
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerGamepadEditor(
     initial: GamepadPrefs,
+    defaultTurboRateHz: Int,
     consoleName: String,
     onSave: suspend (GamepadPrefs, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var draft by remember { mutableStateOf(initial) }
-    var saving by remember { mutableStateOf(false) }
+    var draft by remember {
+        mutableStateOf(
+            initial.copy(
+                layout = SettingsData.GAMEPAD_CUSTOM,
+                mapping = GamepadInput.materializeCustomMapping(initial.layout, initial.mapping)
+            )
+        )
+    }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val firstFocus = remember { FocusRequester() }
-    fun save(applyConsole: Boolean) {
-        if (saving) return
-        saving = true
+    val padUse = LocalPadUse.current
+    fun persist(next: GamepadPrefs) {
+        val customNext = next.copy(layout = SettingsData.GAMEPAD_CUSTOM)
+        draft = customNext
         failed = false
         scope.launch {
             try {
-                onSave(draft, applyConsole)
+                onSave(customNext, false)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            }
+        }
+    }
+    fun saveToConsole() {
+        failed = false
+        scope.launch {
+            try {
+                onSave(draft.copy(layout = SettingsData.GAMEPAD_CUSTOM), true)
                 onDismiss()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 failed = true
-            } finally {
-                saving = false
             }
         }
     }
-    PlayerModal(stringResource(R.string.player_gamepad_edit)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val abSwapped = isPairSwapped(draft.mapping, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B)
+    val xySwapped = isPairSwapped(draft.mapping, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y)
+    val l1r1Swapped = isPairSwapped(draft.mapping, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1)
+    val l2r2Swapped = isPairSwapped(draft.mapping, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)
+    val activeRateHz = (draft.turboRateHz ?: defaultTurboRateHz).coerceIn(5, 20)
+
+    PlayerModal(stringResource(R.string.player_gamepad_edit), onBack = onDismiss) {
+        Text(
+            stringResource(R.string.player_gamepad_instant_save_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             listOf(
-                SettingsData.GAMEPAD_XBOX to R.string.gamepad_layout_xbox,
-                SettingsData.GAMEPAD_NINTENDO to R.string.gamepad_layout_nintendo,
-                SettingsData.GAMEPAD_CUSTOM to R.string.gamepad_layout_custom
-            ).forEachIndexed { index, (layout, label) ->
+                Triple(stringResource(R.string.player_gamepad_swap_ab), abSwapped) {
+                    persist(draft.copy(mapping = togglePairSwap(draft.mapping, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B)))
+                },
+                Triple(stringResource(R.string.player_gamepad_swap_xy), xySwapped) {
+                    persist(draft.copy(mapping = togglePairSwap(draft.mapping, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y)))
+                },
+                Triple(stringResource(R.string.player_gamepad_swap_l1r1), l1r1Swapped) {
+                    persist(draft.copy(mapping = togglePairSwap(draft.mapping, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1)))
+                },
+                Triple(stringResource(R.string.player_gamepad_swap_l2r2), l2r2Swapped) {
+                    persist(draft.copy(mapping = togglePairSwap(draft.mapping, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)))
+                },
+                Triple(stringResource(R.string.player_gamepad_swap_dpad_ranalog), draft.swapDpadRightAnalog) {
+                    persist(draft.copy(swapDpadRightAnalog = !draft.swapDpadRightAnalog))
+                }
+            ).forEachIndexed { index, (label, checked, onToggle) ->
                 FilterChip(
-                    selected = draft.layout == layout,
-                    onClick = { draft = draft.copy(layout = layout) },
-                    enabled = !saving,
-                    modifier = Modifier.then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                        .tvFocus(RoundedCornerShape(8.dp)),
-                    label = { Text(stringResource(label)) }
+                    selected = checked,
+                    onClick = onToggle,
+                    modifier = Modifier
+                        .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                        .tvFocus(RoundedCornerShape(8.dp))
+                        .then(if (padUse) Modifier.focusProperties { canFocus = true } else Modifier),
+                    label = { Text(label) }
                 )
             }
         }
-        Text(stringResource(R.string.player_gamepad_scope_hint), style = MaterialTheme.typography.labelSmall)
-        val names = listOf("A ↔ B", "X ↔ Y", "L1 ↔ R1", "L2 ↔ R2")
-        GamepadInput.swapPairs.forEachIndexed { index, (first, second) ->
-            val swapped = GamepadInput.pairSwapped(draft.mapping, first, second)
-            MenuRow(
-                Icons.Rounded.SportsEsports,
-                stringResource(if (swapped) R.string.player_gamepad_swap_on else R.string.player_gamepad_swap_off, names[index]),
-                !saving && (index >= 2 || draft.layout == SettingsData.GAMEPAD_CUSTOM),
-                { draft = draft.copy(mapping = GamepadInput.togglePair(draft.mapping, first, second)) },
-                compact = true
-            )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(R.string.player_gamepad_turbo),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                KeyEvent.KEYCODE_BUTTON_A to "A",
+                KeyEvent.KEYCODE_BUTTON_B to "B",
+                KeyEvent.KEYCODE_BUTTON_X to "X",
+                KeyEvent.KEYCODE_BUTTON_Y to "Y",
+                KeyEvent.KEYCODE_BUTTON_L1 to "L1",
+                KeyEvent.KEYCODE_BUTTON_R1 to "R1"
+            ).forEach { (code, label) ->
+                val active = code in draft.turboKeys
+                FilterChip(
+                    selected = active,
+                    onClick = {
+                        val nextKeys = if (active) draft.turboKeys - code else draft.turboKeys + code
+                        persist(draft.copy(turboKeys = nextKeys, turboRateHz = activeRateHz))
+                    },
+                    modifier = Modifier
+                        .tvFocus(RoundedCornerShape(8.dp))
+                        .then(if (padUse) Modifier.focusProperties { canFocus = true } else Modifier),
+                    label = { Text(label) }
+                )
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(5, 10, 15, 20).forEach { hz ->
+                FilterChip(
+                    selected = activeRateHz == hz,
+                    onClick = { persist(draft.copy(turboRateHz = hz)) },
+                    modifier = Modifier
+                        .tvFocus(RoundedCornerShape(8.dp))
+                        .then(if (padUse) Modifier.focusProperties { canFocus = true } else Modifier),
+                    label = { Text("${hz}Hz") }
+                )
+            }
         }
         MenuRow(
-            Icons.Rounded.RestartAlt, stringResource(R.string.player_gamepad_reset_swaps), !saving,
-            { draft = draft.copy(mapping = emptyMap()) }, compact = true
+            Icons.Rounded.RestartAlt, stringResource(R.string.player_gamepad_reset_swaps), true,
+            { persist(draft.copy(mapping = emptyMap(), swapDpadRightAnalog = false, turboKeys = emptySet(), turboRateHz = null)) },
+            compact = true
         )
-        Text(stringResource(R.string.player_gamepad_touch_hint), style = MaterialTheme.typography.labelSmall)
         if (failed) Text(stringResource(R.string.player_gamepad_save_failed), color = MaterialTheme.colorScheme.error)
-        if (saving) CircularProgressIndicator(Modifier.size(20.dp))
-        MenuRow(Icons.Rounded.DoneAll, stringResource(R.string.player_gamepad_save_game), !saving, { save(false) }, compact = true)
         MenuRow(
-            Icons.Rounded.DoneAll, stringResource(R.string.player_gamepad_apply_console, consoleName), !saving,
-            { save(true) }, compact = true
+            Icons.Rounded.DoneAll, stringResource(R.string.player_gamepad_apply_console, consoleName), true,
+            { saveToConsole() }, compact = true
         )
-        MenuRow(Icons.Rounded.Close, stringResource(R.string.cancel), !saving, onDismiss, compact = true)
+        MenuRow(Icons.Rounded.Close, stringResource(R.string.close), true, onDismiss, compact = true)
     }
-    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(padUse) { withFrameNanos { }; runCatching { firstFocus.requestFocus() } }
     RequestFocusOnWindowFocus(firstFocus)
 }
 
 /** Only create a scroll/focus node when the measured body exceeds its remaining safe viewport. */
 @Composable
-private fun MenuOverflowBody(modifier: Modifier, content: @Composable () -> Unit) {
+internal fun MenuOverflowBody(modifier: Modifier, content: @Composable () -> Unit) {
     var contentHeight by remember { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
     BoxWithConstraints(modifier.clipToBounds()) {
@@ -1826,11 +4204,16 @@ private fun SaveSlotSelector(
     activeSlot: Int,
     slotLimit: Int,
     onTapSlot: (Int) -> Unit,
+    onLockedSlot: (Int) -> Unit,
     onHoldSlot: (Int) -> Unit,
     slotTimestamp: (Int) -> Long?,
     slotThumbnail: (Int) -> File?,
-    slotVersion: Int
+    slotVersion: Int,
+    slotFocus: FocusRequester,
+    resumeFocus: FocusRequester
 ) {
+    val padUse = LocalPadUse.current
+    val focusSlot = if (activeSlot in 1..slotLimit) activeSlot else 1
     val activeTime = remember(activeSlot, slotVersion) { slotTimestamp(activeSlot) }
     val formattedTime = remember(activeTime) {
         if (activeTime != null && activeTime > 0L) {
@@ -1846,7 +4229,7 @@ private fun SaveSlotSelector(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                stringResource(R.string.player_save_slot_title).uppercase(),
+                stringResource(R.string.player_save_slot_title).uppercase(LocalConfiguration.current.locales[0]),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1875,17 +4258,7 @@ private fun SaveSlotSelector(
                 val hasSave = !locked && slotTimestamp(slot) != null
                 val thumbnail = if (!locked && hasSave) {
                     val file = remember(slot, slotVersion) { slotThumbnail(slot) }
-                    var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-                    LaunchedEffect(file?.path, file?.lastModified()) {
-                        bitmap = file?.let { path ->
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    BitmapFactory.decodeFile(path.absolutePath)?.asImageBitmap()
-                                }.getOrNull()
-                            }
-                        }
-                    }
-                    bitmap
+                    rememberGameFramePreview(file, maxDimension = 256, refreshKey = slotVersion)
                 } else null
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -1904,10 +4277,23 @@ private fun SaveSlotSelector(
                     modifier = Modifier
                         .weight(1f)
                         .height(56.dp)
-                        .tvFocus(RoundedCornerShape(10.dp), if (LocalRetroTheme.current) Color.White else slotAccent)
-                        .gamepadClickable(
-                            onClick = { if (!locked) onTapSlot(slot) },
-                            onLongClick = { if (!locked && hasSave) onHoldSlot(slot) }
+                        .semantics { selected = isSelected }
+                        .then(
+                            if (locked) Modifier
+                                .then(if (padUse) Modifier.focusProperties { up = resumeFocus } else Modifier)
+                                .tvFocus(RoundedCornerShape(10.dp), Color(0xFF9B7BFF))
+                                .gamepadClickable(
+                                    onClick = { onLockedSlot(slot) },
+                                    onLongClick = { onLockedSlot(slot) }
+                                )
+                            else Modifier
+                                .then(if (padUse && slot == focusSlot) Modifier.focusRequester(slotFocus) else Modifier)
+                                .then(if (padUse) Modifier.focusProperties { up = resumeFocus } else Modifier)
+                                .tvFocus(RoundedCornerShape(10.dp), if (LocalRetroTheme.current) Color.White else slotAccent)
+                                .gamepadClickable(
+                                    onClick = { onTapSlot(slot) },
+                                    onLongClick = { if (hasSave) onHoldSlot(slot) }
+                                )
                         )
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1923,7 +4309,8 @@ private fun SaveSlotSelector(
                                 Image(
                                     bitmap = image,
                                     contentDescription = null,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
+                                    alignment = Alignment.Center,
                                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
                                 )
                                 Box(
@@ -1934,6 +4321,15 @@ private fun SaveSlotSelector(
                                                 listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.72f))
                                             )
                                         )
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = slotAccent,
+                                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
+                                        .size(16.dp).background(Color.White, CircleShape)
                                 )
                             }
                             Row(
@@ -1981,18 +4377,19 @@ private fun MenuRow(
     accent: Color? = LocalMenuAccent.current,
     compact: Boolean = false
 ) {
-    val retro = LocalRetroTheme.current && accent != null
+    val accentColor = accent
+    val retro = LocalRetroTheme.current && accentColor != null
     val interaction = remember { MutableInteractionSource() }
     // Programmatic focus may arrive while Compose is still in touch input mode.
     var focused by remember { mutableStateOf(false) }
     val fill by animateColorAsState(
-        if (retro && focused) (if (danger) Color(0xFFE5484D) else accent!!) else Color.Transparent,
+        if (retro && focused) (if (danger) Color(0xFFE5484D) else accentColor) else Color.Transparent,
         tween(150),
         label = "menuRowFill"
     )
     val tint = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-        retro && focused -> onAccent(if (danger) Color(0xFFE5484D) else accent!!)
+        retro && focused -> onAccent(if (danger) Color(0xFFE5484D) else accentColor)
         danger -> MaterialTheme.colorScheme.error
         retro -> Color.White
         else -> MaterialTheme.colorScheme.onSurface
@@ -2002,10 +4399,11 @@ private fun MenuRow(
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = if (compact) 40.dp else 48.dp)
+            .heightIn(min = if (compact) 34.dp else 46.dp)
             .onFocusChanged { focused = it.isFocused }
             .then(
-                if (focused && enabled) Modifier
+                if (focused && enabled && LocalConstrained.current) Modifier.border(2.dp, halo, shape)
+                else if (focused && enabled) Modifier
                     .focusGlow({ 1f }, halo, shape, 8.dp)
                     .border(7.dp, halo.copy(alpha = 0.22f), shape)
                     .border(2.dp, halo, shape)
@@ -2013,9 +4411,9 @@ private fun MenuRow(
             )
             .clip(shape)
             .background(fill)
-            .then(if (LocalIsTv.current) Modifier.focusProperties { canFocus = enabled } else Modifier)
+            .then(if (LocalPadUse.current) Modifier.focusProperties { canFocus = enabled } else Modifier)
             .clickable(interactionSource = interaction, indication = if (retro) null else LocalIndication.current, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = if (compact) 7.dp else 11.dp),
+            .padding(horizontal = 10.dp, vertical = if (compact) 5.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (compact) 18.dp else 20.dp))
@@ -2043,6 +4441,7 @@ private fun PlayerAction(
         color = if (primary) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
         modifier = modifier
             .tvFocus(RoundedCornerShape(50), color = if (primary) Color.White else MaterialTheme.colorScheme.primary)
+            .then(if (LocalPadUse.current) Modifier.focusProperties { canFocus = true } else Modifier)
             .clickable(onClick = onClick)
     ) {
         Text(
@@ -2055,10 +4454,142 @@ private fun PlayerAction(
 }
 
 @Composable
+private fun GlassHoldButton(
+    icon: ImageVector,
+    onStart: () -> Unit,
+    onEnd: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+        modifier = Modifier
+            .height(40.dp)
+            .tvFocus(CircleShape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false).consume()
+                    onStart()
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        onEnd()
+                    }
+                }
+            }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun CheatToggleRow(
+    label: String,
+    active: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    accent: Color? = LocalMenuAccent.current
+) {
+    val accentColor = accent
+    val retro = LocalRetroTheme.current && accentColor != null
+    val interaction = remember { MutableInteractionSource() }
+    var focused by remember { mutableStateOf(false) }
+    val fill by animateColorAsState(
+        if (retro && focused) accentColor else Color.Transparent,
+        tween(150),
+        label = "cheatRowFill"
+    )
+    val tint = when {
+        retro && focused -> onAccent(accentColor)
+        retro -> Color.White
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val shape = if (retro) RoundedCornerShape(8.dp) else RoundedCornerShape(14.dp)
+    val halo = accent ?: MaterialTheme.colorScheme.primary
+    val badgeBg = when {
+        active && retro && focused -> onAccent(accentColor).copy(alpha = 0.22f)
+        active -> Color(0xFF22C55E)
+        retro && focused -> onAccent(accentColor).copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
+    }
+    val badgeFg = when {
+        active && retro && focused -> onAccent(accentColor)
+        active -> Color.Black
+        retro && focused -> onAccent(accentColor).copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 38.dp)
+            .semantics(mergeDescendants = true) { contentDescription = label }
+            .onFocusChanged { focused = it.isFocused }
+            .then(
+                if (focused) Modifier
+                    .focusGlow({ 1f }, halo, shape, 8.dp)
+                    .border(7.dp, halo.copy(alpha = 0.22f), shape)
+                    .border(2.dp, halo, shape)
+                else Modifier
+            )
+            .clip(shape)
+            .background(fill)
+            .toggleable(
+                value = active,
+                interactionSource = interaction,
+                indication = if (retro) null else LocalIndication.current,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() }
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            if (active) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (active && !(retro && focused)) Color(0xFF22C55E) else tint,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = tint,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(10.dp))
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = badgeBg,
+            border = if (!active) BorderStroke(1.dp, tint.copy(alpha = 0.28f)) else null
+        ) {
+            Text(
+                text = if (active) "ON" else "OFF",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = badgeFg,
+                modifier = Modifier
+                    .widthIn(min = 44.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
 private fun GlassButton(
     icon: ImageVector,
     active: Boolean = false,
     label: String? = null,
+    contentDescription: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -2071,6 +4602,7 @@ private fun GlassButton(
         modifier = Modifier
             .height(40.dp)
             .tvFocus(CircleShape)
+            .semantics { if (contentDescription != null) this.contentDescription = contentDescription }
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -2097,217 +4629,39 @@ private fun GlassButton(
     }
 }
 
-@Composable
-private fun ShoulderButton(label: String, keyCode: Int, view: GLRetroView) {
-    Box(
-        Modifier
-            .width(62.dp)
-            .height(30.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Black.copy(alpha = 0.32f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
-            .gameKey(view, keyCode),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.85f),
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun PillButton(label: String, keyCode: Int, view: GLRetroView) {
-    Box(
-        Modifier
-            .width(78.dp)
-            .height(28.dp)
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.32f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
-            .gameKey(view, keyCode),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.85f),
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun Dpad(view: GLRetroView) {
-    Box(Modifier.size(142.dp)) {
-        PadKey(
-            Icons.Rounded.KeyboardArrowUp,
-            KeyEvent.KEYCODE_DPAD_UP,
-            view,
-            Modifier.align(Alignment.TopCenter)
-        )
-        PadKey(
-            Icons.Rounded.KeyboardArrowDown,
-            KeyEvent.KEYCODE_DPAD_DOWN,
-            view,
-            Modifier.align(Alignment.BottomCenter)
-        )
-        PadKey(
-            Icons.Rounded.KeyboardArrowLeft,
-            KeyEvent.KEYCODE_DPAD_LEFT,
-            view,
-            Modifier.align(Alignment.CenterStart)
-        )
-        PadKey(
-            Icons.Rounded.KeyboardArrowRight,
-            KeyEvent.KEYCODE_DPAD_RIGHT,
-            view,
-            Modifier.align(Alignment.CenterEnd)
-        )
-    }
-}
-
-@Composable
-private fun PadKey(
-    icon: ImageVector,
-    keyCode: Int,
-    view: GLRetroView,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier
-            .size(46.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black.copy(alpha = 0.32f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
-            .gameKey(view, keyCode),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(26.dp))
-    }
-}
-
-@Composable
-private fun FaceButtons(view: GLRetroView) {
-    Box(Modifier.size(150.dp)) {
-        FaceButton("Y", KeyEvent.KEYCODE_BUTTON_Y, Color(0xFFFACC15), view, Modifier.align(Alignment.TopCenter))
-        FaceButton("X", KeyEvent.KEYCODE_BUTTON_X, Color(0xFF60A5FA), view, Modifier.align(Alignment.CenterStart))
-        FaceButton("B", KeyEvent.KEYCODE_BUTTON_B, Color(0xFFF87171), view, Modifier.align(Alignment.CenterEnd))
-        FaceButton("A", KeyEvent.KEYCODE_BUTTON_A, Color(0xFF4ADE80), view, Modifier.align(Alignment.BottomCenter))
-    }
-}
-
-@Composable
-private fun FaceButton(
-    label: String,
-    keyCode: Int,
-    accent: Color,
-    view: GLRetroView,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier
-            .size(46.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.4f))
-            .border(1.5.dp, accent.copy(alpha = 0.65f), CircleShape)
-            .gameKey(view, keyCode),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.titleSmall,
-            color = accent,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-@Composable
-private fun AnalogStick(view: GLRetroView) {
-    var thumb by remember { mutableStateOf(Offset.Zero) }
-    Box(
-        Modifier
-            .size(112.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.26f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-            .pointerInput(view) {
-                val limit = size.width / 2f - 24.dp.toPx()
-                val center = Offset(size.width / 2f, size.height / 2f)
-                fun apply(position: Offset) {
-                    var delta = position - center
-                    val distance = delta.getDistance()
-                    if (distance > limit && distance > 0f) {
-                        delta = delta * (limit / distance)
-                    }
-                    thumb = delta
-                    view.sendMotionEvent(
-                        GLRetroView.MOTION_SOURCE_ANALOG_LEFT,
-                        delta.x / limit,
-                        delta.y / limit
-                    )
-                }
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    apply(down.position)
-                    drag(down.id) { change ->
-                        change.consume()
-                        apply(change.position)
-                    }
-                    thumb = Offset.Zero
-                    view.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, 0f, 0f)
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            Modifier
-                .offset { IntOffset(thumb.x.roundToInt(), thumb.y.roundToInt()) }
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.5f))
-                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
-        )
-    }
-}
-
-private fun Modifier.gameKey(view: GLRetroView, keyCode: Int): Modifier = this.then(
-    Modifier.pointerInput(view, keyCode) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            down.consume()
-            // Touch labels are logical RetroPad keys; physical gamepad preferences do not remap them.
-            view.sendKeyEvent(KeyEvent.ACTION_DOWN, keyCode)
-            try {
-                waitForUpOrCancellation()
-            } finally {
-                runCatching { view.sendKeyEvent(KeyEvent.ACTION_UP, keyCode) }
-            }
-        }
-    }
-)
-
 /**
  * Supporter shader packs are tiled overlay patterns rather than engine shaders: LibretroDroid
  * 0.14 only exposes fixed presets. A tiny bitmap repeated as an ImageShader keeps the cost
  * independent of resolution.
  */
 @Composable
-private fun ShaderPackOverlay(packId: String) {
+private fun ShaderPackOverlay(packId: String, modifier: Modifier = Modifier) {
     val image = remember(packId) { shaderPattern(packId)?.asImageBitmap() } ?: return
     val brush = remember(image) {
         ShaderBrush(ImageShader(image, TileMode.Repeated, TileMode.Repeated))
     }
-    Box(Modifier.fillMaxSize().drawBehind { drawRect(brush) })
+    val addVignette = packId == SettingsData.SHADER_CRT || packId == SettingsData.SHADER_APERTURE
+    Box(
+        modifier.drawBehind {
+            drawRect(brush)
+            if (addVignette) {
+                drawRect(
+                    Brush.radialGradient(
+                        0.68f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.28f),
+                        radius = maxOf(size.width, size.height) * 0.78f
+                    )
+                )
+            }
+        }
+    )
 }
 
 private fun shaderPattern(packId: String): Bitmap? {
     val size = when (packId) {
-        SettingsData.SHADER_APERTURE, SettingsData.SHADER_DOTMATRIX -> 6
+        SettingsData.SHADER_CRT -> 4
+        SettingsData.SHADER_SHARP -> 4
+        SettingsData.SHADER_LCD, SettingsData.SHADER_APERTURE, SettingsData.SHADER_DOTMATRIX -> 6
         SettingsData.SHADER_SCANLINE, SettingsData.SHADER_GHOST -> 8
         else -> return null
     }
@@ -2315,32 +4669,51 @@ private fun shaderPattern(packId: String): Bitmap? {
     val canvas = android.graphics.Canvas(bitmap)
     val paint = android.graphics.Paint()
     when (packId) {
-        SettingsData.SHADER_APERTURE -> {
+        SettingsData.SHADER_CRT -> {
+            paint.color = 0x52000000
+            canvas.drawRect(0f, 0f, size.toFloat(), 1.6f, paint)
+            paint.color = 0x10FFFFFF
+            canvas.drawRect(0f, 2f, size.toFloat(), 2.8f, paint)
+        }
+        SettingsData.SHADER_LCD -> {
+            paint.color = 0x3A000000
             paint.strokeWidth = 1f
-            intArrayOf(0x2EFF3B4E, 0x2E35FF6A, 0x2E3E8BFF).forEachIndexed { index, color ->
+            canvas.drawLine(0f, 0f, size.toFloat(), 0f, paint)
+            canvas.drawLine(0f, 0f, 0f, size.toFloat(), paint)
+        }
+        SettingsData.SHADER_SHARP -> {
+            paint.color = 0x1A000000
+            paint.strokeWidth = 0.8f
+            canvas.drawLine(0f, size - 0.5f, size.toFloat(), size - 0.5f, paint)
+        }
+        SettingsData.SHADER_APERTURE -> {
+            paint.strokeWidth = 1.2f
+            intArrayOf(0x3EFF3B4E, 0x3E35FF6A, 0x3E3E8BFF).forEachIndexed { index, color ->
                 paint.color = color.toInt()
                 val x = index * 2f
                 canvas.drawLine(x, 0f, x, size.toFloat(), paint)
             }
+            paint.color = 0x2A000000
+            canvas.drawLine(0f, 0f, size.toFloat(), 0f, paint)
         }
         SettingsData.SHADER_SCANLINE -> {
-            paint.color = 0x33000000
-            paint.strokeWidth = 1.2f
+            paint.color = 0x48000000
+            paint.strokeWidth = 1.4f
             for (i in 0..2) {
                 val x = i * 4f
                 canvas.drawLine(x, 0f, x + size, size.toFloat(), paint)
             }
         }
         SettingsData.SHADER_DOTMATRIX -> {
-            paint.color = 0x33000000
+            paint.color = 0x44000000
             paint.isAntiAlias = true
-            canvas.drawCircle(size / 2f, size / 2f, 1.15f, paint)
+            canvas.drawCircle(size / 2f, size / 2f, 1.3f, paint)
         }
         SettingsData.SHADER_GHOST -> {
+            paint.color = 0x1EFFFFFF
+            canvas.drawRect(0f, 0f, size.toFloat(), 2.2f, paint)
             paint.color = 0x12FFFFFF
-            canvas.drawRect(0f, 0f, size.toFloat(), 2f, paint)
-            paint.color = 0x08FFFFFF
-            canvas.drawRect(0f, 2.5f, size.toFloat(), 4f, paint)
+            canvas.drawRect(0f, 2.8f, size.toFloat(), 4.5f, paint)
         }
     }
     return bitmap

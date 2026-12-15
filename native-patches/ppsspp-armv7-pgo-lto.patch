@@ -1,0 +1,183 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 88a67ae..985878d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -213,6 +213,34 @@ option(USE_NO_MMAP "Disable mmap usage" OFF)
+ option(USE_IAP "IAP enabled" OFF)
+ option(GOLD "Gold build" OFF)
+ 
++# Retrobit's Android release tuning. These are opt-in so ordinary upstream builds
++# keep their existing compiler/linker configuration.
++option(PPSSPP_LTO "Enable link-time optimization (ThinLTO with Clang)" OFF)
++set(PPSSPP_PGO_MODE "OFF" CACHE STRING "Clang PGO mode: OFF, generate, or use")
++set_property(CACHE PPSSPP_PGO_MODE PROPERTY STRINGS OFF generate use)
++set(PPSSPP_PGO_PROFILE_DIR "${CMAKE_BINARY_DIR}/pgo-profiles" CACHE PATH "Writable directory for -fprofile-instr-generate")
++set(PPSSPP_PGO_PROFILE_FILE "" CACHE FILEPATH "Merged Clang .profdata file for -fprofile-use")
++option(PPSSPP_RETROBIT_ARMV7_OPTIMIZE "Apply the Retrobit Cortex-A7/NEON release flags to Android armeabi-v7a" OFF)
++
++if(NOT CLANG AND (PPSSPP_LTO OR NOT PPSSPP_PGO_MODE STREQUAL "OFF"))
++	message(FATAL_ERROR "PPSSPP_LTO and Clang PGO require a Clang toolchain")
++endif()
++if(NOT PPSSPP_PGO_MODE MATCHES "^(OFF|generate|use)$")
++	message(FATAL_ERROR "PPSSPP_PGO_MODE must be OFF, generate, or use")
++endif()
++if(PPSSPP_RETROBIT_ARMV7_OPTIMIZE AND NOT (ANDROID AND ANDROID_ABI STREQUAL "armeabi-v7a"))
++	message(FATAL_ERROR "PPSSPP_RETROBIT_ARMV7_OPTIMIZE requires ANDROID_ABI=armeabi-v7a")
++endif()
++if(PPSSPP_PGO_MODE STREQUAL "generate")
++	get_filename_component(PPSSPP_PGO_PROFILE_DIR "${PPSSPP_PGO_PROFILE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
++	file(MAKE_DIRECTORY "${PPSSPP_PGO_PROFILE_DIR}")
++elseif(PPSSPP_PGO_MODE STREQUAL "use")
++	get_filename_component(PPSSPP_PGO_PROFILE_FILE "${PPSSPP_PGO_PROFILE_FILE}" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
++	if(NOT PPSSPP_PGO_PROFILE_FILE MATCHES "\\.profdata$" OR NOT EXISTS "${PPSSPP_PGO_PROFILE_FILE}")
++		message(FATAL_ERROR "PPSSPP_PGO_MODE=use requires an existing merged .profdata file in PPSSPP_PGO_PROFILE_FILE")
++	endif()
++endif()
++
+ if(USE_CCACHE)
+ 	include(ccache)
+ endif()
+@@ -535,6 +563,30 @@ if(NOT MSVC)
+ 
+ 	add_compile_options(-fno-math-errno)
+ 
++	if(PPSSPP_LTO)
++		add_compile_options(-flto=thin)
++		add_link_options(-flto=thin)
++		message(STATUS "ThinLTO enabled")
++	endif()
++	if(PPSSPP_PGO_MODE STREQUAL "generate")
++		add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-instr-generate=${PPSSPP_PGO_PROFILE_DIR}>")
++		add_link_options("-fprofile-instr-generate=${PPSSPP_PGO_PROFILE_DIR}")
++		add_compile_definitions(PPSSPP_PGO_GENERATE)
++		message(STATUS "Clang PGO generate: ${PPSSPP_PGO_PROFILE_DIR}")
++	elseif(PPSSPP_PGO_MODE STREQUAL "use")
++		add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-use=${PPSSPP_PGO_PROFILE_FILE}>")
++		add_link_options("-fprofile-use=${PPSSPP_PGO_PROFILE_FILE}")
++		message(STATUS "Clang PGO use: ${PPSSPP_PGO_PROFILE_FILE}")
++	endif()
++
++	if(PPSSPP_RETROBIT_ARMV7_OPTIMIZE)
++		set(RETROBIT_ARMV7_FLAGS -O3 -march=armv7-a -mfpu=neon -mfloat-abi=softfp -mtune=cortex-a7
++			-fno-math-errno -fno-strict-aliasing -ffunction-sections -fdata-sections)
++		add_compile_options(${RETROBIT_ARMV7_FLAGS})
++		add_link_options(${RETROBIT_ARMV7_FLAGS} -Wl,--gc-sections)
++		message(STATUS "Retrobit ARMv7 Cortex-A7/NEON tuning enabled")
++	endif()
++
+ 	if(X86)
+ 		# enable sse2 code generation (enabled by default on X86_64)
+ 		if(NOT MACOSX)
+@@ -1305,6 +1357,9 @@ if(HEADLESS)
+ 		headless/ReverseEngineer.cpp
+ 		headless/ReverseEngineer.h
+ 	)
++	if(ANDROID)
++		list(APPEND HeadlessSource headless/AndroidHeadlessGLContext.cpp)
++	endif()
+ 	if(SDL_LIB_TARGET)
+ 		list(APPEND HeadlessSource
+ 			headless/SDLHeadlessGLGraphicsContext.cpp
+@@ -1360,6 +1415,9 @@ if(HEADLESS)
+ 		add_executable(PPSSPPHeadless ${HeadlessSource})
+ 		target_link_libraries(PPSSPPHeadless ${COCOA_LIBRARY} ${QUARTZ_CORE_LIBRARY} ${IOKIT_LIBRARY} ${CMAKE_THREAD_LIBS_INIT} Core)
+ 	endif()
++	if(ANDROID)
++		target_link_libraries(PPSSPPHeadless EGL GLESv2 log)
++	endif()
+ 	if(SDL_LIB_TARGET)
+ 		target_link_libraries(PPSSPPHeadless ${SDL_LIB_TARGET})
+ 	endif()
+diff --git a/libretro/CMakeLists.txt b/libretro/CMakeLists.txt
+index 6ec2070..3c2807e 100644
+--- a/libretro/CMakeLists.txt
++++ b/libretro/CMakeLists.txt
+@@ -33,7 +33,8 @@ add_library(ppsspp_libretro SHARED ${LIBRETRO_SRCS})
+ set(LIBRARY_OUTPUT_PATH "${CMAKE_BINARY_DIR}")
+ set_target_properties(ppsspp_libretro PROPERTIES PREFIX "")
+ if(ANDROID)
+-	set_target_properties(ppsspp_libretro PROPERTIES SUFFIX "_android.so")
++	# RetroArch on Android loads the conventional lib-prefixed core filename.
++	set_target_properties(ppsspp_libretro PROPERTIES PREFIX "lib" SUFFIX "_android.so")
+ endif()
+ target_include_directories(ppsspp_libretro PRIVATE libretro-common/include)
+ 
+@@ -48,3 +49,13 @@ target_link_libraries(ppsspp_libretro Core ${CMAKE_THREAD_LIBS_INIT})
+ if(ANDROID)
+ 	target_link_libraries(ppsspp_libretro log)
+ endif()
++
++# A minimal native frontend for collecting real profiles from the exact libretro
++# binary. It is never part of a normal or PGO-use build and is not an Android app.
++if(ANDROID AND PPSSPP_PGO_MODE STREQUAL "generate")
++	add_executable(ppsspp_libretro_pgo_harness pgo_harness.cpp)
++	target_include_directories(ppsspp_libretro_pgo_harness PRIVATE libretro-common/include)
++	target_compile_options(ppsspp_libretro_pgo_harness PRIVATE -fno-lto -fno-profile-instr-generate)
++	target_link_options(ppsspp_libretro_pgo_harness PRIVATE -fno-lto -fno-profile-instr-generate)
++	target_link_libraries(ppsspp_libretro_pgo_harness ${CMAKE_DL_LIBS})
++endif()
+diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
+index 50e9903..8ebb5f6 100644
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -68,6 +68,39 @@
+ #include <sys/system_properties.h>
+ #endif
+ 
++#if defined(PPSSPP_PGO_GENERATE)
++#include <cstdio>
++#if PPSSPP_PLATFORM(ANDROID) || !PPSSPP_PLATFORM(WINDOWS)
++#include <unistd.h>
++#else
++#include <process.h>
++#endif
++extern "C" {
++void __llvm_profile_set_filename(const char *filename);
++int __llvm_profile_write_file(void);
++}
++
++// Only instrumented builds contain this override. A frontend can select another
++// writable location with LLVM_PROFILE_FILE (used by the standalone PGO harness).
++static void ConfigurePgoProfileOutput() {
++   const char *requested = getenv("LLVM_PROFILE_FILE");
++   if (requested && requested[0]) {
++      __llvm_profile_set_filename(requested);
++      return;
++   }
++
++   char filename[512];
++#if PPSSPP_PLATFORM(ANDROID)
++   snprintf(filename, sizeof(filename), "/sdcard/Android/data/com.retrobit.app/files/ppsspp-%ld.profraw", (long)getpid());
++#elif PPSSPP_PLATFORM(WINDOWS)
++   snprintf(filename, sizeof(filename), "ppsspp-%ld.profraw", (long)_getpid());
++#else
++   snprintf(filename, sizeof(filename), "ppsspp-%ld.profraw", (long)getpid());
++#endif
++   __llvm_profile_set_filename(filename);
++}
++#endif
++
+ #define DIR_SEP "/"
+ #ifdef _WIN32
+ #define DIR_SEP_CHRS "/\\"
+@@ -1200,6 +1233,9 @@ static int log_callback_handle = -1;
+ 
+ void retro_init(void)
+ {
++#if defined(PPSSPP_PGO_GENERATE)
++   ConfigurePgoProfileOutput();
++#endif
+    TimeInit();
+    SetCurrentThreadName("Main");
+    // The frontend scales the image itself.
+@@ -1323,6 +1359,10 @@ void retro_init(void)
+ void retro_deinit(void)
+ {
+    g_threadManager.Teardown();
++#if defined(PPSSPP_PGO_GENERATE)
++   if (__llvm_profile_write_file() != 0 && log_cb)
++      log_cb(RETRO_LOG_ERROR, "Failed to write the Clang PGO profile\n");
++#endif
+    g_logManager.RemoveExternalLogCallback(log_callback_handle);
+    log_callback_handle = -1;
+    g_logManager.Shutdown();

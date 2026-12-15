@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="game_genre_action_adventure">アクションアドベンチャー</string>
+    <string name="game_genre_jrpg">国産RPG</string>
+    <string name="game_genre_shoot_em_up">シュートアップ</string>
+</resources>

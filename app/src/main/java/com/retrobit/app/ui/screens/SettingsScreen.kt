@@ -1,4 +1,6 @@
 package com.retrobit.app.ui.screens
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -17,13 +19,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,6 +38,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -41,9 +49,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import com.retrobit.app.ui.components.deviceLayout
 import android.app.Activity
+import android.hardware.input.InputManager
+import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
@@ -60,13 +72,16 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -78,12 +93,14 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextButton as MaterialTextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -96,38 +113,65 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retrobit.app.AppViewModel
 import com.retrobit.app.BuildConfig
 import com.retrobit.app.R
 import com.retrobit.app.data.ConsoleCatalog
 import com.retrobit.app.data.ConsoleInfo
+import com.retrobit.app.data.CorruptSettingsBackup
+import com.retrobit.app.data.DeviceClass
 import com.retrobit.app.data.SaveBackup
 import com.retrobit.app.data.SettingsData
+import com.retrobit.app.ui.player.ScreenSize
+import com.retrobit.app.ui.screens.openPhonepad
 import com.retrobit.app.ui.components.BackdropImage
 import com.retrobit.app.ui.components.ConsoleGlyph
+import com.retrobit.app.ui.components.ConsoleIcon
 import com.retrobit.app.ui.components.ConsoleWordmark
+import com.retrobit.app.ui.components.consoleBackdropName
+import com.retrobit.app.ui.components.consoleBackdropOptions
 import com.retrobit.app.ui.components.LocalIsTv
+import com.retrobit.app.data.UiEffect
+import com.retrobit.app.ui.components.LocalConstrained
 import com.retrobit.app.ui.components.LocalReducedMotion
 import com.retrobit.app.ui.components.LocalRetroTheme
-import com.retrobit.app.ui.components.RequestFocusOnWindowFocus
+import com.retrobit.app.ui.components.LocalThemeReveal
+import com.retrobit.app.ui.components.LocalUiSounds
+import com.retrobit.app.ui.components.OrionCookie9
+import com.retrobit.app.ui.components.OrionMorphBadge
+import com.retrobit.app.ui.components.OrionPill
 import com.retrobit.app.ui.components.RetroInk
+import com.retrobit.app.ui.components.UiSound
+import com.retrobit.app.ui.components.trackCenter
+import com.retrobit.app.ui.theme.ORION_PALETTES
+import com.retrobit.app.ui.theme.OrionPalette
+import com.retrobit.app.ui.theme.isLightSurface
 import com.retrobit.app.ui.components.consoleStyle
 import com.retrobit.app.ui.components.crtOverlay
+import com.retrobit.app.ui.components.lcdOverlay
 import com.retrobit.app.ui.components.onAccent
-import com.retrobit.app.ui.theme.PixelFont
+import com.retrobit.app.ui.components.pixelFontSafe
+import com.retrobit.app.ui.theme.TechFont
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import androidx.compose.ui.focus.FocusRequester
@@ -136,12 +180,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import com.retrobit.app.ui.components.RomZipImportCard
 import com.retrobit.app.ui.components.ScreenHeader
 import com.retrobit.app.ui.components.consoleColor
+import com.retrobit.app.ui.components.idleMotionAllowed
 import com.retrobit.app.ui.components.directFileAccessAvailable
 import com.retrobit.app.ui.components.formatBytes
 import com.retrobit.app.ui.components.rememberImportLauncher
 import com.retrobit.app.ui.components.rememberRomZipLauncher
 import com.retrobit.app.ui.components.rememberStorageAccessRequester
-import com.retrobit.app.ui.components.tvFocus
+import com.retrobit.app.ui.components.toast
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Shape
+import com.retrobit.app.ui.components.LocalPadUse
 import com.retrobit.app.ui.components.GamepadInput
 import com.retrobit.app.ui.components.GamepadKeyGuard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -149,23 +197,58 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 // Section headers take the colour of the system the player was last in, so Settings feels
 // like part of that console's world instead of a generic Material sheet.
 private val LocalSectionAccent = compositionLocalOf<Color?> { null }
+private val ffAudioOptions = listOf(
+    SettingsData.FF_AUDIO_KEEP_PITCH to R.string.ff_audio_keep_pitch,
+    SettingsData.FF_AUDIO_CLASSIC to R.string.ff_audio_classic,
+    SettingsData.FF_AUDIO_MUTE to R.string.ff_audio_mute
+)
 
 private data class SettingsTab(val icon: ImageVector, @StringRes val labelRes: Int)
 
-/**
- * The tab strip is a lazy row and Settings animates in, so a focus request can land before the
- * window is active or the chip is attached and silently not stick. Keep requesting across frames
- * until the tab actually reports focus, otherwise the first shoulder press would be swallowed.
- */
-private suspend fun focusTabWhenReady(requester: FocusRequester, target: Int, focusedTab: () -> Int) {
-    repeat(90) {
-        withFrameNanos { }
-        runCatching { requester.requestFocus() }
-        if (focusedTab() == target) return
-    }
+/** A pad can focus settings in touch input mode, without changing the phone/tablet layout. */
+@Composable
+private fun Modifier.settingsFocus(
+    shape: Shape = RoundedCornerShape(12.dp),
+    color: Color = MaterialTheme.colorScheme.primary,
+    enabled: Boolean = true
+): Modifier {
+    val padUse = LocalPadUse.current
+    var focused by remember { mutableStateOf(false) }
+    return this
+        .then(if (padUse) Modifier.focusProperties { canFocus = enabled } else Modifier)
+        .onFocusChanged { focused = it.isFocused }
+        .then(if (focused) Modifier.border(2.dp, color, shape) else Modifier)
 }
 
-/** A settings tab pill: filled with its accent when active, calm outline otherwise. */
+/** Keep even the small dialog/link buttons in the pad focus chain. */
+@Composable
+private fun TextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
+    content: @Composable RowScope.() -> Unit
+) {
+    MaterialTextButton(
+        onClick = onClick,
+        modifier = modifier.settingsFocus(enabled = enabled),
+        enabled = enabled,
+        contentPadding = contentPadding,
+        content = content
+    )
+}
+
+// A lazy item may not be attached yet when Settings regains focus.
+private suspend fun focusWhenReady(requester: () -> FocusRequester?, hasFocus: () -> Boolean): Boolean {
+    repeat(90) {
+        if (hasFocus()) return true
+        withFrameNanos { }
+        requester()?.let { runCatching { it.requestFocus() } }
+    }
+    return hasFocus()
+}
+
+/** A settings tab pill: Orion expressive pill with soothing tonal surface and tactile audio. */
 @Composable
 private fun SettingsTabChip(
     icon: ImageVector,
@@ -175,21 +258,28 @@ private fun SettingsTabChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val tint = accent ?: MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(50)
-    val ink = if (selected) onAccent(tint) else MaterialTheme.colorScheme.onSurfaceVariant
+    val cs = MaterialTheme.colorScheme
+    val sounds = LocalUiSounds.current
+    val tint = accent ?: cs.primary
+    val shape = OrionPill
+    val activeBg = if (accent != null) tint else cs.primaryContainer
+    val activeInk = if (accent != null) onAccent(tint) else cs.onPrimaryContainer
+    val ink = if (selected) activeInk else cs.onSurfaceVariant
     Row(
         modifier
+            .settingsFocus(shape, if (selected) Color.White else tint)
             .clip(shape)
-            .background(if (selected) tint else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f))
+            .background(if (selected) activeBg else cs.surfaceContainerHigh)
             .border(
                 1.dp,
-                if (selected) tint else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                if (selected) tint.copy(alpha = 0.7f) else cs.outlineVariant.copy(alpha = 0.55f),
                 shape
             )
-            .tvFocus(shape, if (selected) Color.White else tint)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 9.dp),
+            .selectable(selected = selected, role = Role.Tab) {
+                sounds.play(UiSound.TabSwitch)
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(16.dp))
@@ -198,11 +288,24 @@ private fun SettingsTabChip(
             label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) ink else MaterialTheme.colorScheme.onSurface,
+            color = if (selected) activeInk else cs.onSurface,
             maxLines = 1
         )
     }
 }
+
+@Composable
+private fun corruptSettingLabel(id: String): String = stringResource(
+    when (id) {
+        "gamepad_games" -> R.string.corrupt_setting_gamepad_games
+        "gamepad_consoles" -> R.string.corrupt_setting_gamepad_consoles
+        "game_display" -> R.string.corrupt_setting_game_display
+        "custom_covers" -> R.string.corrupt_setting_custom_covers
+        "console_order" -> R.string.corrupt_setting_console_order
+        "touch_presets" -> R.string.corrupt_setting_touch_presets
+        else -> R.string.corrupt_settings_title
+    }
+)
 
 @Composable
 fun SettingsScreen(
@@ -211,7 +314,11 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onStats: () -> Unit,
     onSupporters: () -> Unit,
-    onShowcase: () -> Unit
+    onShowcase: () -> Unit,
+    onCoverManager: () -> Unit,
+    onCustomCatalog: () -> Unit,
+    onTouchStudio: () -> Unit,
+    onHelp: () -> Unit = {}
 ) {
     val library by vm.library.collectAsStateWithLifecycle()
     val lastConsole = remember(library) {
@@ -219,7 +326,411 @@ fun SettingsScreen(
     }
     val accent = if (LocalRetroTheme.current) consoleStyle(ConsoleCatalog.get(lastConsole)).accent else null
     CompositionLocalProvider(LocalSectionAccent provides accent) {
-        SettingsContent(vm, isTr, onBack, onStats, onSupporters, onShowcase)
+        SettingsContent(vm, isTr, onBack, onStats, onSupporters, onShowcase, onCoverManager,
+            onCustomCatalog, onTouchStudio, onHelp)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConnectedControllerSettings(settings: SettingsData, vm: AppViewModel, onRemapDefaults: () -> Unit) {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(InputManager::class.java) }
+    var devices by remember { mutableStateOf<List<InputDevice>>(emptyList()) }
+    DisposableEffect(manager) {
+        fun refresh() {
+            devices = manager.inputDeviceIds.toList().mapNotNull(manager::getInputDevice)
+                .filter(com.retrobit.app.ui.player.ControllerPorts::isPad)
+                .sortedWith(compareBy({ if (it.controllerNumber > 0) it.controllerNumber else Int.MAX_VALUE }, { it.id }))
+        }
+        val listener = object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(deviceId: Int) = refresh()
+            override fun onInputDeviceChanged(deviceId: Int) = refresh()
+            override fun onInputDeviceRemoved(deviceId: Int) = refresh()
+        }
+        refresh()
+        manager.registerInputDeviceListener(listener, null)
+        onDispose { manager.unregisterInputDeviceListener(listener) }
+    }
+    val seats = remember(devices, settings.gamepadDevicePlayers) {
+        val ports = com.retrobit.app.ui.player.ControllerPorts()
+        ports.seed(devices, settings.gamepadDevicePlayers.mapValues { it.value - 1 })
+        devices.associate { it.id to (ports.seatFor(it.id) ?: 0) }
+    }
+    var selectedDeviceId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val selectedDevice = devices.firstOrNull { it.id == selectedDeviceId }
+        ?: devices.firstOrNull { seats[it.id] == 0 }
+        ?: devices.firstOrNull()
+    LaunchedEffect(selectedDevice?.id) {
+        selectedDeviceId = selectedDevice?.id
+    }
+    SettingLabel(stringResource(R.string.settings_connected_controllers))
+    val wifiSeats = PhonePadLan.peerSeats.filterValues { it }.keys.sorted()
+    wifiSeats.forEach { seat ->
+        Text(
+            stringResource(R.string.pad_lan_connected_seat, seat + 1),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    if (selectedDevice == null) {
+        if (wifiSeats.isEmpty()) {
+            Text(
+                stringResource(R.string.settings_no_controllers),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    } else {
+        ChipFlowRow(Modifier.fillMaxWidth()) {
+            devices.forEach { device ->
+                ChoiceChip(
+                    label = stringResource(R.string.settings_controller_player, (seats[device.id] ?: 0) + 1, device.name),
+                    selected = device.id == selectedDevice.id,
+                    onClick = { selectedDeviceId = device.id }
+                )
+            }
+        }
+        val device = selectedDevice
+        val fixedSeat = settings.gamepadDevicePlayers[device.descriptor]
+        Spacer(Modifier.height(10.dp))
+        SettingLabel(stringResource(R.string.settings_controller_assignment))
+        ChipFlowRow(Modifier.fillMaxWidth()) {
+            ChoiceChip(
+                label = stringResource(R.string.settings_controller_assignment_automatic),
+                selected = fixedSeat == null,
+                onClick = { vm.setGamepadDevicePlayer(device.descriptor, null) }
+            )
+            for (seat in 1..4) {
+                ChoiceChip(
+                    label = stringResource(R.string.settings_controller_player_seat, seat),
+                    selected = fixedSeat == seat,
+                    onClick = { vm.setGamepadDevicePlayer(device.descriptor, seat) }
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    SettingLabel(stringResource(R.string.settings_gamepad_remap))
+    Text(
+        stringResource(R.string.settings_gamepad_remap_desc),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp)
+    )
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = onRemapDefaults,
+        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        Icon(Icons.Rounded.SportsEsports, null, Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.settings_gamepad_remap), style = MaterialTheme.typography.labelMedium)
+    }
+    Spacer(Modifier.height(14.dp))
+    SettingLabel(stringResource(R.string.settings_gamepad_deadzone))
+    ChipFlowRow {
+        listOf(0.0f to "0%", 0.08f to "8%", 0.12f to "12%", 0.18f to "18%", 0.25f to "25%").forEach { (dz, lbl) ->
+            ChoiceChip(
+                label = lbl,
+                selected = kotlin.math.abs(settings.gamepadDeadzone - dz) < 0.015f,
+                onClick = { vm.setGamepadDeadzone(dz) }
+            )
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    SettingLabel(stringResource(R.string.settings_gamepad_curve))
+    ChipFlowRow {
+        listOf(
+            com.retrobit.app.ui.components.AnalogTuning.CURVE_LINEAR to R.string.gamepad_curve_linear,
+            com.retrobit.app.ui.components.AnalogTuning.CURVE_SMOOTH to R.string.gamepad_curve_smooth,
+            com.retrobit.app.ui.components.AnalogTuning.CURVE_SHARP to R.string.gamepad_curve_sharp
+        ).forEach { (id, lbl) ->
+            ChoiceChip(
+                label = stringResource(lbl),
+                selected = settings.gamepadAnalogCurve == id,
+                onClick = { vm.setGamepadAnalogCurve(id) }
+            )
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    SettingSwitchRow(
+        title = stringResource(R.string.settings_gamepad_rumble),
+        description = stringResource(R.string.settings_gamepad_rumble_desc),
+        checked = settings.gamepadRumbleEnabled,
+        onCheckedChange = { vm.setGamepadRumble(it, settings.gamepadRumbleStrength) }
+    )
+    if (settings.gamepadRumbleEnabled) {
+        Spacer(Modifier.height(6.dp))
+        ChipFlowRow {
+            listOf(0.5f to "50%", 0.75f to "75%", 1.0f to "100%").forEach { (st, lbl) ->
+                ChoiceChip(
+                    label = lbl,
+                    selected = kotlin.math.abs(settings.gamepadRumbleStrength - st) < 0.05f,
+                    onClick = { vm.setGamepadRumble(true, st) }
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    SettingLabel(stringResource(R.string.settings_gamepad_turbo))
+    ChipFlowRow {
+        listOf(
+            android.view.KeyEvent.KEYCODE_BUTTON_A to "A",
+            android.view.KeyEvent.KEYCODE_BUTTON_B to "B",
+            android.view.KeyEvent.KEYCODE_BUTTON_X to "X",
+            android.view.KeyEvent.KEYCODE_BUTTON_Y to "Y"
+        ).forEach { (code, lbl) ->
+            val enabled = code in settings.gamepadTurboKeys
+            ChoiceChip(
+                label = "⚡ $lbl",
+                selected = enabled,
+                onClick = {
+                    val next = if (enabled) settings.gamepadTurboKeys - code else settings.gamepadTurboKeys + code
+                    vm.setGamepadTurbo(settings.gamepadTurboRateHz, next)
+                }
+            )
+        }
+        listOf(5, 10, 15, 20).forEach { hz ->
+            ChoiceChip(
+                label = "${hz}Hz",
+                selected = settings.gamepadTurboRateHz == hz,
+                onClick = { vm.setGamepadTurbo(hz, settings.gamepadTurboKeys) }
+            )
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    SettingSwitchRow(
+        title = stringResource(R.string.settings_gamepad_invert_y),
+        description = "",
+        checked = settings.gamepadInvertRightY,
+        onCheckedChange = {
+            vm.setGamepadAxisInvert(settings.gamepadInvertLeftX, settings.gamepadInvertLeftY, settings.gamepadInvertRightX, it)
+        }
+    )
+    Spacer(Modifier.height(8.dp))
+    SettingSwitchRow(
+        title = stringResource(R.string.settings_gamepad_pause_disconnect),
+        description = "",
+        checked = settings.gamepadPauseOnDisconnect,
+        onCheckedChange = vm::setGamepadPauseOnDisconnect
+    )
+    Spacer(Modifier.height(8.dp))
+    SettingSwitchRow(
+        title = stringResource(R.string.settings_keyboard_player),
+        description = stringResource(R.string.settings_keyboard_player_desc),
+        checked = settings.keyboardPlayerEnabled,
+        onCheckedChange = vm::setKeyboardPlayerEnabled
+    )
+    Spacer(Modifier.height(10.dp))
+    SettingLabel(stringResource(R.string.settings_gamepad_console_presets))
+    ChipFlowRow {
+        val ps1Preset = settings.gamepadConsolePresets["ps1"] ?: com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DUALSHOCK
+        ChoiceChip(
+            label = "PS1: " + if (ps1Preset == com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL) "Digital" else "DualShock",
+            selected = true,
+            onClick = {
+                val next = if (ps1Preset == com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL)
+                    com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DUALSHOCK
+                else com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL
+                vm.setGamepadConsolePreset("ps1", next)
+            }
+        )
+        val pspPreset = settings.gamepadConsolePresets["psp"] ?: com.retrobit.app.ui.components.GamepadProfiles.PRESET_DEFAULT
+        val pspLabel = when (pspPreset) {
+            com.retrobit.app.ui.components.GamepadProfiles.PRESET_PSP_RSTICK_DPAD -> "PSP R→D-Pad"
+            com.retrobit.app.ui.components.GamepadProfiles.PRESET_PSP_RSTICK_FACE -> "PSP R→Face"
+            else -> "PSP: Normal"
+        }
+        ChoiceChip(
+            label = pspLabel,
+            selected = pspPreset != com.retrobit.app.ui.components.GamepadProfiles.PRESET_DEFAULT,
+            onClick = {
+                val next = when (pspPreset) {
+                    com.retrobit.app.ui.components.GamepadProfiles.PRESET_DEFAULT -> com.retrobit.app.ui.components.GamepadProfiles.PRESET_PSP_RSTICK_DPAD
+                    com.retrobit.app.ui.components.GamepadProfiles.PRESET_PSP_RSTICK_DPAD -> com.retrobit.app.ui.components.GamepadProfiles.PRESET_PSP_RSTICK_FACE
+                    else -> com.retrobit.app.ui.components.GamepadProfiles.PRESET_DEFAULT
+                }
+                vm.setGamepadConsolePreset("psp", next)
+            }
+        )
+    }
+}
+
+@Composable
+private fun PhonepadSettingsSection(context: android.content.Context, settings: SettingsData) {
+    SettingsSection(title = stringResource(R.string.pad_title)) {
+        SettingsActionRow(
+            icon = Icons.Rounded.Smartphone,
+            label = stringResource(R.string.pad_title),
+            description = stringResource(R.string.settings_phonepad_summary),
+            locked = false,
+            onClick = { context.openPhonepad(settings.layoutMode) }
+        )
+    }
+}
+
+@Composable
+private fun GamepadSettingsSection(
+    context: android.content.Context,
+    settings: SettingsData,
+    vm: AppViewModel,
+    onRemapDefaults: () -> Unit
+) {
+    SettingsSection(title = stringResource(R.string.settings_gamepad)) {
+        // Tester & calibration sits right at the top of the Gamepad section.
+        SettingsActionRow(
+            icon = Icons.Rounded.SportsEsports,
+            label = stringResource(R.string.settings_controller_calibration),
+            description = stringResource(R.string.settings_controller_calibration_desc),
+            locked = false,
+            onClick = { context.startActivity(android.content.Intent(context, GamepadTestActivity::class.java)) }
+        )
+        Spacer(Modifier.height(14.dp))
+        ConnectedControllerSettings(settings, vm, onRemapDefaults = onRemapDefaults)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TouchControlsSettingsSection(
+    settings: SettingsData,
+    vm: AppViewModel,
+    studioFocus: FocusRequester,
+    onStudioFocused: (Boolean) -> Unit,
+    onTouchStudio: () -> Unit,
+    onLockedClick: () -> Unit
+) {
+    val unlocked = settings.supporterUnlocked
+    SettingsSection(title = stringResource(R.string.settings_touch_controls)) {
+        SettingLabel(stringResource(R.string.settings_touch_size))
+        ChipFlowRow {
+            listOf(
+                SettingsData.TOUCH_SIZE_SMALL to R.string.touch_size_small,
+                SettingsData.TOUCH_SIZE_MEDIUM to R.string.touch_size_medium,
+                SettingsData.TOUCH_SIZE_LARGE to R.string.touch_size_large,
+                SettingsData.TOUCH_SIZE_XLARGE to R.string.touch_size_xlarge
+            ).forEach { (id, label) ->
+                ChoiceChip(
+                    label = stringResource(label),
+                    selected = settings.touchSize == id,
+                    onClick = { vm.setTouchSize(id) }
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        SettingLabel(stringResource(R.string.settings_touch_opacity))
+        ChipFlowRow {
+            listOf(
+                SettingsData.TOUCH_OPACITY_LOW to R.string.touch_opacity_low,
+                SettingsData.TOUCH_OPACITY_MEDIUM to R.string.touch_opacity_medium,
+                SettingsData.TOUCH_OPACITY_HIGH to R.string.touch_opacity_high
+            ).forEach { (id, label) ->
+                ChoiceChip(
+                    label = stringResource(label),
+                    selected = settings.touchOpacity == id,
+                    onClick = { vm.setTouchOpacity(id) }
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        SettingLabel(stringResource(R.string.settings_touch_sensitivity))
+        ChipFlowRow {
+            listOf(
+                SettingsData.TOUCH_SENS_NORMAL to R.string.touch_sens_normal,
+                SettingsData.TOUCH_SENS_HIGH to R.string.touch_sens_high,
+                SettingsData.TOUCH_SENS_MAX to R.string.touch_sens_max
+            ).forEach { (id, label) ->
+                ChoiceChip(
+                    label = stringResource(label),
+                    selected = settings.touchSensitivity == id,
+                    onClick = { vm.setTouchSensitivity(id) }
+                )
+            }
+        }
+        Text(
+            stringResource(R.string.settings_touch_sensitivity_desc),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        Spacer(Modifier.height(14.dp))
+        SettingLabel(stringResource(R.string.settings_portrait_fill))
+        Text(
+            stringResource(R.string.settings_portrait_fill_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 7.dp)
+        )
+        ChipFlowRow {
+            listOf(
+                SettingsData.FILL_GRADIENT to R.string.settings_portrait_fill_gradient,
+                SettingsData.FILL_BLUR to R.string.settings_portrait_fill_blur,
+                SettingsData.FILL_BLACK to R.string.settings_portrait_fill_black
+            ).forEach { (id, label) ->
+                ChoiceChip(
+                    label = stringResource(label),
+                    selected = settings.portraitFill == id,
+                    onClick = { vm.setPortraitFill(id) }
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        SettingSwitchRow(
+            title = stringResource(R.string.settings_touch_haptics),
+            description = "",
+            checked = settings.touchHaptics,
+            onCheckedChange = vm::setTouchHaptics
+        )
+        if (settings.touchHaptics) {
+            Spacer(Modifier.height(10.dp))
+            SettingSwitchRow(
+                title = stringResource(R.string.settings_touch_haptics_release),
+                description = stringResource(R.string.settings_touch_haptics_release_desc),
+                checked = settings.touchHapticsRelease,
+                onCheckedChange = vm::setTouchHapticsRelease
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        SettingLabel(stringResource(R.string.settings_touch_skin))
+        ChipFlowRow {
+            val activeSkin = if (unlocked) settings.touchTheme else SettingsData.TOUCH_THEME_MINIMAL
+            listOf(
+                SettingsData.TOUCH_THEME_MINIMAL to R.string.touch_skin_minimal,
+                SettingsData.TOUCH_THEME_CONSOLE to R.string.touch_skin_console,
+                SettingsData.TOUCH_THEME_CONSOLE2 to R.string.touch_skin_console2,
+                SettingsData.TOUCH_THEME_ARCADE to R.string.touch_skin_arcade,
+                SettingsData.TOUCH_THEME_NEON to R.string.touch_skin_neon,
+                SettingsData.TOUCH_THEME_MATTE to R.string.touch_skin_matte
+            ).forEach { (skinId, labelRes) ->
+                val locked = skinId != SettingsData.TOUCH_THEME_MINIMAL && !unlocked
+                ChoiceChip(
+                    label = stringResource(labelRes),
+                    selected = activeSkin == skinId,
+                    enabled = !locked,
+                    locked = locked,
+                    onLockedClick = onLockedClick,
+                    onClick = { vm.setTouchTheme(skinId) }
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        SettingSwitchRow(
+            title = stringResource(R.string.settings_touch_floating_dpad),
+            description = stringResource(R.string.settings_touch_floating_dpad_desc),
+            checked = settings.touchFloatingDpad,
+            onCheckedChange = vm::setTouchFloatingDpad
+        )
+        Spacer(Modifier.height(10.dp))
+        SettingsActionRow(
+            icon = Icons.Rounded.Palette,
+            label = stringResource(R.string.touch_studio_title),
+            locked = false,
+            modifier = Modifier.focusRequester(studioFocus).onFocusChanged { onStudioFocused(it.isFocused) },
+            onClick = onTouchStudio
+        )
     }
 }
 
@@ -231,13 +742,21 @@ private fun SettingsContent(
     onBack: () -> Unit,
     onStats: () -> Unit,
     onSupporters: () -> Unit,
-    onShowcase: () -> Unit
+    onShowcase: () -> Unit,
+    onCoverManager: () -> Unit,
+    onCustomCatalog: () -> Unit,
+    onTouchStudio: () -> Unit,
+    onHelp: () -> Unit
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val supporterPrice by vm.supporterPrice.collectAsStateWithLifecycle()
+    val supporterPending by vm.supporterPending.collectAsStateWithLifecycle()
     val storageUsage by vm.storageUsage.collectAsStateWithLifecycle()
+    val corruptSettings by vm.corruptSettings.collectAsStateWithLifecycle()
+    val migrationWarning by vm.migrationWarning.collectAsStateWithLifecycle()
     val emulators by vm.emulators.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
+    val covers by vm.coverUrls.collectAsStateWithLifecycle()
     val consoleCounts = remember(library) { library.groupingBy { it.consoleId }.eachCount() }
     val sortableConsoles = remember(library, settings.consoleSort, settings.consoleCustomOrder, isTr) {
         val visible = ConsoleCatalog.consoles
@@ -260,30 +779,67 @@ private fun SettingsContent(
     }
     val installedCores by vm.installedCores.collectAsStateWithLifecycle()
     val legacyCoresBytes by vm.legacyCoresBytes.collectAsStateWithLifecycle()
+    val checklist by vm.biosChecklist.collectAsStateWithLifecycle()
+    val biosFiles by vm.biosFiles.collectAsStateWithLifecycle()
+    val firmware by vm.neoFirmware.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshBiosFiles() }
     val importing by vm.importing.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val isTv = LocalIsTv.current
+    val padNavigation = isTv || LocalPadUse.current
     val buyFocus = remember { FocusRequester() }
+    var showPremiumPreview by remember { mutableStateOf(false) }
+    var previewHighlight by remember { mutableStateOf<String?>(null) }
     fun showLockedHint() {
-        android.widget.Toast.makeText(context, R.string.supporter_locked_hint, android.widget.Toast.LENGTH_SHORT).show()
-        runCatching { buyFocus.requestFocus() }
+        previewHighlight = null
+        showPremiumPreview = true
     }
     val pickFiles = rememberImportLauncher(vm)
     val pickZip = rememberRomZipLauncher(vm)
     var confirmClear by remember { mutableStateOf(false) }
     var confirmClearCovers by remember { mutableStateOf(false) }
+    var confirmCleanUnusedRoms by remember { mutableStateOf(false) }
+    var viewingCorrupt by remember { mutableStateOf<CorruptSettingsBackup?>(null) }
+    var confirmDeleteCorrupt by remember { mutableStateOf<CorruptSettingsBackup?>(null) }
     var confirmRemoveCores by remember { mutableStateOf(false) }
     var showRestoreDialog by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<SaveBackup?>(null) }
     var showGamepadRemapDialog by remember { mutableStateOf(false) }
     var showCdKeyDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
-    var showPremiumPreview by remember { mutableStateOf(false) }
     var cdKeyError by remember { mutableStateOf(false) }
     val directAccess = directFileAccessAvailable()
     val backupWithAccess = rememberStorageAccessRequester { vm.backupSaves() }
     val backupAction: () -> Unit = if (directAccess) backupWithAccess else ({ vm.backupSaves() })
+    val pickBackupFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let {
+            showRestoreDialog = false
+            pendingRestore = vm.saveBackupManager.backupFromUri(it)
+        }
+    }
+    val openBackupPicker: () -> Unit = {
+        runCatching {
+            pickBackupFile.launch(
+                arrayOf(
+                    "application/zip",
+                    "application/x-zip-compressed",
+                    "application/octet-stream"
+                )
+            )
+        }.onFailure { toast(context, R.string.file_picker_missing) }
+    }
+    val pickBiosFiles = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) vm.importBiosFiles(uris)
+    }
+    val openBiosPicker: () -> Unit = {
+        runCatching { pickBiosFiles.launch(arrayOf("*/*")) }
+            .onFailure { toast(context, R.string.file_picker_missing) }
+    }
     val tabs = remember {
         listOf(
             SettingsTab(Icons.Rounded.Favorite, R.string.settings_tab_supporter),
@@ -295,30 +851,76 @@ private fun SettingsContent(
             SettingsTab(Icons.Rounded.Info, R.string.about)
         )
     }
-    var selectedTab by rememberSaveable { mutableStateOf(0) }
-    var focusedTab by remember { mutableStateOf(-1) }
-    val tabFocus = remember { List(tabs.size) { FocusRequester() } }
-    val tabListState = rememberLazyListState()
+    var selectedTab by rememberSaveable { mutableIntStateOf(vm.lastSettingsTab) }
+    var focusedTab by remember { mutableIntStateOf(-1) }
+    val tabFocus = remember { androidx.compose.runtime.mutableStateMapOf<Int, FocusRequester>() }
+    val tabListState = rememberLazyListState(initialFirstVisibleItemIndex = selectedTab)
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedTab) { listState.scrollToItem(0) }
-    // Settings loads asynchronously, so isTv can flip false->true after the first frame (the box
-    // has no leanback flag and the TV layout comes from DataStore). Re-run when it settles so the
-    // tab strip is focused on entry and D-pad left/right switches tabs immediately.
-    LaunchedEffect(isTv) {
-        if (isTv) focusTabWhenReady(tabFocus[selectedTab], selectedTab) { focusedTab }
+    var restoreStudioFocus by rememberSaveable { mutableStateOf(false) }
+    val studioFocus = remember { FocusRequester() }
+    var studioFocused by remember { mutableStateOf(false) }
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    LaunchedEffect(selectedTab) {
+        vm.lastSettingsTab = selectedTab
+        if (!restoreStudioFocus) listState.scrollToItem(0)
+        if (tabs[selectedTab].labelRes == R.string.settings_tab_storage) {
+            vm.refreshStorage()
+            vm.refreshCorruptSettings()
+        }
     }
-    // Also take focus whenever the window (re)gains it, e.g. returning from a dialog or the picker.
-    RequestFocusOnWindowFocus(tabFocus[selectedTab])
+    val animateTabChange = !LocalConstrained.current && settings.animates(UiEffect.NAVIGATION)
+    val tabMotion = remember { Animatable(1f) }
+    LaunchedEffect(selectedTab, animateTabChange) {
+        if (animateTabChange) {
+            tabMotion.snapTo(0f)
+            tabMotion.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+        }
+    }
+    var entryFocusRequested by remember(padNavigation) { mutableStateOf(false) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(padNavigation, windowFocused, lifecycleState) {
+        if (!padNavigation || !windowFocused || lifecycleState != Lifecycle.State.RESUMED) return@LaunchedEffect
+        if (restoreStudioFocus) {
+            val restored = focusWhenReady({ studioFocus }) { studioFocused }
+            restoreStudioFocus = false
+            entryFocusRequested = restored
+        }
+        if (entryFocusRequested) return@LaunchedEffect
+        val target = selectedTab
+        listState.scrollToItem(0)
+        tabListState.scrollToItem(target)
+        entryFocusRequested = focusWhenReady({ tabFocus[target].takeIf { selectedTab == target } }) {
+            focusedTab == target
+        }
+    }
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().then(
+            if (animateTabChange) Modifier.graphicsLayer {
+                alpha = 0.78f + 0.22f * tabMotion.value
+            } else Modifier
+        ),
         contentPadding = PaddingValues(bottom = 36.dp)
     ) {
         item {
-            ScreenHeader(
-                title = stringResource(R.string.settings),
-                onBack = onBack
-            )
+            // The header's only focusable is Back: right/down must land on the tab row, not in content.
+            Box(
+                Modifier.onPreviewKeyEvent { event ->
+                    val native = event.nativeKeyEvent
+                    val toTabs = padNavigation && native.action == KeyEvent.ACTION_DOWN &&
+                        native.keyCode in setOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN)
+                    if (!toTabs) return@onPreviewKeyEvent false
+                    val target = tabFocus[selectedTab] ?: return@onPreviewKeyEvent false
+                    runCatching { tabListState.requestScrollToItem(selectedTab); target.requestFocus() }
+                    true
+                }
+            ) {
+                ScreenHeader(
+                    title = stringResource(R.string.settings),
+                    onBack = onBack
+                )
+            }
         }
         item {
             LazyRow(
@@ -327,14 +929,19 @@ private fun SettingsContent(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(tabs.size) { index ->
+                items(tabs.size, key = { tabs[it].labelRes }, contentType = { "settingsTab" }) { index ->
+                    val requester = remember(index) { FocusRequester() }
+                    DisposableEffect(index) {
+                        tabFocus[index] = requester
+                        onDispose { tabFocus.remove(index) }
+                    }
                     SettingsTabChip(
                         icon = tabs[index].icon,
                         label = stringResource(tabs[index].labelRes),
                         selected = index == selectedTab,
                         accent = if (index == 0) SupporterRose else LocalSectionAccent.current,
                         modifier = Modifier
-                            .focusRequester(tabFocus[index])
+                            .focusRequester(requester)
                             .onFocusChanged { st ->
                                 if (st.isFocused) {
                                     selectedTab = index
@@ -348,20 +955,13 @@ private fun SettingsContent(
                 }
             }
         }
-        item {
-            Text(
-                stringResource(R.string.settings_tabs_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 20.dp, top = 7.dp, bottom = 2.dp)
-            )
-        }
         if (selectedTab == 0) {
             item {
                 SupporterPitchSection(
                     vm = vm,
                     settings = settings,
                     supporterPrice = supporterPrice,
+                    supporterPending = supporterPending,
                     buyFocus = buyFocus,
                     onPreview = { showPremiumPreview = true },
                     onCdKey = { showCdKeyDialog = true }
@@ -383,6 +983,20 @@ private fun SettingsContent(
                 )
             }
             item {
+                SupporterBackdropsSection(
+                    vm = vm,
+                    settings = settings,
+                    onLockedClick = ::showLockedHint
+                )
+            }
+            item {
+                SupporterEffectsSection(
+                    vm = vm,
+                    settings = settings,
+                    onLockedClick = ::showLockedHint
+                )
+            }
+            item {
                 SupporterMoreSection(
                     settings = settings,
                     onLockedClick = ::showLockedHint,
@@ -394,13 +1008,64 @@ private fun SettingsContent(
             }
         }
         if (selectedTab == 1) item {
+            LaunchedEffect(library.size) { vm.hydrateKnownCovers() }
+            val missingCoversCount = remember(library, settings, covers) {
+                library.count { vm.isMissingCover(it, settings, covers) }
+            }
             SettingsSection(title = stringResource(R.string.library)) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.Collections,
+                    label = stringResource(R.string.catalog_sources),
+                    locked = false,
+                    onClick = onCustomCatalog
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                        .settingsFocus(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onCoverManager)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Collections, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.cover_manager_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            listOfNotNull(stringResource(R.string.cover_manager_desc), coverScanLabel(vm)).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (missingCoversCount > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                stringResource(R.string.cover_manager_missing_count, missingCoversCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 RomZipImportCard(onPick = pickZip, importing = importing)
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = pickFiles,
                     enabled = !importing,
-                    modifier = Modifier.fillMaxWidth().tvFocus(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.fillMaxWidth().settingsFocus(RoundedCornerShape(12.dp), enabled = !importing),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                 ) {
@@ -408,15 +1073,32 @@ private fun SettingsContent(
                     Spacer(Modifier.width(5.dp))
                     Text(stringResource(R.string.import_files), style = MaterialTheme.typography.labelMedium)
                 }
+                if (migrationWarning) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.library_migration_title),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        stringResource(R.string.library_migration_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    TextButton(
+                        onClick = vm::retryMigration,
+                        contentPadding = PaddingValues(horizontal = 0.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(stringResource(R.string.library_migration_retry))
+                    }
+                }
             }
         }
         if (selectedTab == 2) item {
-            SettingsSection(title = stringResource(R.string.settings_appearance)) {
-                SettingLabel(stringResource(R.string.console_sort_title))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            SettingsSection(title = stringResource(R.string.console_sort_title)) {
+                ChipFlowRow {
                     ChoiceChip(
                         label = stringResource(R.string.console_sort_count),
                         selected = settings.consoleSort == SettingsData.CONSOLE_SORT_COUNT,
@@ -438,20 +1120,8 @@ private fun SettingsContent(
                         onClick = { vm.setConsoleSort(SettingsData.CONSOLE_SORT_CUSTOM) }
                     )
                 }
-                Text(
-                    stringResource(R.string.console_sort_desc),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
                 if (settings.consoleSort == SettingsData.CONSOLE_SORT_CUSTOM) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        stringResource(R.string.console_order_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(10.dp))
                     sortableConsoles.forEachIndexed { i, console ->
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 1.dp),
@@ -474,7 +1144,7 @@ private fun SettingsContent(
                             IconButton(
                                 onClick = { moveConsole(console.id, -1) },
                                 enabled = i > 0,
-                                modifier = Modifier.tvFocus(CircleShape)
+                                modifier = Modifier.settingsFocus(CircleShape, enabled = i > 0)
                             ) {
                                 Icon(
                                     Icons.Rounded.KeyboardArrowUp,
@@ -485,7 +1155,7 @@ private fun SettingsContent(
                             IconButton(
                                 onClick = { moveConsole(console.id, 1) },
                                 enabled = i < sortableConsoles.lastIndex,
-                                modifier = Modifier.tvFocus(CircleShape)
+                                modifier = Modifier.settingsFocus(CircleShape, enabled = i < sortableConsoles.lastIndex)
                             ) {
                                 Icon(
                                     Icons.Rounded.KeyboardArrowDown,
@@ -502,20 +1172,30 @@ private fun SettingsContent(
                 Spacer(Modifier.height(14.dp))
                 SettingSwitchRow(
                     title = stringResource(R.string.hide_empty_consoles),
-                    description = stringResource(R.string.hide_empty_consoles_desc),
+                    description = "",
                     checked = settings.hideEmptyConsoles,
                     onCheckedChange = { vm.setHideEmptyConsoles(it) }
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
+                SettingSwitchRow(
+                    title = stringResource(R.string.show_game_corner),
+                    description = "",
+                    checked = settings.showGameCorner,
+                    onCheckedChange = { vm.setShowGameCorner(it) }
+                )
+            }
+        }
+        if (selectedTab == 2) item {
+            SettingsSection(title = stringResource(R.string.settings_appearance)) {
                 SettingSwitchRow(
                     title = stringResource(R.string.ui_sounds_title),
-                    description = stringResource(R.string.ui_sounds_desc),
+                    description = "",
                     checked = settings.uiSounds,
                     onCheckedChange = { vm.setUiSounds(it) }
                 )
                 Spacer(Modifier.height(14.dp))
                 SettingLabel(stringResource(R.string.language))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipFlowRow {
                     ChoiceChip(
                         label = stringResource(R.string.language_system),
                         selected = settings.language == SettingsData.LANGUAGE_SYSTEM,
@@ -531,31 +1211,74 @@ private fun SettingsContent(
                         selected = settings.language == SettingsData.LANGUAGE_TR,
                         onClick = { vm.setLanguage(SettingsData.LANGUAGE_TR) }
                     )
+                    ChoiceChip(
+                        label = stringResource(R.string.language_es),
+                        selected = settings.language == SettingsData.LANGUAGE_ES,
+                        onClick = { vm.setLanguage(SettingsData.LANGUAGE_ES) }
+                    )
+                    ChoiceChip(
+                        label = stringResource(R.string.language_pt_br),
+                        selected = settings.language == SettingsData.LANGUAGE_PT_BR,
+                        onClick = { vm.setLanguage(SettingsData.LANGUAGE_PT_BR) }
+                    )
+                    ChoiceChip(
+                        label = stringResource(R.string.language_de),
+                        selected = settings.language == SettingsData.LANGUAGE_DE,
+                        onClick = { vm.setLanguage(SettingsData.LANGUAGE_DE) }
+                    )
+                    ChoiceChip(
+                        label = stringResource(R.string.language_fr),
+                        selected = settings.language == SettingsData.LANGUAGE_FR,
+                        onClick = { vm.setLanguage(SettingsData.LANGUAGE_FR) }
+                    )
+                    ChoiceChip(
+                        label = stringResource(R.string.language_ja),
+                        selected = settings.language == SettingsData.LANGUAGE_JA,
+                        onClick = { vm.setLanguage(SettingsData.LANGUAGE_JA) }
+                    )
+                    ChoiceChip(
+                        label = stringResource(R.string.language_it),
+                        selected = settings.language == SettingsData.LANGUAGE_IT,
+                        onClick = { vm.setLanguage(SettingsData.LANGUAGE_IT) }
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
                 SettingLabel(stringResource(R.string.theme))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChoiceChip(
-                        label = stringResource(R.string.theme_system),
-                        selected = settings.effectiveTheme == SettingsData.THEME_SYSTEM,
-                        onClick = { vm.setTheme(SettingsData.THEME_SYSTEM) }
-                    )
-                    ChoiceChip(
-                        label = stringResource(R.string.theme_dark),
-                        selected = settings.effectiveTheme == SettingsData.THEME_DARK,
-                        onClick = { vm.setTheme(SettingsData.THEME_DARK) }
-                    )
-                    ChoiceChip(
-                        label = stringResource(R.string.theme_light),
-                        selected = settings.effectiveTheme == SettingsData.THEME_LIGHT,
-                        onClick = { vm.setTheme(SettingsData.THEME_LIGHT) }
-                    )
+                val themeReveal = LocalThemeReveal.current
+                val sounds = LocalUiSounds.current
+                ChipFlowRow {
+                    listOf(
+                        SettingsData.THEME_SYSTEM to R.string.theme_system,
+                        SettingsData.THEME_DUSK to R.string.theme_dusk,
+                        SettingsData.THEME_DARK to R.string.theme_dark,
+                        SettingsData.THEME_LIGHT to R.string.theme_light
+                    ).forEach { (id, labelRes) ->
+                        val center = remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                        ChoiceChip(
+                            label = stringResource(labelRes),
+                            selected = settings.effectiveTheme == id,
+                            modifier = Modifier.trackCenter(center),
+                            onClick = {
+                                sounds.play(UiSound.ThemeSwitch)
+                                if (themeReveal != null) {
+                                    themeReveal.run(center.value) { vm.setTheme(id) }
+                                } else {
+                                    vm.setTheme(id)
+                                }
+                            }
+                        )
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 SettingLabel(stringResource(R.string.layout_mode))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipFlowRow {
+                    val autoLayout = com.retrobit.app.ui.components.rememberDeviceLayout()
                     ChoiceChip(
-                        label = stringResource(R.string.layout_auto),
+                        label = stringResource(R.string.layout_auto) + " · " + stringResource(when (autoLayout) {
+                            SettingsData.LAYOUT_TV -> R.string.layout_tv
+                            SettingsData.LAYOUT_TABLET -> R.string.layout_tablet
+                            else -> R.string.layout_phone
+                        }),
                         selected = settings.layoutMode == SettingsData.LAYOUT_AUTO,
                         onClick = { vm.setLayoutMode(SettingsData.LAYOUT_AUTO) }
                     )
@@ -563,6 +1286,11 @@ private fun SettingsContent(
                         label = stringResource(R.string.layout_phone),
                         selected = settings.layoutMode == SettingsData.LAYOUT_PHONE,
                         onClick = { vm.setLayoutMode(SettingsData.LAYOUT_PHONE) }
+                    )
+                    ChoiceChip(
+                        label = stringResource(R.string.layout_tablet),
+                        selected = settings.layoutMode == SettingsData.LAYOUT_TABLET,
+                        onClick = { vm.setLayoutMode(SettingsData.LAYOUT_TABLET) }
                     )
                     ChoiceChip(
                         label = stringResource(R.string.layout_tv),
@@ -578,9 +1306,10 @@ private fun SettingsContent(
                 )
             }
         }
+
         if (selectedTab == 3) item {
             SettingsSection(title = stringResource(R.string.player)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipFlowRow {
                     ChoiceChip(
                         label = stringResource(R.string.player_mode_internal),
                         selected = settings.playerMode == SettingsData.PLAYER_INTERNAL,
@@ -601,10 +1330,7 @@ private fun SettingsContent(
                 if (settings.playerMode == SettingsData.PLAYER_INTERNAL) {
                     Spacer(Modifier.height(14.dp))
                     SettingLabel(stringResource(R.string.settings_startup_title))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    ChipFlowRow {
                         ChoiceChip(
                             label = stringResource(R.string.settings_startup_resume),
                             selected = settings.startupBehavior == SettingsData.STARTUP_RESUME,
@@ -634,6 +1360,23 @@ private fun SettingsContent(
                         checked = settings.autoSaveState,
                         onCheckedChange = { vm.setAutoSaveState(it) }
                     )
+                    Spacer(Modifier.height(14.dp))
+                    SettingLabel(stringResource(R.string.settings_shader))
+                    ChipFlowRow {
+                        listOf(
+                            SettingsData.SHADER_AUTO to R.string.player_shader_auto,
+                            SettingsData.SHADER_DEFAULT to R.string.player_shader_default,
+                            SettingsData.SHADER_CRT to R.string.player_shader_crt,
+                            SettingsData.SHADER_LCD to R.string.player_shader_lcd,
+                            SettingsData.SHADER_SHARP to R.string.player_shader_sharp
+                        ).forEach { (shader, label) ->
+                            ChoiceChip(
+                                label = stringResource(label),
+                                selected = settings.defaultShader == shader,
+                                onClick = { vm.setDefaultShader(shader) }
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -691,6 +1434,188 @@ private fun SettingsContent(
                             }
                         }
                     }
+                    Spacer(Modifier.height(14.dp))
+                    val biosTitle = stringResource(R.string.settings_neogeo_bios_mode)
+                    SettingLabel(biosTitle)
+                    ChipFlowRow {
+                        listOf(
+                            SettingsData.NEOGEO_BIOS_AUTO to R.string.neogeo_bios_auto,
+                            SettingsData.NEOGEO_BIOS_AES to R.string.neogeo_bios_aes,
+                            SettingsData.NEOGEO_BIOS_MVS to R.string.neogeo_bios_mvs,
+                        ).forEach { (mode, label) ->
+                            val modeName = stringResource(label)
+                            ChoiceChip(
+                                label = modeName,
+                                selected = settings.neogeoBiosMode == mode,
+                                modifier = Modifier.semantics { contentDescription = "$biosTitle · $modeName" },
+                                onClick = { vm.setNeoGeoBiosMode(mode) }
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.settings_neogeo_bios_mode_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    val ps1Title = stringResource(R.string.settings_ps1_bios_mode)
+                    SettingLabel(ps1Title)
+                    ChipFlowRow {
+                        listOf(
+                            SettingsData.PS1_BIOS_AUTO to R.string.neogeo_bios_auto,
+                            SettingsData.PS1_BIOS_HLE to R.string.ps1_bios_hle
+                        ).forEach { (mode, label) ->
+                            val modeName = stringResource(label)
+                            ChoiceChip(
+                                label = modeName,
+                                selected = settings.ps1BiosMode == mode,
+                                modifier = Modifier.semantics { contentDescription = "$ps1Title · $modeName" },
+                                onClick = { vm.setPs1BiosMode(mode) }
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.settings_ps1_bios_mode_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_confirm_exit_title),
+                        description = stringResource(R.string.settings_confirm_exit_desc),
+                        checked = settings.confirmExit,
+                        onCheckedChange = { vm.setConfirmExit(it) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_smooth_sound_title),
+                        description = stringResource(R.string.settings_smooth_sound_desc),
+                        checked = settings.smoothSound,
+                        onCheckedChange = { vm.setSmoothSound(it) }
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SettingLabel(stringResource(R.string.settings_viewport_align_title))
+                    ChipFlowRow {
+                        listOf(
+                            SettingsData.VIEWPORT_TOP to R.string.viewport_align_top,
+                            SettingsData.VIEWPORT_CENTER to R.string.viewport_align_center,
+                            SettingsData.VIEWPORT_BOTTOM to R.string.viewport_align_bottom
+                        ).forEach { (align, labelRes) ->
+                            ChoiceChip(
+                                label = stringResource(labelRes),
+                                selected = settings.viewportAlignment == align,
+                                onClick = { vm.setViewportAlignment(align) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SettingLabel(stringResource(R.string.settings_screen_size_title))
+                    ChipFlowRow {
+                        ScreenSize.ALL_VALUES.forEach { size ->
+                            ChoiceChip(
+                                label = stringResource(ScreenSize.labelRes(size)),
+                                selected = settings.screenSize == size,
+                                onClick = { vm.setScreenSize(size) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SettingLabel(stringResource(R.string.player_ff_audio_title))
+                    ChipFlowRow {
+                        ffAudioOptions.forEach { (mode, labelRes) ->
+                            ChoiceChip(
+                                label = stringResource(labelRes),
+                                selected = settings.ffAudioMode == mode,
+                                onClick = { vm.setFfAudioMode(mode) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_ps1_enhanced_res),
+                        description = stringResource(R.string.settings_ps1_enhanced_res_desc),
+                        checked = settings.ps1EnhancedRes,
+                        onCheckedChange = { vm.setPs1EnhancedRes(it) }
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    SettingLabel(stringResource(R.string.bios_files_title))
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        stringResource(R.string.bios_copied_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    for (mode in firmware.modes) {
+                        val archive = if (mode == "aes") firmware.aes else firmware.mvs
+                        val name = if (mode == "aes") "aes.zip" else "neogeo.zip"
+                        val label = mode.uppercase(java.util.Locale.ROOT)
+                        val missing = firmware.missing(mode)
+                        val status = if (missing.isEmpty()) stringResource(R.string.bios_entries_ready)
+                        else stringResource(R.string.bios_entries_missing, missing.joinToString(", "))
+                        Text(
+                            stringResource(R.string.bios_archive_status, label, name, archive.entries.size, archive.bytes, status),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (missing.isEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 3.dp)
+                        )
+                    }
+                    for (bios in checklist) {
+                        val system = when {
+                            bios.fileName == "neocd.zip" -> "Neo Geo CD"
+                            bios.fileName == "neocdz.zip" -> "Neo Geo CDZ"
+                            bios.consoleId == "ps1" -> "PS1"
+                            else -> continue
+                        }
+                        val status = stringResource(
+                            if (bios.installed) R.string.bios_status_installed else R.string.bios_status_missing
+                        )
+                        Text(
+                            "$system · ${bios.fileName} · $status",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (bios.installed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 3.dp)
+                        )
+                    }
+                    if (biosFiles.isEmpty()) {
+                        Text(
+                            stringResource(R.string.bios_files_none),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.bios_files_desc, biosFiles.joinToString(", ")),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            biosFiles.forEach { fileName ->
+                                ChoiceChip(
+                                    label = "$fileName ×",
+                                    selected = true,
+                                    onClick = { vm.deleteBiosFile(fileName) }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = openBiosPicker,
+                        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Icon(Icons.Rounded.FileDownload, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.bios_import_button), style = MaterialTheme.typography.labelMedium)
+                    }
                 } else {
                     Spacer(Modifier.height(14.dp))
                     SettingLabel(stringResource(R.string.default_emulator))
@@ -719,9 +1644,11 @@ private fun SettingsContent(
                     TextButton(
                         onClick = {
                             if (emulators.isEmpty()) {
-                                uriHandler.openUri(
-                                    "https://play.google.com/store/apps/details?id=com.retroarch"
-                                )
+                                runCatching {
+                                    uriHandler.openUri(
+                                        "https://play.google.com/store/apps/details?id=com.retroarch"
+                                    )
+                                }.onFailure { toast(context, R.string.file_picker_missing) }
                             } else {
                                 vm.refreshEmulators()
                             }
@@ -736,88 +1663,75 @@ private fun SettingsContent(
                             Text(stringResource(R.string.refresh))
                         }
                     }
+                    if (DeviceClass.isConstrained(context)) {
+                        Spacer(Modifier.height(14.dp))
+                        SettingLabel(stringResource(R.string.low_end_emulators_title))
+                        Text(
+                            stringResource(R.string.low_end_emulators_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                        if (emulators.none { it.packageName.startsWith("org.ppsspp.ppsspp") }) {
+                            TextButton(
+                                onClick = {
+                                    runCatching {
+                                        uriHandler.openUri("https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp")
+                                    }.onFailure { toast(context, R.string.file_picker_missing) }
+                                },
+                                contentPadding = PaddingValues(horizontal = 0.dp)
+                            ) {
+                                Icon(Icons.Rounded.OpenInNew, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(stringResource(R.string.get_ppsspp))
+                            }
+                        }
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
-                SettingLabel(stringResource(R.string.settings_shader))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ChoiceChip(
-                        label = stringResource(R.string.player_shader_default),
-                        selected = settings.defaultShader == SettingsData.SHADER_DEFAULT,
-                        onClick = { vm.setDefaultShader(SettingsData.SHADER_DEFAULT) }
-                    )
-                    ChoiceChip(
-                        label = stringResource(R.string.player_shader_crt),
-                        selected = settings.defaultShader == SettingsData.SHADER_CRT,
-                        onClick = { vm.setDefaultShader(SettingsData.SHADER_CRT) }
-                    )
-                    ChoiceChip(
-                        label = stringResource(R.string.player_shader_lcd),
-                        selected = settings.defaultShader == SettingsData.SHADER_LCD,
-                        onClick = { vm.setDefaultShader(SettingsData.SHADER_LCD) }
-                    )
-                    ChoiceChip(
-                        label = stringResource(R.string.player_shader_sharp),
-                        selected = settings.defaultShader == SettingsData.SHADER_SHARP,
-                        onClick = { vm.setDefaultShader(SettingsData.SHADER_SHARP) }
-                    )
-                }
-                Text(
-                    stringResource(R.string.settings_shader_desc),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
             }
         }
 
-        if (selectedTab == 4) item {
-            SettingsSection(title = stringResource(R.string.settings_gamepad)) {
-                SettingsActionRow(
-                    icon = Icons.Rounded.SportsEsports,
-                    label = stringResource(R.string.gamepad_test),
-                    locked = false,
-                    onClick = { context.startActivity(android.content.Intent(context, GamepadTestActivity::class.java)) }
-                )
-                SettingLabel(stringResource(R.string.settings_gamepad_layout))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ChoiceChip(
-                        label = stringResource(R.string.gamepad_layout_xbox),
-                        selected = settings.gamepadLayout == SettingsData.GAMEPAD_XBOX,
-                        onClick = { vm.setGamepadLayout(SettingsData.GAMEPAD_XBOX) }
-                    )
-                    ChoiceChip(
-                        label = stringResource(R.string.gamepad_layout_nintendo),
-                        selected = settings.gamepadLayout == SettingsData.GAMEPAD_NINTENDO,
-                        onClick = { vm.setGamepadLayout(SettingsData.GAMEPAD_NINTENDO) }
-                    )
-                    ChoiceChip(
-                        label = stringResource(R.string.gamepad_layout_custom),
-                        selected = settings.gamepadLayout == SettingsData.GAMEPAD_CUSTOM,
-                        onClick = { vm.setGamepadLayout(SettingsData.GAMEPAD_CUSTOM) }
+        if (selectedTab == 4) {
+            val phoneFirst = context.deviceLayout(settings.layoutMode) == SettingsData.LAYOUT_PHONE
+            if (phoneFirst) {
+                item {
+                    TouchControlsSettingsSection(
+                        settings = settings,
+                        vm = vm,
+                        studioFocus = studioFocus,
+                        onStudioFocused = { studioFocused = it },
+                        onTouchStudio = {
+                            restoreStudioFocus = padNavigation
+                            onTouchStudio()
+                        },
+                        onLockedClick = ::showLockedHint
                     )
                 }
-                Text(
-                    stringResource(R.string.settings_gamepad_layout_desc),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
+            }
+            if (!importing) {
+                item { PhonepadSettingsSection(context = context, settings = settings) }
+            }
+            item {
+                GamepadSettingsSection(
+                    context = context,
+                    settings = settings,
+                    vm = vm,
+                    onRemapDefaults = { showGamepadRemapDialog = true }
                 )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { showGamepadRemapDialog = true },
-                    modifier = Modifier.tvFocus(RoundedCornerShape(12.dp)),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
-                ) {
-                    Icon(Icons.Rounded.SportsEsports, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.settings_gamepad_remap), style = MaterialTheme.typography.labelMedium)
+            }
+            if (!phoneFirst) {
+                item {
+                    TouchControlsSettingsSection(
+                        settings = settings,
+                        vm = vm,
+                        studioFocus = studioFocus,
+                        onStudioFocused = { studioFocused = it },
+                        onTouchStudio = {
+                            restoreStudioFocus = padNavigation
+                            onTouchStudio()
+                        },
+                        onLockedClick = ::showLockedHint
+                    )
                 }
             }
         }
@@ -841,7 +1755,10 @@ private fun SettingsContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     TextButton(
                         onClick = { confirmClearCovers = true },
                         enabled = storageUsage.coversBytes > 0L,
@@ -859,6 +1776,15 @@ private fun SettingsContent(
                         Spacer(Modifier.width(5.dp))
                         Text(stringResource(R.string.clear_library))
                     }
+                    TextButton(
+                        onClick = { confirmCleanUnusedRoms = true },
+                        enabled = storageUsage.romsBytes > 0L,
+                        contentPadding = PaddingValues(horizontal = 14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Delete, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(stringResource(R.string.storage_clean_unused_roms))
+                    }
                 }
                 Box(
                     Modifier
@@ -873,13 +1799,14 @@ private fun SettingsContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
                         onClick = backupAction,
-                        modifier = Modifier.tvFocus(RoundedCornerShape(12.dp)),
+                        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                     ) {
@@ -892,13 +1819,66 @@ private fun SettingsContent(
                             vm.refreshSaveBackups()
                             showRestoreDialog = true
                         },
-                        modifier = Modifier.tvFocus(RoundedCornerShape(12.dp)),
+                        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                     ) {
                         Icon(Icons.Rounded.Download, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.restore_saves), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (corruptSettings.isNotEmpty()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    )
+                    Text(
+                        stringResource(R.string.corrupt_settings_title),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        stringResource(R.string.corrupt_settings_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    corruptSettings.forEach { backup ->
+                        Column(Modifier.padding(top = 8.dp)) {
+                            Text(
+                                corruptSettingLabel(backup.id),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                TextButton(
+                                    onClick = { viewingCorrupt = backup },
+                                    contentPadding = PaddingValues(horizontal = 0.dp)
+                                ) {
+                                    Text(stringResource(R.string.corrupt_setting_view))
+                                }
+                                TextButton(
+                                    onClick = { vm.restoreCorruptSetting(backup.id) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                ) {
+                                    Text(stringResource(R.string.corrupt_setting_restore))
+                                }
+                                TextButton(
+                                    onClick = { confirmDeleteCorrupt = backup },
+                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                ) {
+                                    Text(
+                                        stringResource(R.string.corrupt_setting_delete),
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 Text(
@@ -912,8 +1892,7 @@ private fun SettingsContent(
         if (selectedTab == 6) item {
             SettingsSection(
                 title = stringResource(R.string.about),
-                modifier = Modifier.fillMaxWidth().tvFocus(RoundedCornerShape(12.dp))
-                    .focusable(enabled = isTv)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.foundation.Image(
@@ -923,15 +1902,24 @@ private fun SettingsContent(
                     )
                     Column(Modifier.padding(start = 12.dp)) {
                         Text(
-                            stringResource(R.string.app_name).uppercase(),
+                            stringResource(R.string.app_name).uppercase(java.util.Locale.ROOT),
                             style = MaterialTheme.typography.titleLarge,
                             letterSpacing = 3.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
+                            stringResource(R.string.app_slogan),
+                            fontFamily = TechFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.8.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
                             "${stringResource(R.string.version)} ${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp)
                         )
                     }
                 }
@@ -941,6 +1929,29 @@ private fun SettingsContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp)
                 )
+                Spacer(Modifier.height(10.dp))
+                SettingsActionRow(
+                    icon = Icons.Rounded.Info,
+                    label = stringResource(R.string.help_center_title),
+                    description = stringResource(R.string.help_center_subtitle),
+                    locked = false,
+                    onClick = onHelp
+                )
+                TextButton(
+                    onClick = { vm.replayIntroNow() },
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stringResource(R.string.about_replay_intro),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
                 Text(
                     stringResource(R.string.made_with),
                     style = MaterialTheme.typography.labelSmall,
@@ -964,6 +1975,28 @@ private fun SettingsContent(
                     modifier = Modifier.padding(top = 5.dp)
                 )
                 Text(
+                    stringResource(R.string.privacy_network_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                Text(
+                    stringResource(R.string.catalog_privacy_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(android.content.Intent.createChooser(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://harbidenyazilim.github.io/Retrobit/")
+                            ), null
+                        ))
+                    }.onFailure { toast(context, R.string.file_picker_missing) }
+                }) { Text(stringResource(R.string.privacy_policy)) }
+                Text(
                     stringResource(R.string.source_license_note),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -976,13 +2009,20 @@ private fun SettingsContent(
         PremiumPreviewDialog(
             vm = vm,
             supporterPrice = supporterPrice,
-            onDismiss = { showPremiumPreview = false }
+            featureHighlight = previewHighlight,
+            onDismiss = {
+                showPremiumPreview = false
+                previewHighlight = null
+            }
         )
     }
     if (confirmRemoveCores) {
         AlertDialog(
             onDismissRequest = { confirmRemoveCores = false },
-            title = { Text(stringResource(R.string.remove_cores)) },
+            title = {
+                BindPhonePadDialog { confirmRemoveCores = false }
+                Text(stringResource(R.string.remove_cores))
+            },
             text = {
                 Text(
                     stringResource(
@@ -1014,7 +2054,10 @@ private fun SettingsContent(
     if (confirmClearCovers) {
         AlertDialog(
             onDismissRequest = { confirmClearCovers = false },
-            title = { Text(stringResource(R.string.storage_clear_covers)) },
+            title = {
+                BindPhonePadDialog { confirmClearCovers = false }
+                Text(stringResource(R.string.storage_clear_covers))
+            },
             text = { Text(stringResource(R.string.storage_clear_covers_confirm)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -1027,10 +2070,62 @@ private fun SettingsContent(
             }
         )
     }
+    viewingCorrupt?.let { backup ->
+        AlertDialog(
+            onDismissRequest = { viewingCorrupt = null },
+            title = {
+                BindPhonePadDialog { viewingCorrupt = null }
+                Text(corruptSettingLabel(backup.id))
+            },
+            text = {
+                Text(
+                    backup.raw,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewingCorrupt = null }) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
+    }
+    confirmDeleteCorrupt?.let { backup ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteCorrupt = null },
+            title = {
+                BindPhonePadDialog { confirmDeleteCorrupt = null }
+                Text(stringResource(R.string.corrupt_setting_delete))
+            },
+            text = { Text(stringResource(R.string.corrupt_setting_delete_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteCorrupt = null
+                    vm.deleteCorruptSetting(backup.id)
+                }) {
+                    Text(
+                        stringResource(R.string.corrupt_setting_delete),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteCorrupt = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text(stringResource(R.string.clear_library_title)) },
+            title = {
+                BindPhonePadDialog { confirmClear = false }
+                Text(stringResource(R.string.clear_library_title))
+            },
             text = { Text(stringResource(R.string.clear_library_confirm)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -1043,11 +2138,33 @@ private fun SettingsContent(
             }
         )
     }
+    if (confirmCleanUnusedRoms) {
+        AlertDialog(
+            onDismissRequest = { confirmCleanUnusedRoms = false },
+            title = {
+                BindPhonePadDialog { confirmCleanUnusedRoms = false }
+                Text(stringResource(R.string.storage_clean_unused_roms))
+            },
+            text = { Text(stringResource(R.string.storage_clean_unused_roms_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCleanUnusedRoms = false
+                    vm.cleanUnusedRoms()
+                }) { Text(stringResource(R.string.storage_clean_unused_roms)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCleanUnusedRoms = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
     if (showRestoreDialog) {
         val backups by vm.saveBackups.collectAsStateWithLifecycle()
         AlertDialog(
             onDismissRequest = { showRestoreDialog = false },
-            title = { Text(stringResource(R.string.restore_pick_backup)) },
+            title = {
+                BindPhonePadDialog { showRestoreDialog = false }
+                Text(stringResource(R.string.restore_pick_backup))
+            },
             text = {
                 if (backups.isEmpty()) {
                     Text(
@@ -1066,7 +2183,7 @@ private fun SettingsContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .tvFocus(RoundedCornerShape(10.dp))
+                                    .settingsFocus(RoundedCornerShape(10.dp))
                                     .clickable {
                                         showRestoreDialog = false
                                         pendingRestore = backup
@@ -1105,7 +2222,11 @@ private fun SettingsContent(
                     }
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                TextButton(onClick = openBackupPicker) {
+                    Text(stringResource(R.string.restore_pick_file))
+                }
+            },
             dismissButton = {
                 TextButton(onClick = { showRestoreDialog = false }) {
                     Text(stringResource(R.string.cancel))
@@ -1117,7 +2238,10 @@ private fun SettingsContent(
     pendingRestore?.let { backup ->
         AlertDialog(
             onDismissRequest = { pendingRestore = null },
-            title = { Text(stringResource(R.string.restore_confirm_title)) },
+            title = {
+                BindPhonePadDialog { pendingRestore = null }
+                Text(stringResource(R.string.restore_confirm_title))
+            },
             text = { Text(stringResource(R.string.restore_confirm_body, backup.name)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -1136,10 +2260,26 @@ private fun SettingsContent(
     }
 
     if (showGamepadRemapDialog) {
-        var draft by remember { mutableStateOf(settings.gamepadCustomMapping.toMap()) }
+        var selectedConsoleId by remember { mutableStateOf<String?>(null) }
+        var draft by remember(selectedConsoleId) {
+            mutableStateOf(
+                if (selectedConsoleId == null) {
+                    GamepadInput.materializeCustomMapping(settings.gamepadLayout, settings.gamepadCustomMapping)
+                } else {
+                    settings.gamepadConsoleOverrides[selectedConsoleId]?.mapping.orEmpty()
+                }
+            )
+        }
+        var pendingFirst by remember(selectedConsoleId) { mutableStateOf<Int?>(null) }
         val firstFocus = remember { FocusRequester() }
         val save: () -> Unit = {
-            vm.setGamepadCustomMapping(draft)
+            val targetConsole = selectedConsoleId
+            if (targetConsole == null) {
+                vm.setGamepadLayout(SettingsData.GAMEPAD_CUSTOM)
+                vm.setGamepadCustomMapping(draft)
+            } else {
+                vm.setConsoleGamepadMapping(targetConsole, draft)
+            }
             showGamepadRemapDialog = false
         }
         val dismiss: () -> Unit = { showGamepadRemapDialog = false }
@@ -1152,30 +2292,97 @@ private fun SettingsContent(
                     true
                 } else false
             },
-            title = { Text(stringResource(R.string.settings_gamepad_remap)) },
+            title = {
+                BindPhonePadDialog(onDismiss = dismiss)
+                Text(stringResource(R.string.settings_per_console_gamepad))
+            },
             text = {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.player_gamepad_global_hint), style = MaterialTheme.typography.bodySmall)
-                    val names = listOf("A ↔ B", "X ↔ Y", "L1 ↔ R1", "L2 ↔ R2")
-                    GamepadInput.swapPairs.forEachIndexed { index, (first, second) ->
-                        val enabled = index >= 2 || settings.gamepadLayout == SettingsData.GAMEPAD_CUSTOM
-                        val toggle: () -> Unit = { draft = GamepadInput.togglePair(draft, first, second) }
-                        OutlinedButton(
-                            onClick = toggle,
-                            enabled = enabled,
-                            modifier = Modifier.fillMaxWidth()
-                                .then(if (index == (if (settings.gamepadLayout == SettingsData.GAMEPAD_CUSTOM) 0 else 2))
-                                    Modifier.focusRequester(firstFocus) else Modifier)
-                                .remapDialogConfirm(enabled, toggle).tvFocus(RoundedCornerShape(10.dp)),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(stringResource(
-                                if (GamepadInput.pairSwapped(draft, first, second)) R.string.player_gamepad_swap_on
-                                else R.string.player_gamepad_swap_off, names[index]
-                            ))
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedConsoleId == null,
+                            onClick = { selectedConsoleId = null },
+                            modifier = Modifier
+                                .semantics { this.selected = selectedConsoleId == null }
+                                .settingsFocus(RoundedCornerShape(8.dp)),
+                            label = { Text(stringResource(R.string.all_consoles)) }
+                        )
+                        ConsoleCatalog.consoles.forEach { c ->
+                            FilterChip(
+                                selected = selectedConsoleId == c.id,
+                                onClick = { selectedConsoleId = c.id },
+                                modifier = Modifier
+                                    .semantics { this.selected = selectedConsoleId == c.id }
+                                    .settingsFocus(RoundedCornerShape(8.dp)),
+                                label = { Text(c.shortName) }
+                            )
                         }
                     }
-                    val reset: () -> Unit = { draft = emptyMap() }
+                    val activeButtons = remember(selectedConsoleId) {
+                        val cid = selectedConsoleId
+                        if (cid == null) {
+                            GamepadInput.remappableButtons
+                        } else {
+                            com.retrobit.app.ui.player.buttonsForConsole(cid).map { it.retroKeyCode to it.label }
+                                .ifEmpty { GamepadInput.remappableButtons }
+                        }
+                    }
+                    val labelByCode = remember(activeButtons) { activeButtons.toMap() }
+                    val activeFirst = pendingFirst
+                    Text(
+                        if (activeFirst == null) stringResource(R.string.settings_gamepad_swap_pick_first)
+                        else stringResource(
+                            R.string.settings_gamepad_swap_pick_second,
+                            labelByCode[activeFirst] ?: GamepadInput.buttonLabel(activeFirst)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (activeFirst != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        activeButtons.forEachIndexed { index, (code, label) ->
+                            val mapped = draft[code] ?: code
+                            val mappedLabel = labelByCode[mapped] ?: GamepadInput.buttonLabel(mapped)
+                            val isSelected = pendingFirst == code
+                            val isModified = mapped != code
+                            val onTap: () -> Unit = {
+                                val first = pendingFirst
+                                if (first == null) {
+                                    pendingFirst = code
+                                } else if (first == code) {
+                                    pendingFirst = null
+                                } else {
+                                    draft = GamepadInput.swapButtons(draft, first, code)
+                                    pendingFirst = null
+                                }
+                            }
+                            FilterChip(
+                                selected = isSelected || isModified,
+                                onClick = onTap,
+                                modifier = Modifier
+                                    .semantics { this.selected = isSelected || isModified }
+                                    .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                                    .remapDialogConfirm(true, onTap)
+                                    .settingsFocus(RoundedCornerShape(8.dp)),
+                                label = {
+                                    Text(if (isModified) "$label → $mappedLabel" else label)
+                                }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    val reset: () -> Unit = {
+                        draft = emptyMap()
+                        pendingFirst = null
+                    }
                     TextButton(onClick = reset, modifier = Modifier.remapDialogConfirm(true, reset)) {
                         Text(stringResource(R.string.player_gamepad_reset_swaps))
                     }
@@ -1192,8 +2399,9 @@ private fun SettingsContent(
                 }
             }
         )
-        androidx.compose.runtime.LaunchedEffect(Unit) {
-            androidx.compose.runtime.withFrameNanos { }
+        LaunchedEffect(padNavigation) {
+            if (!padNavigation) return@LaunchedEffect
+            withFrameNanos { }
             runCatching { firstFocus.requestFocus() }
         }
     }
@@ -1206,7 +2414,13 @@ private fun SettingsContent(
                 showCdKeyDialog = false
                 cdKeyError = false
             },
-            title = { Text(stringResource(R.string.supporter_cdkey_title)) },
+            title = {
+                BindPhonePadDialog {
+                    showCdKeyDialog = false
+                    cdKeyError = false
+                }
+                Text(stringResource(R.string.supporter_cdkey_title))
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -1270,7 +2484,10 @@ private fun SettingsContent(
         var listedDraft by remember { mutableStateOf(settings.supporterListed) }
         AlertDialog(
             onDismissRequest = { showNameDialog = false },
-            title = { Text(stringResource(R.string.supporter_name_title)) },
+            title = {
+                BindPhonePadDialog { showNameDialog = false }
+                Text(stringResource(R.string.supporter_name_title))
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -1288,7 +2505,7 @@ private fun SettingsContent(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .tvFocus(RoundedCornerShape(10.dp))
+                            .settingsFocus(RoundedCornerShape(10.dp))
                             .clickable { listedDraft = !listedDraft }
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1347,15 +2564,17 @@ private fun SettingsActionRow(
     icon: ImageVector,
     label: String,
     locked: Boolean,
+    modifier: Modifier = Modifier,
+    description: String? = null,
     onLockedClick: () -> Unit = {},
     onClick: () -> Unit
 ) {
     // Locked rows stay focusable so a D-pad user can still land on them and learn how to unlock.
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .settingsFocus(RoundedCornerShape(10.dp))
             .clip(RoundedCornerShape(10.dp))
-            .tvFocus(RoundedCornerShape(10.dp))
             .clickable(onClick = if (locked) onLockedClick else onClick)
             .padding(horizontal = 2.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1367,13 +2586,13 @@ private fun SettingsActionRow(
             else MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(18.dp)
         )
-        Text(
-            label,
-            style = MaterialTheme.typography.titleSmall,
-            color = if (locked) MaterialTheme.colorScheme.onSurfaceVariant
-            else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
-        )
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(label, style = MaterialTheme.typography.titleSmall,
+                color = if (locked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            description?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (locked) {
             Icon(
                 Icons.Rounded.Lock,
@@ -1395,29 +2614,39 @@ private fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val lockedDescription = stringResource(R.string.supporter_feature)
+    val sounds = LocalUiSounds.current
     // The whole row is the toggle target: a right-aligned Switch alone falls outside the
     // D-pad focus beam from the chips above/below and can never be reached on a TV.
     // Locked rows remain reachable, but confirming only explains the lock; it never toggles.
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .tvFocus(RoundedCornerShape(10.dp))
-            .semantics { if (locked) stateDescription = lockedDescription }
+            .settingsFocus(RoundedCornerShape(16.dp), enabled = enabled || locked)
+            .clip(RoundedCornerShape(16.dp))
+            .semantics {
+                selected = checked
+                if (locked) stateDescription = lockedDescription
+            }
             .toggleable(
                 value = checked,
                 enabled = enabled || locked,
                 role = Role.Switch,
                 onValueChange = {
-                    if (locked) onLockedClick() else if (enabled) onCheckedChange(it)
+                    if (locked) {
+                        sounds.play(UiSound.Blocked)
+                        onLockedClick()
+                    } else if (enabled) {
+                        sounds.play(UiSound.Confirm)
+                        onCheckedChange(it)
+                    }
                 }
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(
+            if (description.isNotEmpty()) Text(
                 description,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1445,18 +2674,17 @@ private fun SettingsSection(
     val sectionAccent = LocalSectionAccent.current
     val tint = headerColor ?: sectionAccent
     val reducedMotion = LocalReducedMotion.current
-    val entrance = remember(reducedMotion) { Animatable(if (reducedMotion) 1f else 0f) }
-    val entranceOffset = with(LocalDensity.current) { 8.dp.toPx() }
-    LaunchedEffect(reducedMotion) {
-        if (reducedMotion) entrance.snapTo(1f)
-        else entrance.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
-    }
-    Column(
+    val sectionModifier = if (reducedMotion) modifier else {
+        val entrance = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            entrance.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+        }
         modifier.graphicsLayer {
             alpha = entrance.value
-            translationY = (1f - entrance.value) * entranceOffset
+            translationY = (1f - entrance.value) * 8.dp.toPx()
         }
-    ) {
+    }
+    Column(sectionModifier) {
         if (sectionAccent != null) {
             val headerTint = headerColor ?: sectionAccent
             // Retro header: three fading pixel blocks and a pixel-font caption in the console colour.
@@ -1469,9 +2697,12 @@ private fun SettingsSection(
                     Spacer(Modifier.width(2.dp))
                 }
                 Spacer(Modifier.width(8.dp))
+                val upperTitle = title.uppercase(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
+                val headerFont = pixelFontSafe(upperTitle)
                 Text(
-                    title.uppercase(),
-                    fontFamily = PixelFont,
+                    upperTitle,
+                    fontFamily = headerFont,
+                    fontWeight = if (headerFont == FontFamily.Default) FontWeight.Bold else FontWeight.Normal,
                     fontSize = 11.sp,
                     letterSpacing = 1.sp,
                     color = headerTint
@@ -1487,7 +2718,7 @@ private fun SettingsSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    title.uppercase(),
+                    title.uppercase(androidx.compose.ui.platform.LocalConfiguration.current.locales[0]),
                     style = MaterialTheme.typography.labelSmall,
                     color = headerColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold
@@ -1500,11 +2731,14 @@ private fun SettingsSection(
         }
         Surface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-            border = BorderStroke(1.dp, tint?.copy(alpha = 0.32f) ?: MaterialTheme.colorScheme.outlineVariant)
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(
+                1.dp,
+                tint?.copy(alpha = 0.28f) ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
         ) {
-            Column(Modifier.padding(16.dp)) { content() }
+            Column(Modifier.padding(18.dp)) { content() }
         }
     }
 }
@@ -1512,11 +2746,21 @@ private val SupporterGold = Color(0xFFFFC24B)
 private val SupporterRose = Color(0xFFFF5C7A)
 private val SupporterViolet = Color(0xFF8B5CF6)
 
-/** A steady heartbeat that sells the pack; it pulses even when cool animations are off. */
+/** A steady heartbeat that sells the pack; it follows the cool-animations switch like every other motion. */
 @Composable
-private fun GlowingHeart() {
-    val transition = rememberInfiniteTransition(label = "supporterHeart")
-    val glow by transition.animateFloat(
+private fun GlowingHeart(boxSize: androidx.compose.ui.unit.Dp = 26.dp, iconSize: androidx.compose.ui.unit.Dp = 15.dp) {
+    if (LocalConstrained.current) {
+        Box(Modifier.size(boxSize), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Favorite, null, Modifier.size(iconSize), tint = SupporterRose)
+        }
+        return
+    }
+    val transition = if (idleMotionAllowed()) {
+        rememberInfiniteTransition(label = "supporterHeart")
+    } else {
+        null
+    }
+    val glow = transition?.animateFloat(
         initialValue = 0.35f,
         targetValue = 0.7f,
         animationSpec = infiniteRepeatable(
@@ -1524,8 +2768,8 @@ private fun GlowingHeart() {
             RepeatMode.Reverse
         ),
         label = "supporterHeartGlow"
-    )
-    val scale by transition.animateFloat(
+    )?.value ?: 0.5f
+    val scale = transition?.animateFloat(
         initialValue = 1f,
         targetValue = 1.14f,
         animationSpec = infiniteRepeatable(
@@ -1533,10 +2777,10 @@ private fun GlowingHeart() {
             RepeatMode.Reverse
         ),
         label = "supporterHeartScale"
-    )
+    )?.value ?: 1f
     Box(
         Modifier
-            .size(26.dp)
+            .size(boxSize)
             .background(
                 Brush.radialGradient(
                     colors = listOf(SupporterRose.copy(alpha = glow), Color.Transparent)
@@ -1549,7 +2793,7 @@ private fun GlowingHeart() {
             Icons.Rounded.Favorite,
             contentDescription = null,
             tint = SupporterRose,
-            modifier = Modifier.size(15.dp).graphicsLayer {
+            modifier = Modifier.size(iconSize).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
@@ -1558,11 +2802,13 @@ private fun GlowingHeart() {
 }
 
 /** The pitch card: status, purchase and a doorway into the exclusive-interface preview. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SupporterPitchSection(
     vm: AppViewModel,
     settings: SettingsData,
     supporterPrice: String?,
+    supporterPending: Boolean,
     buyFocus: FocusRequester,
     onPreview: () -> Unit,
     onCdKey: () -> Unit
@@ -1574,12 +2820,6 @@ private fun SupporterPitchSection(
         headerColor = SupporterRose,
         headerTrailing = { GlowingHeart() }
     ) {
-        Text(
-            stringResource(R.string.supporter_settings_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
@@ -1625,14 +2865,14 @@ private fun SupporterPitchSection(
         if (!unlocked) {
             Spacer(Modifier.height(12.dp))
             if (BuildConfig.PLAY_BILLING) {
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
                         onClick = { (context as? Activity)?.let { vm.purchaseSupporter(it) } },
-                        modifier = Modifier.focusRequester(buyFocus).tvFocus(RoundedCornerShape(12.dp)),
+                        modifier = Modifier.focusRequester(buyFocus).settingsFocus(RoundedCornerShape(12.dp)),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                     ) {
@@ -1645,7 +2885,7 @@ private fun SupporterPitchSection(
                     }
                     OutlinedButton(
                         onClick = { vm.restoreSupporter() },
-                        modifier = Modifier.tvFocus(RoundedCornerShape(12.dp)),
+                        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                     ) {
@@ -1654,6 +2894,14 @@ private fun SupporterPitchSection(
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
+                }
+                if (supporterPending) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.supporter_purchase_pending),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             } else {
                 Text(
@@ -1668,7 +2916,7 @@ private fun SupporterPitchSection(
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onPreview,
-                modifier = Modifier.fillMaxWidth().tvFocus(RoundedCornerShape(12.dp)),
+                modifier = Modifier.fillMaxWidth().settingsFocus(RoundedCornerShape(12.dp)),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
             ) {
@@ -1688,6 +2936,23 @@ private fun SupporterPitchSection(
                 }
             }
         }
+        if (BuildConfig.SUPPORTER_TEST_UNLOCK) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { vm.setTestSupporterUnlocked(!unlocked) },
+                modifier = Modifier.fillMaxWidth().settingsFocus(RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    stringResource(
+                        if (unlocked) R.string.supporter_test_lock
+                        else R.string.supporter_test_unlock
+                    ),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
     }
 }
 
@@ -1705,10 +2970,7 @@ private fun SupporterInterfaceSection(
         title = stringResource(R.string.interface_style),
         headerColor = SupporterRose
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        ChipFlowRow {
             SpecialStyleChip(
                 label = stringResource(R.string.theme_premium),
                 selected = settings.retroTheme,
@@ -1718,7 +2980,7 @@ private fun SupporterInterfaceSection(
             ChoiceChip(
                 label = stringResource(R.string.theme_standard),
                 selected = !settings.retroTheme,
-                onClick = { vm.setRetroThemeTest(false) }
+                onClick = { if (unlocked) vm.setRetroThemeTest(false) }
             )
         }
         Text(
@@ -1726,28 +2988,6 @@ private fun SupporterInterfaceSection(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp)
-        )
-        if (settings.retroTheme || !unlocked) {
-            Spacer(Modifier.height(12.dp))
-            SettingSwitchRow(
-                title = stringResource(R.string.ui_scanlines),
-                description = stringResource(R.string.ui_scanlines_desc),
-                checked = settings.uiScanlines,
-                enabled = unlocked,
-                locked = !unlocked,
-                onLockedClick = onLockedClick,
-                onCheckedChange = { vm.setUiScanlines(it) }
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        SettingSwitchRow(
-            title = stringResource(R.string.cool_animations),
-            description = stringResource(R.string.cool_animations_desc),
-            checked = settings.coolAnimations,
-            enabled = unlocked,
-            locked = !unlocked,
-            onLockedClick = onLockedClick,
-            onCheckedChange = { vm.setCoolAnimations(it) }
         )
         Box(
             Modifier
@@ -1773,7 +3013,7 @@ private fun SupporterInterfaceSection(
         }
         Spacer(Modifier.height(6.dp))
         SettingLabel(stringResource(R.string.library_layout))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipFlowRow {
             ChoiceChip(
                 label = stringResource(R.string.library_layout_grid),
                 selected = !settings.effectiveLibraryShelf,
@@ -1793,10 +3033,7 @@ private fun SupporterInterfaceSection(
         }
         Spacer(Modifier.height(10.dp))
         SettingLabel(stringResource(R.string.cover_size))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        ChipFlowRow {
             ChoiceChip(
                 label = stringResource(R.string.cover_small),
                 selected = settings.effectiveCoverSize == SettingsData.COVER_SMALL,
@@ -1832,6 +3069,29 @@ private fun SupporterInterfaceSection(
             onLockedClick = onLockedClick,
             onCheckedChange = { vm.setAttractMode(it) }
         )
+        Spacer(Modifier.height(12.dp))
+        SettingLabel(stringResource(R.string.settings_touch_skin))
+        ChipFlowRow {
+            val activeSkin = if (unlocked) settings.touchTheme else SettingsData.TOUCH_THEME_MINIMAL
+            listOf(
+                SettingsData.TOUCH_THEME_MINIMAL to R.string.touch_skin_minimal,
+                SettingsData.TOUCH_THEME_CONSOLE to R.string.touch_skin_console,
+                SettingsData.TOUCH_THEME_CONSOLE2 to R.string.touch_skin_console2,
+                SettingsData.TOUCH_THEME_ARCADE to R.string.touch_skin_arcade,
+                SettingsData.TOUCH_THEME_NEON to R.string.touch_skin_neon,
+                SettingsData.TOUCH_THEME_MATTE to R.string.touch_skin_matte
+            ).forEach { (id, label) ->
+                val locked = id != SettingsData.TOUCH_THEME_MINIMAL && !unlocked
+                ChoiceChip(
+                    label = stringResource(label),
+                    selected = activeSkin == id,
+                    enabled = !locked,
+                    locked = locked,
+                    onLockedClick = onLockedClick,
+                    onClick = { vm.setTouchTheme(id) }
+                )
+            }
+        }
     }
 }
 
@@ -1844,14 +3104,13 @@ private fun SupporterLooksSection(
     onLockedClick: () -> Unit
 ) {
     val unlocked = settings.supporterUnlocked
+    val sounds = LocalUiSounds.current
+    val themeReveal = LocalThemeReveal.current
     SettingsSection(
         title = stringResource(R.string.theme_extra),
         headerColor = SupporterViolet
     ) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        ChipFlowRow {
             SupporterThemeChip(settings, SettingsData.THEME_OLED, R.string.theme_oled, vm, onLockedClick)
             SupporterThemeChip(settings, SettingsData.THEME_AMBER, R.string.theme_amber, vm, onLockedClick)
             SupporterThemeChip(settings, SettingsData.THEME_GREEN, R.string.theme_green, vm, onLockedClick)
@@ -1859,6 +3118,55 @@ private fun SupporterLooksSection(
             SupporterThemeChip(settings, SettingsData.THEME_SEGA, R.string.theme_sega, vm, onLockedClick)
             SupporterThemeChip(settings, SettingsData.THEME_PSX, R.string.theme_psx, vm, onLockedClick)
         }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 14.dp)
+                .height(1.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.material_palette),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f)
+            )
+            if (!unlocked) {
+                Icon(
+                    Icons.Rounded.Lock,
+                    contentDescription = stringResource(R.string.supporter_feature),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        Text(
+            stringResource(R.string.material_palette_desc),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
+        )
+        OrionPalettePickerRow(
+            selectedId = settings.effectiveMaterialPalette,
+            locked = !unlocked,
+            onLockedClick = onLockedClick,
+            onLockedPreview = { paletteId, label, origin ->
+                sounds.play(UiSound.ThemeSwitch)
+                if (themeReveal != null) {
+                    themeReveal.run(origin) { vm.startLivePalettePreview(paletteId, label) }
+                } else {
+                    vm.startLivePalettePreview(paletteId, label)
+                }
+            },
+            onPick = { paletteId, origin ->
+                sounds.play(UiSound.ThemeSwitch)
+                if (themeReveal != null) {
+                    themeReveal.run(origin) { vm.setMaterialPalette(paletteId) }
+                } else {
+                    vm.setMaterialPalette(paletteId)
+                }
+            }
+        )
         Box(
             Modifier
                 .fillMaxWidth()
@@ -1882,10 +3190,7 @@ private fun SupporterLooksSection(
             }
         }
         Spacer(Modifier.height(7.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        ChipFlowRow {
             ShaderPackChip(settings, SettingsData.SHADER_APERTURE, R.string.player_shader_aperture, vm, onLockedClick)
             ShaderPackChip(settings, SettingsData.SHADER_SCANLINE, R.string.player_shader_scanline, vm, onLockedClick)
             ShaderPackChip(settings, SettingsData.SHADER_DOTMATRIX, R.string.player_shader_dotmatrix, vm, onLockedClick)
@@ -1897,6 +3202,273 @@ private fun SupporterLooksSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp)
         )
+    }
+}
+
+/** Per-console background customizer: pick 5 curated retro worlds or upload your own image. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SupporterBackdropsSection(
+    vm: AppViewModel,
+    settings: SettingsData,
+    onLockedClick: () -> Unit
+) {
+    val unlocked = settings.supporterUnlocked
+    val context = LocalContext.current
+    val consoles = remember { ConsoleCatalog.consoles }
+    var selectedConsoleId by rememberSaveable { mutableStateOf(consoles.first().id) }
+    val selectedConsole = remember(selectedConsoleId) {
+        ConsoleCatalog.get(selectedConsoleId) ?: consoles.first()
+    }
+    var pendingUploadConsoleId by rememberSaveable { mutableStateOf(selectedConsole.id) }
+    val pickBackdrop = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { vm.importCustomConsoleBackdrop(pendingUploadConsoleId, it) }
+    }
+    val activeVariant = if (unlocked) settings.backdropFor(selectedConsole.id) else SettingsData.BACKDROP_DEFAULT
+    val isCustom = activeVariant.startsWith(SettingsData.BACKDROP_CUSTOM_PREFIX)
+    val accent = consoleStyle(selectedConsole).accent
+    val localeLang = LocalConfiguration.current.locales.get(0)?.language ?: "en"
+
+    SettingsSection(
+        title = stringResource(R.string.supporter_backdrops_title),
+        headerColor = SupporterGold
+    ) {
+        SettingSwitchRow(
+            title = stringResource(R.string.supporter_backdrops_random),
+            description = stringResource(R.string.supporter_backdrops_random_desc),
+            checked = unlocked && settings.randomBackdropOnLaunch,
+            enabled = unlocked,
+            locked = !unlocked,
+            onLockedClick = onLockedClick,
+            onCheckedChange = { vm.setRandomBackdropOnLaunch(it) }
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            stringResource(R.string.supporter_backdrops_desc),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        ChipFlowRow {
+            consoles.forEach { console ->
+                val isSelected = console.id == selectedConsole.id
+                val chipAccent = consoleStyle(console).accent
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { selectedConsoleId = console.id },
+                    modifier = Modifier
+                        .semantics { this.selected = isSelected }
+                        .settingsFocus(RoundedCornerShape(8.dp)),
+                    leadingIcon = {
+                        ConsoleIcon(
+                            id = console.id,
+                            tint = if (isSelected) chipAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(console.shortName) }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val presets = remember(selectedConsole.id) { consoleBackdropOptions(selectedConsole.id) }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            presets.forEach { (variant, _) ->
+                val isSelected = activeVariant == variant
+                val shape = RoundedCornerShape(10.dp)
+                val labelText = consoleBackdropName(selectedConsole.id, variant, localeLang)
+                Box(
+                    Modifier
+                        .size(width = 128.dp, height = 74.dp)
+                        .clip(shape)
+                        .background(RetroInk)
+                        .border(
+                            width = if (isSelected) 2.2.dp else 1.dp,
+                            color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant,
+                            shape = shape
+                        )
+                        .settingsFocus(shape, accent)
+                        .clickable {
+                            if (unlocked) vm.setConsoleBackdropPreset(selectedConsole.id, variant)
+                            else onLockedClick()
+                        }
+                ) {
+                    BackdropImage(
+                        consoleId = selectedConsole.id,
+                        modifier = Modifier.fillMaxSize(),
+                        widthPx = 384,
+                        variantOverride = variant
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.45f to Color.Transparent,
+                                    1f to Color.Black.copy(alpha = 0.78f)
+                                )
+                            )
+                    )
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            labelText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!unlocked) {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = stringResource(R.string.supporter_feature),
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        } else if (isSelected) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = {
+                    if (!unlocked) {
+                        onLockedClick()
+                    } else {
+                        pendingUploadConsoleId = selectedConsole.id
+                        runCatching { pickBackdrop.launch(arrayOf("image/*")) }
+                            .onFailure { toast(context, R.string.file_picker_missing) }
+                    }
+                },
+                modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    if (unlocked) Icons.Rounded.Image else Icons.Rounded.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    stringResource(R.string.supporter_backdrops_upload),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+            if (isCustom && unlocked) {
+                OutlinedButton(
+                    onClick = { vm.clearCustomConsoleBackdrop(selectedConsole.id) },
+                    modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stringResource(R.string.supporter_backdrops_reset),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+        if (isCustom && unlocked) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                stringResource(R.string.supporter_backdrops_custom_active),
+                style = MaterialTheme.typography.labelSmall,
+                color = accent,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+/** Supporter visual effects, ambient particles, scanlines, and motion controls unified in Tab 0. */
+@Composable
+private fun SupporterEffectsSection(
+    vm: AppViewModel,
+    settings: SettingsData,
+    onLockedClick: () -> Unit
+) {
+    val unlocked = settings.supporterUnlocked
+    SettingsSection(
+        title = stringResource(R.string.ui_effects_title),
+        headerColor = SupporterRose
+    ) {
+        SettingSwitchRow(
+            title = stringResource(R.string.cool_animations),
+            description = stringResource(R.string.cool_animations_desc),
+            checked = settings.coolAnimations,
+            enabled = unlocked,
+            locked = !unlocked,
+            onLockedClick = onLockedClick,
+            onCheckedChange = vm::setCoolAnimations,
+        )
+        SettingSwitchRow(
+            title = stringResource(R.string.supporter_ambient_fx),
+            description = stringResource(R.string.supporter_ambient_fx_desc),
+            checked = settings.supporterAmbientFx,
+            enabled = unlocked && settings.coolAnimations,
+            locked = !unlocked,
+            onLockedClick = onLockedClick,
+            onCheckedChange = vm::setSupporterAmbientFx,
+        )
+        SettingSwitchRow(
+            title = stringResource(R.string.ui_scanlines),
+            description = stringResource(R.string.ui_scanlines_desc),
+            checked = settings.uiScanlines,
+            enabled = unlocked,
+            locked = !unlocked,
+            onLockedClick = onLockedClick,
+            onCheckedChange = vm::setUiScanlines,
+        )
+        UiEffect.entries.forEach { effect ->
+            val title = when (effect) {
+                UiEffect.NAVIGATION -> R.string.ui_effect_navigation
+                UiEffect.CONSOLE_DETAILS -> R.string.ui_effect_console
+                UiEffect.CAROUSEL -> R.string.ui_effect_carousel
+                UiEffect.BACKDROP_TRANSITION -> R.string.ui_effect_backdrop
+                UiEffect.BACKDROP_MOTION -> R.string.ui_effect_idle
+                UiEffect.FOCUS -> R.string.ui_effect_focus
+                UiEffect.PLAYER -> R.string.ui_effect_player
+                UiEffect.MINI_GAMES -> R.string.ui_effect_minigames
+            }
+            SettingSwitchRow(
+                title = stringResource(title),
+                description = "",
+                checked = settings.isEffectEnabled(effect),
+                enabled = unlocked && settings.coolAnimations,
+                locked = !unlocked,
+                onLockedClick = onLockedClick,
+                onCheckedChange = { vm.setUiEffect(effect, it) },
+            )
+        }
     }
 }
 
@@ -1957,8 +3529,12 @@ private fun SpecialStyleChip(
     locked: Boolean,
     onClick: () -> Unit
 ) {
-    val transition = rememberInfiniteTransition(label = "specialStyle")
-    val glow by transition.animateFloat(
+    val transition = if (idleMotionAllowed()) {
+        rememberInfiniteTransition(label = "specialStyle")
+    } else {
+        null
+    }
+    val glow = transition?.animateFloat(
         initialValue = 0.55f,
         targetValue = 0.85f,
         animationSpec = infiniteRepeatable(
@@ -1966,7 +3542,7 @@ private fun SpecialStyleChip(
             RepeatMode.Reverse
         ),
         label = "specialStyleGlow"
-    )
+    )?.value ?: 0.7f
     val shape = RoundedCornerShape(50)
     val lockedDescription = stringResource(R.string.supporter_feature)
     val selectedBrush = Brush.linearGradient(listOf(SupporterGold, SupporterRose, SupporterViolet))
@@ -1982,8 +3558,11 @@ private fun SpecialStyleChip(
                 if (selected) Color.White.copy(alpha = glow) else SupporterRose.copy(alpha = glow),
                 shape
             )
-            .semantics { if (locked) stateDescription = lockedDescription }
-            .tvFocus(shape, SupporterGold)
+            .semantics {
+                this.selected = selected
+                if (locked) stateDescription = lockedDescription
+            }
+            .settingsFocus(shape, SupporterGold)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -2004,207 +3583,288 @@ private fun SpecialStyleChip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PremiumPreviewDialog(vm: AppViewModel, supporterPrice: String?, onDismiss: () -> Unit) {
+private fun PremiumPreviewDialog(
+    vm: AppViewModel,
+    supporterPrice: String?,
+    featureHighlight: String? = null,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GlowingHeart()
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    stringResource(R.string.premium_preview_title),
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                PremiumPreviewMock()
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    stringResource(R.string.premium_preview_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PerkChip(stringResource(R.string.premium_perk_worlds))
-                    PerkChip(stringResource(R.string.premium_perk_logos))
-                    PerkChip(stringResource(R.string.premium_perk_shelf))
-                    PerkChip(stringResource(R.string.premium_perk_shaders))
-                    PerkChip(stringResource(R.string.premium_perk_motion))
-                    PerkChip(stringResource(R.string.premium_perk_slots))
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    stringResource(R.string.premium_preview_caption).uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SupporterRose,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        confirmButton = {
-            if (BuildConfig.PLAY_BILLING) {
-                Button(
-                    onClick = {
-                        (context as? Activity)?.let { vm.purchaseSupporter(it) }
-                        onDismiss()
-                    },
-                    modifier = Modifier.tvFocus(RoundedCornerShape(12.dp)),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
-                ) {
-                    Text(
-                        supporterPrice?.let { stringResource(R.string.supporter_buy_price, it) }
-                            ?: stringResource(R.string.premium_preview_buy),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.tvFocus(RoundedCornerShape(12.dp))) {
-                Text(stringResource(R.string.premium_preview_close))
-            }
-        }
+    com.retrobit.app.ui.components.SupporterUpgradeDialog(
+        supporterPrice = supporterPrice,
+        featureHighlight = featureHighlight,
+        onBuy = { (context as? Activity)?.let { vm.purchaseSupporter(it) } },
+        onDismiss = onDismiss,
+        heroContent = { PremiumPreviewMock() }
     )
 }
 
-/** A living miniature of the exclusive frontend: real console worlds, wordmarks and a carousel. */
+/** A vivid interactive showcase of the exclusive frontend: live console worlds, wordmarks, glow and selector. */
 @Composable
 private fun PremiumPreviewMock() {
     val consoles = remember {
-        listOf("snes", "n64", "gb", "genesis", "ps1", "psp").mapNotNull { ConsoleCatalog.get(it) }
+        listOf("snes", "n64", "ps1", "genesis", "neogeo", "gba").mapNotNull { ConsoleCatalog.get(it) }
     }
-    var index by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            delay(2400)
-            index = (index + 1) % consoles.size
-        }
+    var index by remember { mutableIntStateOf(0) }
+    val reducedMotion = LocalReducedMotion.current
+    val localeLang = LocalConfiguration.current.locales[0].language
+    LaunchedEffect(reducedMotion, index) {
+        if (reducedMotion) return@LaunchedEffect
+        delay(2800)
+        index = (index + 1) % consoles.size
     }
+    val current = consoles[index]
+    val currentStyle = consoleStyle(current)
+    val kenBurns = if (reducedMotion) null else rememberInfiniteTransition(label = "previewZoom")
+    val zoom = kenBurns?.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(5500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "previewScale"
+    )
+    val glowPulse = kenBurns?.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "previewGlow"
+    )?.value ?: 0.55f
+    val worldTitle = remember(current.id, localeLang) {
+        consoleBackdropName(current.id, SettingsData.BACKDROP_DEFAULT, localeLang)
+    }
+
     CompositionLocalProvider(LocalRetroTheme provides true) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(216.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .height(198.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(RetroInk)
+                .border(
+                    1.5.dp,
+                    Brush.linearGradient(
+                        listOf(
+                            currentStyle.accent.copy(alpha = glowPulse),
+                            Color.White.copy(alpha = 0.2f),
+                            SupporterGold.copy(alpha = 0.55f)
+                        )
+                    ),
+                    RoundedCornerShape(18.dp)
+                )
         ) {
             AnimatedContent(
                 targetState = index,
-                transitionSpec = { fadeIn(tween(650)) togetherWith fadeOut(tween(650)) },
+                transitionSpec = {
+                    val ms = if (reducedMotion) 0 else 650
+                    fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+                },
                 label = "previewWorld",
                 modifier = Modifier.fillMaxSize()
             ) { i ->
-                BackdropImage(consoles[i].id, Modifier.fillMaxSize(), widthPx = 640)
-            }
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.25f),
-                        0.45f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.85f)
-                    )
+                BackdropImage(
+                    consoles[i].id,
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { scaleX = zoom?.value ?: 1f; scaleY = scaleX },
+                    widthPx = 1280
                 )
+            }
+            // Dramatic cinematic vignette + console-tinted horizon glow
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.42f),
+                            0.38f to Color.Transparent,
+                            0.72f to Color.Black.copy(alpha = 0.58f),
+                            1f to Color.Black.copy(alpha = 0.92f)
+                        )
+                    )
             )
+            if (!LocalConstrained.current) Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                currentStyle.accent.copy(alpha = 0.24f * glowPulse),
+                                Color.Transparent
+                            ),
+                            radius = 650f
+                        )
+                    )
+            )
+            // Top bar: Retrobit mark + era year pill
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     "RETROBIT",
-                    fontFamily = PixelFont,
+                    fontFamily = TechFont,
+                    fontWeight = FontWeight.Black,
                     fontSize = 12.sp,
-                    letterSpacing = 2.sp,
+                    letterSpacing = 2.6.sp,
                     color = Color.White
                 )
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    AnimatedContent(
-                        targetState = index,
-                        transitionSpec = { fadeIn(tween(450)) togetherWith fadeOut(tween(450)) },
-                        label = "previewMark"
-                    ) { i ->
-                        ConsoleWordmark(consoles[i], size = 18.sp, showStrip = false, alignEnd = true)
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, currentStyle.accent.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(currentStyle.accent)
+                        )
+                        Text(
+                            "${current.year} · ${current.maker.uppercase(java.util.Locale.ROOT)}",
+                            fontFamily = TechFont,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            color = Color.White
+                        )
                     }
                 }
             }
+            // Hero center-left wordmark + curated world badge
+            Column(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 26.dp)
+            ) {
+                AnimatedContent(
+                    targetState = index,
+                    transitionSpec = {
+                        val ms = if (reducedMotion) 0 else 420
+                        fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+                    },
+                    label = "previewHeroMark"
+                ) { i ->
+                    ConsoleWordmark(consoles[i], size = 24.sp, showStrip = true, alignEnd = false)
+                }
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = currentStyle.accent.copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, currentStyle.accent.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = currentStyle.accent,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            worldTitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            // Interactive bottom console selector cards
             Row(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 consoles.forEachIndexed { i, console ->
-                    MiniConsoleCard(console, selected = i == index, modifier = Modifier.weight(1f))
+                    MiniConsoleCard(
+                        console = console,
+                        selected = i == index,
+                        onClick = { index = i },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
-            Box(Modifier.fillMaxSize().crtOverlay(true))
+            val handheld = ConsoleCatalog.isHandheld(current.id)
+            if (!LocalConstrained.current) Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (handheld) Modifier.lcdOverlay() else Modifier.crtOverlay(true))
+            )
         }
     }
 }
 
-/** One carousel slot in the preview, echoing the home system cards. */
+/** One interactive carousel slot in the preview, echoing the home system cards. */
 @Composable
-private fun MiniConsoleCard(console: ConsoleInfo, selected: Boolean, modifier: Modifier = Modifier) {
+private fun MiniConsoleCard(
+    console: ConsoleInfo,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val style = consoleStyle(console)
-    val scale by animateFloatAsState(if (selected) 1.06f else 0.94f, tween(240), label = "miniCardScale")
-    val shape = RoundedCornerShape(8.dp)
+    val reducedMotion = LocalReducedMotion.current
+    val scale by animateFloatAsState(
+        if (selected) 1.07f else 0.94f,
+        tween(if (reducedMotion) 0 else 240),
+        label = "miniCardScale"
+    )
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier
-            .height(62.dp)
+            .height(60.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
             .background(Color.Black)
             .border(
                 if (selected) 2.dp else 1.dp,
-                if (selected) style.accent else Color.White.copy(alpha = 0.14f),
+                if (selected) style.accent else Color.White.copy(alpha = 0.16f),
                 shape
             )
+            .clickable(onClick = onClick)
     ) {
-        BackdropImage(console.id, Modifier.fillMaxSize(), widthPx = 160)
+        BackdropImage(console.id, Modifier.fillMaxSize(), widthPx = 320)
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))
+                Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.88f))
             )
         )
         if (selected) {
             Box(Modifier.fillMaxHeight().width(3.dp).background(style.accent))
         }
         Column(Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 5.dp, end = 4.dp)) {
-            ConsoleGlyph(console.glyph, Modifier.size(13.dp), style.accent)
+            ConsoleIcon(console.id, style.accent, Modifier.size(16.dp))
             Spacer(Modifier.height(2.dp))
             Text(
                 console.shortName,
-                fontSize = 8.sp,
+                fontSize = 8.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-    }
-}
-
-@Composable
-private fun PerkChip(label: String) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = SupporterGold.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, SupporterGold.copy(alpha = 0.35f))
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        )
     }
 }
 
@@ -2240,23 +3900,38 @@ private fun ChoiceChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     locked: Boolean = false,
     onLockedClick: () -> Unit = {}
 ) {
     val lockedDescription = stringResource(R.string.supporter_feature)
+    val sounds = LocalUiSounds.current
     FilterChip(
         selected = selected,
-        onClick = { if (locked) onLockedClick() else if (enabled) onClick() },
+        onClick = {
+            if (locked) {
+                sounds.play(UiSound.Blocked)
+                onLockedClick()
+            } else if (enabled) {
+                sounds.play(UiSound.Confirm)
+                onClick()
+            }
+        },
         // Locked choices stay in the D-pad focus chain without invoking the setting callback.
         enabled = enabled || locked,
+        shape = OrionPill,
         // The stock chip only tints when focused, which is invisible on an already selected chip.
-        modifier = Modifier.tvFocus(RoundedCornerShape(8.dp))
-            .semantics { if (locked) stateDescription = lockedDescription },
+        modifier = modifier
+            .settingsFocus(OrionPill, enabled = enabled || locked)
+            // The inner chip clickable never reaches uiautomator as a selected state.
+            .semantics {
+                this.selected = selected
+                if (locked) stateDescription = lockedDescription
+            },
         label = {
             Text(
                 label,
-                maxLines = 1,
                 color = if (locked) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 else Color.Unspecified
             )
@@ -2281,6 +3956,139 @@ private fun ChoiceChip(
 }
 
 @Composable
+private fun OrionPalettePickerRow(
+    selectedId: String,
+    locked: Boolean = false,
+    onLockedClick: () -> Unit = {},
+    onLockedPreview: ((String, String, androidx.compose.ui.geometry.Offset) -> Unit)? = null,
+    onPick: (String, androidx.compose.ui.geometry.Offset) -> Unit
+) {
+    val light = MaterialTheme.colorScheme.isLightSurface
+    val sounds = LocalUiSounds.current
+    val lockedDesc = stringResource(R.string.supporter_feature)
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(vertical = 4.dp)
+    ) {
+        items(ORION_PALETTES, key = { it.id }) { palette: OrionPalette ->
+            val isSelected = palette.id == selectedId
+            val itemLocked = locked && palette.id != SettingsData.PALETTE_ORION
+            val center = remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            val preview = if (light) palette.light else palette.dusk
+            Column(
+                modifier = Modifier
+                    .trackCenter(center)
+                    .settingsFocus(RoundedCornerShape(18.dp), preview.primary)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (itemLocked) 0.42f else 0.65f)
+                    )
+                    .border(
+                        if (isSelected) 2.dp else 1.dp,
+                        if (isSelected) preview.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (itemLocked) 0.3f else 0.45f),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = palette.label
+                        selected = isSelected
+                        if (itemLocked) stateDescription = lockedDesc
+                    }
+                    .selectable(selected = isSelected, role = Role.RadioButton) {
+                        if (locked) {
+                            if (itemLocked && onLockedPreview != null) {
+                                onLockedPreview(palette.id, palette.label, center.value)
+                            } else {
+                                sounds.play(UiSound.Blocked)
+                                onLockedClick()
+                            }
+                        } else {
+                            onPick(palette.id, center.value)
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                OrionMorphBadge(
+                    step = if (isSelected) 2 else 0,
+                    size = 44.dp,
+                    containerColor = preview.surfaceContainerHighest,
+                    shape = CircleShape
+                ) {
+                    Row(
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .graphicsLayer { alpha = if (itemLocked) 0.52f else 1f }
+                    ) {
+                        Box(Modifier.weight(1f).fillMaxHeight().background(palette.seedPrimary))
+                        Box(Modifier.weight(1f).fillMaxHeight().background(palette.seedTertiary))
+                    }
+                    if (itemLocked) {
+                        Box(
+                            Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.7f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = lockedDesc,
+                                tint = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    } else if (isSelected) {
+                        Box(
+                            Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(preview.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = preview.onPrimary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    palette.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = when {
+                        itemLocked -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** Wrap on narrow screens; keep each choice group together in the D-pad focus search. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipFlowRow(modifier: Modifier = Modifier, content: @Composable FlowRowScope.() -> Unit) {
+    // No focusGroup: inside a group, Down from a chip has no candidate but its right neighbour,
+    // so the row below was skipped. As plain children the full-width row wins the search.
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content
+    )
+}
+
+@Composable
 private fun SupporterThemeChip(
     settings: SettingsData,
     themeId: String,
@@ -2288,13 +4096,38 @@ private fun SupporterThemeChip(
     vm: AppViewModel,
     onLockedClick: () -> Unit
 ) {
+    val themeReveal = LocalThemeReveal.current
+    val sounds = LocalUiSounds.current
+    val center = remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val labelText = stringResource(labelRes)
+    val isSelected = settings.effectiveTheme == themeId
     ChoiceChip(
-        label = stringResource(labelRes),
-        selected = settings.effectiveTheme == themeId,
-        onClick = { vm.setTheme(themeId) },
+        label = labelText,
+        selected = isSelected,
+        modifier = Modifier
+            .trackCenter(center)
+            .semantics {
+                contentDescription = labelText
+                selected = isSelected
+            },
+        onClick = {
+            sounds.play(UiSound.ThemeSwitch)
+            if (themeReveal != null) {
+                themeReveal.run(center.value) { vm.setTheme(themeId) }
+            } else {
+                vm.setTheme(themeId)
+            }
+        },
         enabled = settings.supporterUnlocked,
         locked = !settings.supporterUnlocked,
-        onLockedClick = onLockedClick
+        onLockedClick = {
+            sounds.play(UiSound.ThemeSwitch)
+            if (themeReveal != null) {
+                themeReveal.run(center.value) { vm.startLiveThemePreview(themeId, labelText) }
+            } else {
+                vm.startLiveThemePreview(themeId, labelText)
+            }
+        }
     )
 }
 
@@ -2326,12 +4159,12 @@ private fun EmulatorRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .tvFocus(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .settingsFocus(RoundedCornerShape(12.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = null)
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             Text(

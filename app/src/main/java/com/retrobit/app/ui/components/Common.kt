@@ -1,14 +1,25 @@
 package com.retrobit.app.ui.components
 
+import androidx.compose.ui.text.font.FontFamily
+import com.retrobit.app.ui.theme.PixelFont
+import com.retrobit.app.data.UiEffect
 import android.Manifest
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.util.LruCache
+import android.view.InputDevice
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +33,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,7 +64,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -79,10 +91,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +109,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -106,6 +122,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -124,17 +142,27 @@ import com.retrobit.app.data.ConsoleInfo
 import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.data.StorageFolders
+import com.retrobit.app.data.DeviceLayoutSignals
+import com.retrobit.app.data.classifyDeviceLayout
+import com.retrobit.app.ui.player.ControllerPorts
+import com.retrobit.app.ui.player.PadCapabilities
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 
 /** Common retail box proportions; regional art is always fitted, never cropped to this slot. */
 fun coverAspectRatio(console: ConsoleInfo?): Float = when (console?.id) {
     "snes", "n64" -> 1.4f
-    "gb", "gbc", "gba", "nds", "ds", "pce", "ps1", "saturn", "segacd" -> 1f
-    "nes", "genesis", "psp", "atari2600" -> 0.72f
+    "gb", "gba", "pce", "ps1", "saturn", "segacd" -> 1f
+    "nes", "genesis", "psp", "neogeo" -> 0.72f
     else -> if (console?.glyph == "disc") 1f else 0.74f
 }
 
@@ -151,20 +179,156 @@ fun consoleColor(consoleId: String): Color =
 val LocalIsTv: ProvidableCompositionLocal<Boolean> = compositionLocalOf { false }
 
 /**
- * Leanback is the honest signal that only a remote drives this device, but plenty of TV boxes ship
- * without the feature flag and some sticks ship it by mistake, so the setting can overrule it.
+ * Touch phones hide the controller legend until a controller actually sends input. A virtual pad
+ * that is only present on paper must not turn a touchscreen into a TV.
  */
+object GamepadSession {
+    internal data class ConnectedDevice(val id: Int, val descriptor: String, val capabilities: PadCapabilities)
+    private data class Evidence(val descriptor: String, val source: Int)
+    private val deviceCache = mutableMapOf<Int, ConnectedDevice>()
+    private var pads by mutableStateOf<Map<Int, Evidence>>(emptyMap())
+    val inputSeen: Boolean get() = pads.isNotEmpty()
+
+    fun noteSource(source: Int, deviceId: Int) {
+        if (deviceId < 0) return
+        val device = InputDevice.getDevice(deviceId)
+        if (device == null) {
+            deviceCache.remove(deviceId)
+            pads = pads - deviceId
+            return
+        }
+        val cached = deviceCache[deviceId]
+        val current = if (cached != null && cached.descriptor == device.descriptor &&
+            cached.capabilities.sources == device.sources
+        ) cached else snapshot(device)
+        deviceCache[deviceId] = current
+        noteConnectedDevice(source, current)
+    }
+
+    internal fun noteConnectedDevice(source: Int, device: ConnectedDevice) {
+        if (device.id >= 0 && ControllerPorts.hasPadInputEvidence(source, device.capabilities)) {
+            val evidence = Evidence(device.descriptor, source)
+            if (pads[device.id] != evidence) pads = pads + (device.id to evidence)
+        } else {
+            val previous = pads[device.id]
+            if (previous != null && (previous.descriptor != device.descriptor ||
+                !ControllerPorts.hasPadInputEvidence(previous.source, device.capabilities))) {
+                pads = pads - device.id
+            }
+        }
+    }
+
+    fun refresh(ids: IntArray) = refreshDevices(ids.toList().mapNotNull { InputDevice.getDevice(it)?.let(::snapshot) })
+
+    internal fun refreshDevices(devices: List<ConnectedDevice>) {
+        val connected = devices.associateBy { it.id }
+        deviceCache.clear()
+        deviceCache.putAll(connected)
+        pads = pads.filter { (id, evidence) ->
+            val device = connected[id]
+            device != null && device.descriptor == evidence.descriptor &&
+                ControllerPorts.hasPadInputEvidence(evidence.source, device.capabilities)
+        }
+    }
+
+    internal fun snapshot(device: InputDevice): ConnectedDevice =
+        ConnectedDevice(device.id, device.descriptor, ControllerPorts.capabilities(device))
+}
+
+internal fun Context.deviceLayout(mode: String = SettingsData.LAYOUT_AUTO,
+    configuration: Configuration = resources.configuration): String {
+    if (mode == SettingsData.LAYOUT_TV || mode == SettingsData.LAYOUT_TABLET || mode == SettingsData.LAYOUT_PHONE) return mode
+    val systemSmallest = applicationContext.resources.configuration.smallestScreenWidthDp.takeIf { it > 0 }
+        ?: Resources.getSystem().configuration.smallestScreenWidthDp
+    val bounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        systemSmallest <= 0 && configuration.smallestScreenWidthDp <= 0) {
+        getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
+    } else null
+    val metrics = resources.displayMetrics
+    val density = metrics.density.takeIf { it > 0f } ?: 1f
+    return classifyDeviceLayout(mode, DeviceLayoutSignals(
+        deviceUiMode = getSystemService(UiModeManager::class.java)?.currentModeType,
+        configurationUiMode = configuration.uiMode,
+        hasTelevision = packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION),
+        hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
+        hasTouchscreen = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN),
+        smallestScreenWidthDp = configuration.smallestScreenWidthDp,
+        deviceSmallestScreenWidthDp = systemSmallest,
+        maximumWindowWidthDp = ((bounds?.width() ?: metrics.widthPixels) / density).toInt(),
+        maximumWindowHeightDp = ((bounds?.height() ?: metrics.heightPixels) / density).toInt()
+    ))
+}
+
 @Composable
-fun rememberIsTv(layoutMode: String = SettingsData.LAYOUT_AUTO): Boolean {
+fun rememberDeviceLayout(layoutMode: String = SettingsData.LAYOUT_AUTO): String {
     val context = LocalContext.current
-    val leanback = remember(context) {
-        context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    return remember(
+        context,
+        layoutMode,
+        config.uiMode,
+        config.smallestScreenWidthDp,
+        config.screenWidthDp,
+        config.screenHeightDp
+    ) {
+        context.deviceLayout(layoutMode, config)
     }
-    return when (layoutMode) {
-        SettingsData.LAYOUT_PHONE -> false
-        SettingsData.LAYOUT_TV -> true
-        else -> leanback
+}
+
+@Composable
+fun rememberIsTv(layoutMode: String = SettingsData.LAYOUT_AUTO): Boolean =
+    rememberDeviceLayout(layoutMode) == SettingsData.LAYOUT_TV
+
+/**
+ * True when a real gamepad is usable here, even on a touchscreen tablet. Screens use this instead
+ * of [LocalIsTv] to enable D-pad focus without switching the whole UI to its TV look.
+ */
+val LocalPadUse: ProvidableCompositionLocal<Boolean> = compositionLocalOf { false }
+
+@Composable
+fun rememberGamepadPresent(): Boolean {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val view = LocalView.current
+    val manager = remember(context) {
+        context.getSystemService(Context.INPUT_SERVICE) as? InputManager
     }
+    val scan = remember(manager) {
+        {
+            val ids = manager?.inputDeviceIds ?: InputDevice.getDeviceIds()
+            val devices = ids.toList().mapNotNull { id ->
+                (manager?.getInputDevice(id) ?: InputDevice.getDevice(id))?.let(GamepadSession::snapshot)
+            }
+            GamepadSession.refreshDevices(devices)
+            devices.any { ControllerPorts.isPad(it.capabilities) }
+        }
+    }
+    var present by remember(scan) { mutableStateOf(scan()) }
+    DisposableEffect(manager, lifecycle, view, scan) {
+        fun rescan() { present = scan() }
+        val listener = object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(deviceId: Int) = rescan()
+            override fun onInputDeviceChanged(deviceId: Int) = rescan()
+            override fun onInputDeviceRemoved(deviceId: Int) = rescan()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) rescan()
+        }
+        val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            if (focused) rescan()
+        }
+        manager?.registerInputDeviceListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+        lifecycle.addObserver(observer)
+        view.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        rescan()
+        onDispose {
+            manager?.unregisterInputDeviceListener(listener)
+            lifecycle.removeObserver(observer)
+            if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+        }
+    }
+    return present || GamepadSession.inputSeen ||
+        com.retrobit.app.ui.screens.PhonePadLan.peerSeats.containsValue(true)
 }
 
 @Composable
@@ -191,13 +355,27 @@ fun RequestFocusOnWindowFocus(focusRequester: FocusRequester) {
 @Composable
 fun Modifier.tvFocus(
     shape: Shape = RoundedCornerShape(16.dp),
-    color: Color = MaterialTheme.colorScheme.primary
+    color: Color = MaterialTheme.colorScheme.primary,
+    scaleOnFocus: Boolean = true
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
-    return this
+    val constrained = LocalConstrained.current
+    val lift = if (scaleOnFocus && !constrained) {
+        val scale by animateFloatAsState(
+            targetValue = if (focused) 1.03f else 1f,
+            animationSpec = tween(durationMillis = if (LocalUiEffects.current.animates(UiEffect.FOCUS)) 140 else 0),
+            label = "tvFocusScale"
+        )
+        Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+    } else Modifier
+    return this.then(lift)
         .onFocusChanged { focused = it.isFocused }
         .then(
-            if (focused) {
+            if (focused && constrained) Modifier.border(2.dp, color, shape)
+            else if (focused) {
                 Modifier
                     .border(7.dp, color.copy(alpha = 0.22f), shape)
                     .border(2.dp, color, shape)
@@ -226,9 +404,9 @@ fun Modifier.gamepadClickable(
     val currentClick by rememberUpdatedState(onClick)
     val currentLongClick by rememberUpdatedState(onLongClick)
     val currentTap by rememberUpdatedState(onTap)
-    val isTv = LocalIsTv.current
+    val padUi = LocalPadUse.current
     return this
-        .then(if (isTv) Modifier.focusProperties { canFocus = true } else Modifier)
+        .then(if (padUi) Modifier.focusProperties { canFocus = true } else Modifier)
         .onFocusChanged { focus ->
             if (!focus.isFocused) {
                 holdJob?.cancel()
@@ -293,6 +471,34 @@ fun ConsoleGlyph(glyph: String?, modifier: Modifier = Modifier, tint: Color = Co
     Icon(painterResource(res), contentDescription = null, modifier = modifier, tint = tint)
 }
 
+@Composable
+fun rememberGameFramePreview(
+    file: File?,
+    maxDimension: Int = MAX_GAME_PREVIEW_DIMENSION,
+    refreshKey: Any? = null
+): ImageBitmap? {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var resumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val dimension = maxDimension.coerceIn(32, MAX_GAME_PREVIEW_DIMENSION)
+    var image by remember(file, dimension, refreshKey, resumeTick) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(file, dimension, refreshKey, resumeTick) {
+        image = withContext(Dispatchers.IO) {
+            file?.let { decodeGameFramePreview(it, dimension)?.asImageBitmap() }
+        }
+    }
+    return image
+}
+
+/** Rasterised console backdrops, shared by every card so list scrolling never re-renders them. */
+private val backdropBitmaps = LruCache<String, ImageBitmap>(8)
+
 /**
  * Artwork slot for a game: the remote cover when there is one, and a console-tinted monogram
  * (glyph plus the first letters of the title) behind it while it loads or when it is missing.
@@ -311,6 +517,40 @@ fun GameCover(
     val retro = LocalRetroTheme.current
     val shape = RoundedCornerShape(corner.coerceIn(0.dp, 4.dp))
     var imageReady by remember(url) { mutableStateOf(false) }
+    // A game without artwork still gets a console-themed card, so the shelf never shows an
+    // empty slot that reads as a loading failure. Some console backdrops are layer-list XML,
+    // which painterResource cannot draw, so they are rasterised once and cached.
+    val context = LocalContext.current
+    val constrained = LocalConstrained.current
+    val backdropKey = if (!constrained && showMonogram && retro && console != null)
+        LocalUiEffects.current.backdropFor(console.id) else null
+    val cacheKey = if (backdropKey != null && console != null) "${console.id}|$backdropKey" else null
+    var backdrop by remember(cacheKey) { mutableStateOf<ImageBitmap?>(null) }
+    if (cacheKey != null && backdropKey != null && console != null) {
+        LaunchedEffect(cacheKey) {
+            backdrop = backdropBitmaps.get(cacheKey) ?: withContext(Dispatchers.IO) {
+                val customPath = backdropKey.takeIf { it.startsWith(com.retrobit.app.data.SettingsData.BACKDROP_CUSTOM_PREFIX) }
+                    ?.removePrefix(com.retrobit.app.data.SettingsData.BACKDROP_CUSTOM_PREFIX)
+                val decoded = if (customPath != null && java.io.File(customPath).isFile) {
+                    val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(customPath, b)
+                    val opts = android.graphics.BitmapFactory.Options().apply {
+                        inSampleSize = (minOf(b.outWidth, b.outHeight) / 274).coerceAtLeast(1)
+                    }
+                    android.graphics.BitmapFactory.decodeFile(customPath, opts)?.asImageBitmap()
+                } else {
+                    consoleBackdropRes(console.id, backdropKey)?.let { res ->
+                        runCatching {
+                            ContextCompat.getDrawable(context, res)
+                                ?.toBitmap(480, 274, Bitmap.Config.ARGB_8888)
+                                ?.asImageBitmap()
+                        }.getOrNull()
+                    }
+                }
+                decoded?.also { backdropBitmaps.put(cacheKey, it) }
+            }
+        }
+    }
     // A neutral matte only: no spine, artwork masks, corner badges or moving loading overlay.
     Box(
         modifier
@@ -328,7 +568,21 @@ fun GameCover(
             )
             .padding(3.dp)
     ) {
+        val backdropBmp = backdrop
         if (showMonogram && !imageReady) {
+            if (backdropBmp != null) {
+                Image(
+                    bitmap = backdropBmp,
+                    contentDescription = null,
+                    modifier = Modifier.matchParentSize(),
+                    contentScale = ContentScale.Crop
+                )
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                )
+            }
             Column(
                 Modifier.align(Alignment.Center).padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -344,11 +598,16 @@ fun GameCover(
             }
         }
         if (!url.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val fade = !constrained && !LocalReducedMotion.current
+            val request = remember(context, url, constrained, fade) {
+                ImageRequest.Builder(context)
                     .data(url)
-                    .crossfade(if (LocalReducedMotion.current) 0 else 100)
-                    .build(),
+                    .apply { if (constrained) size(384, 512) }
+                    .crossfade(if (fade) 100 else 0)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit,
@@ -384,7 +643,7 @@ fun ScreenHeader(
                     .clip(RoundedCornerShape(12.dp))
                     .tvFocus(RoundedCornerShape(12.dp))
             ) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = stringResource(R.string.cancel))
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.hint_back))
             }
         }
         Column(
@@ -415,30 +674,45 @@ fun EmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
+    val cs = MaterialTheme.colorScheme
+    val sounds = LocalUiSounds.current
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 32.dp, vertical = 52.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(38.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-        )
-        Spacer(Modifier.height(16.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        Box(
+            Modifier
+                .size(96.dp)
+                .background(cs.surfaceContainerHigh, OrionCookie9),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(40.dp),
+                tint = cs.primary
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         Text(
             description,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
         if (actionLabel != null && onAction != null) {
-            Spacer(Modifier.height(18.dp))
-            TextButton(onClick = onAction) {
+            Spacer(Modifier.height(20.dp))
+            Button(
+                onClick = {
+                    sounds.play(UiSound.Confirm)
+                    onAction()
+                },
+                shape = CircleShape
+            ) {
                 Text(actionLabel)
             }
         }
@@ -446,14 +720,15 @@ fun EmptyState(
 }
 
 fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 MB"
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val gb = mb / 1024.0
+    if (bytes <= 0L) return "0 MiB"
+    val kib = bytes / 1024.0
+    val mib = kib / 1024.0
+    val gib = mib / 1024.0
     return when {
-        gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
-        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
-        else -> String.format(Locale.US, "%.0f KB", kb)
+        gib >= 1.0 -> String.format(Locale.US, "%.2f GiB", gib)
+        mib >= 1.0 -> String.format(Locale.US, "%.1f MiB", mib)
+        kib >= 1.0 -> String.format(Locale.US, "%.0f KiB", kib)
+        else -> "$bytes B"
     }
 }
 
@@ -517,7 +792,7 @@ fun rememberStorageAccessRequester(onGranted: () -> Unit): () -> Unit {
                     }.getOrDefault(false)
                     if (!allLaunched) toast(context, R.string.folder_permission_required)
                 }
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
+                else ->
                     permissionLauncher.launch(
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                             Manifest.permission.WRITE_EXTERNAL_STORAGE
@@ -525,21 +800,18 @@ fun rememberStorageAccessRequester(onGranted: () -> Unit): () -> Unit {
                             Manifest.permission.READ_EXTERNAL_STORAGE
                         }
                     )
-                else -> currentGranted()
             }
         }
     }
 }
 
 @Composable
-fun rememberImportLauncher(vm: AppViewModel, onImported: () -> Unit = {}): () -> Unit {
+fun rememberImportLauncher(vm: AppViewModel): () -> Unit {
     val context = LocalContext.current
-    val currentOnImported by rememberUpdatedState(onImported)
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        vm.importUris(uris)
-        if (uris.isNotEmpty()) currentOnImported()
+        vm.handleImportFiles(uris, mimeType = null)
     }
     return remember(launcher) {
         {
@@ -554,28 +826,62 @@ fun rememberImportLauncher(vm: AppViewModel, onImported: () -> Unit = {}): () ->
  * ACTION_OPEN_DOCUMENT contract is what makes File Manager Plus appear on TV boxes where the
  * bundled DocumentsUI is missing.
  */
+private class OpenPersistableDocuments : ActivityResultContracts.OpenMultipleDocuments() {
+    override fun createIntent(context: Context, input: Array<String>): Intent =
+        super.createIntent(context, input).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+            // Start inside ExternalStorage's Download directory instead of the virtual Downloads
+            // (msf:) root, which refuses persistable URI grants on Android 12+ and breaks save-space.
+            putExtra("android.content.extra.SHOW_ADVANCED", true)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                putExtra(
+                    android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                    android.provider.DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents",
+                        "primary:Download"
+                    )
+                )
+            }
+        }
+}
+
 @Composable
 fun rememberRomZipLauncher(vm: AppViewModel): () -> Unit {
     val context = LocalContext.current
+    var chooseMode by remember { mutableStateOf(false) }
+    var lowStorage by rememberSaveable { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
+        OpenPersistableDocuments()
     ) { uris ->
-        uris.firstOrNull()?.let(vm::importRomZip)
+        if (uris.isNotEmpty()) vm.importRomZips(uris, lowStorage)
     }
-    return remember(launcher) {
-        {
-            runCatching {
-                launcher.launch(
-                    arrayOf(
-                        "application/zip",
-                        "application/x-zip-compressed",
-                        "application/x-7z-compressed",
-                        "application/octet-stream"
-                    )
+    fun pick(low: Boolean) {
+        lowStorage = low
+        chooseMode = false
+        runCatching {
+            launcher.launch(
+                arrayOf(
+                    "application/zip",
+                    "application/x-zip-compressed",
+                    "application/x-7z-compressed",
+                    "application/octet-stream"
                 )
-            }.onFailure { toast(context, R.string.file_picker_missing) }
-        }
+            )
+        }.onFailure { toast(context, R.string.file_picker_missing) }
     }
+    if (chooseMode) AlertDialog(
+        onDismissRequest = { chooseMode = false },
+        title = {
+            com.retrobit.app.ui.screens.BindPhonePadDialog { chooseMode = false }
+            Text(stringResource(R.string.archive_mode_title))
+        },
+        text = { Text(stringResource(R.string.archive_mode_description)) },
+        confirmButton = { TextButton(onClick = { pick(true) }) { Text(stringResource(R.string.archive_mode_saving)) } },
+        dismissButton = { TextButton(onClick = { pick(false) }) { Text(stringResource(R.string.archive_mode_import)) } }
+    )
+    return { chooseMode = true }
 }
 
 @Composable
@@ -612,9 +918,7 @@ fun RomZipImportCard(
             Text(
                 stringResource(R.string.zip_guide_summary),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
@@ -651,7 +955,10 @@ fun RomZipImportCard(
     if (guideOpen) {
         AlertDialog(
             onDismissRequest = { guideOpen = false },
-            title = { Text(stringResource(R.string.zip_guide_title)) },
+            title = {
+                com.retrobit.app.ui.screens.BindPhonePadDialog { guideOpen = false }
+                Text(stringResource(R.string.zip_guide_title))
+            },
             text = {
                 Box(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     Column {
@@ -736,3 +1043,11 @@ private fun RomZipFormats() {
         }
     }
 }
+
+private val TURKISH_DIACRITICS = setOf('İ', 'ı', 'Ş', 'ş', 'Ğ', 'ğ', 'Ö', 'ö', 'Ü', 'ü', 'Ç', 'ç')
+
+internal fun hasTurkishDiacritics(text: String): Boolean = text.any { it in TURKISH_DIACRITICS }
+
+/** Press Start 2P mangles Turkish dotted/dotless letters; fall back to system sans when present. */
+fun pixelFontSafe(text: String, fallback: FontFamily = FontFamily.Default): FontFamily =
+    if (hasTurkishDiacritics(text)) fallback else PixelFont

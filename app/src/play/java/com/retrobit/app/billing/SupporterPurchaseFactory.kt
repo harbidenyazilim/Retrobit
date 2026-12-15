@@ -21,14 +21,13 @@ import java.security.spec.X509EncodedKeySpec
 private const val PRODUCT_ID = "supporter_pack"
 
 /**
- * Local receipt check. Play already validates the token when it is queried, but verifying the
- * signature keeps modified clients and fake billing helpers from flipping the supporter flag.
- * An empty public key (local builds, before the Play listing exists) skips the check.
+ * Verify Play's signed receipt locally before granting the entitlement.
+ * A modified client can still bypass checks performed on the device.
  */
 private object ReceiptVerifier {
     fun isVerified(purchase: Purchase): Boolean {
         val publicKey = BuildConfig.BILLING_PUBLIC_KEY
-        if (publicKey.isBlank()) return true
+        if (publicKey.isBlank()) return false
         return runCatching {
             val key = KeyFactory.getInstance("RSA").generatePublic(
                 X509EncodedKeySpec(Base64.decode(publicKey, Base64.DEFAULT))
@@ -63,21 +62,38 @@ class PlaySupporterGateway(
         .enableAutoServiceReconnection()
         .build()
 
+    @Volatile
     private var product: ProductDetails? = null
 
     override fun start() {
+        connectAndRun(userInitiated = false)
+    }
+
+    override fun refresh() {
+        if (client.isReady) {
+            if (product == null) queryProduct()
+            restoreInternal(userInitiated = false)
+        } else {
+            start()
+        }
+    }
+
+    private fun connectAndRun(userInitiated: Boolean, onConnected: (() -> Unit)? = null) {
         if (client.isReady) {
             queryProduct()
-            restoreInternal()
+            onConnected?.invoke() ?: restoreInternal(userInitiated = userInitiated)
             return
         }
         client.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(result: BillingResult) {
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
                     queryProduct()
-                    restoreInternal()
+                    onConnected?.invoke() ?: restoreInternal(userInitiated = userInitiated)
                 } else {
-                    onResult(SupporterPurchaseResult.Unavailable)
+                    onResult(
+                        if (userInitiated) SupporterPurchaseResult.StoreUnavailable
+                        else SupporterPurchaseResult.Unavailable
+                    )
                 }
             }
 
@@ -98,10 +114,16 @@ class PlaySupporterGateway(
             .build()
         client.queryProductDetailsAsync(params) { result, queryResult ->
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                product = queryResult.productDetailsList.firstOrNull()
-                product?.oneTimePurchaseOfferDetails?.formattedPrice?.let {
-                    onResult(SupporterPurchaseResult.Price(it))
+                val found = queryResult.productDetailsList.firstOrNull()
+                product = found
+                val price = found?.oneTimePurchaseOfferDetails?.formattedPrice
+                if (price != null) {
+                    onResult(SupporterPurchaseResult.Price(price))
+                } else {
+                    onResult(SupporterPurchaseResult.Unavailable)
                 }
+            } else {
+                onResult(SupporterPurchaseResult.Unavailable)
             }
         }
     }
@@ -109,7 +131,8 @@ class PlaySupporterGateway(
     override fun purchase(activity: Activity) {
         val details = product
         if (details == null) {
-            onResult(SupporterPurchaseResult.Unavailable)
+            if (client.isReady) queryProduct() else start()
+            onResult(SupporterPurchaseResult.StoreUnavailable)
             return
         }
         val params = BillingFlowParams.newBuilder()
@@ -122,46 +145,69 @@ class PlaySupporterGateway(
             )
             .build()
         val result = client.launchBillingFlow(activity, params)
-        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-            onResult(SupporterPurchaseResult.Failed("flow ${result.responseCode}"))
+        when (result.responseCode) {
+            BillingClient.BillingResponseCode.OK,
+            BillingClient.BillingResponseCode.USER_CANCELED -> Unit
+            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED ->
+                restoreInternal(userInitiated = true)
+            else -> onResult(SupporterPurchaseResult.Failed("flow ${result.responseCode}"))
         }
     }
 
     override fun restore() {
-        if (client.isReady) restoreInternal() else start()
+        connectAndRun(userInitiated = true) {
+            restoreInternal(userInitiated = true)
+        }
     }
 
-    private fun restoreInternal() {
+    private fun restoreInternal(userInitiated: Boolean) {
         val params = QueryPurchasesParams.newBuilder()
             .setProductType(BillingClient.ProductType.INAPP)
             .build()
         client.queryPurchasesAsync(params) { result, purchases ->
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                deliver(purchases)
+                deliver(purchases, userInitiated = userInitiated)
+            } else if (userInitiated) {
+                onResult(SupporterPurchaseResult.StoreUnavailable)
             }
         }
     }
 
     private fun handlePurchases(result: BillingResult, purchases: List<Purchase>?) {
-        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-            if (result.responseCode != BillingClient.BillingResponseCode.USER_CANCELED) {
-                onResult(SupporterPurchaseResult.Failed("billing ${result.responseCode}"))
-            }
-            return
+        when (result.responseCode) {
+            BillingClient.BillingResponseCode.OK -> deliver(purchases, userInitiated = true)
+            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> restoreInternal(userInitiated = true)
+            BillingClient.BillingResponseCode.USER_CANCELED -> Unit
+            BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE,
+            BillingClient.BillingResponseCode.BILLING_UNAVAILABLE,
+            BillingClient.BillingResponseCode.NETWORK_ERROR ->
+                onResult(SupporterPurchaseResult.StoreUnavailable)
+            else -> onResult(SupporterPurchaseResult.Failed("billing ${result.responseCode}"))
         }
-        deliver(purchases)
     }
 
-    private fun deliver(purchases: List<Purchase>?) {
-        val purchase = purchases?.firstOrNull {
-            it.products.contains(PRODUCT_ID) &&
-                it.purchaseState == Purchase.PurchaseState.PURCHASED
-        } ?: return
-        if (!ReceiptVerifier.isVerified(purchase)) {
-            onResult(SupporterPurchaseResult.Failed("signature"))
+    private fun deliver(purchases: List<Purchase>?, userInitiated: Boolean) {
+        val matching = purchases?.filter { it.products.contains(PRODUCT_ID) }.orEmpty()
+        val purchased = matching.firstOrNull {
+            it.purchaseState == Purchase.PurchaseState.PURCHASED
+        }
+        if (purchased != null) {
+            if (purchased.packageName != context.packageName ||
+                purchased.purchaseToken.isBlank() || !ReceiptVerifier.isVerified(purchased)) {
+                onResult(SupporterPurchaseResult.Failed("signature"))
+                return
+            }
+            finish(purchased)
             return
         }
-        finish(purchase)
+        if (matching.any { it.purchaseState == Purchase.PurchaseState.PENDING }) {
+            onResult(SupporterPurchaseResult.Pending)
+            return
+        }
+        onResult(SupporterPurchaseResult.EntitlementSynced(active = false))
+        if (userInitiated) {
+            onResult(SupporterPurchaseResult.NotFound)
+        }
     }
 
     private fun finish(purchase: Purchase) {

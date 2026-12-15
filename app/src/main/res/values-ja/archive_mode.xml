@@ -1,0 +1,7 @@
+<resources>
+    <string name="archive_mode_title">ゲームの追加方法を選択</string>
+    <string name="archive_mode_description">通常インポート (推奨・もっとも安定): すべてのゲームをアプリのストレージに展開します。あとで元のZIPファイルを削除すれば、使用容量は「容量を節約」と同じになり、起動は速く、権限の問題も起きません。\n\n容量を節約: アーカイブをリンクしたままにし、ゲームを開くたびに一時的に展開します。インポート中に一時的な空き容量を確保しなくて済みますが、容量の大きいPS1/PSPゲームは起動が遅く、永続的なファイルアクセス権限が必要になり、複数ファイルのフォルダゲームは対象外になります。</string>
+    <string name="crt_game_loading">読み込み中です。しばらくお待ちください。</string>
+    <string name="archive_mode_saving">容量を節約</string>
+    <string name="archive_mode_import">通常インポート</string>
+</resources>

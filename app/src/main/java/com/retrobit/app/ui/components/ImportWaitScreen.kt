@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -51,15 +51,20 @@ fun ImportProgressDetails(progress: ImportProgress?, accent: Color, modifier: Mo
             else stringResource(R.string.import_progress, progress?.current ?: 0, progress?.total ?: 0),
             style = MaterialTheme.typography.bodySmall,
             color = retroOnSurface(0.78f),
-            maxLines = 2,
+            minLines = 1,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         val current = progress?.note?.let { stringResource(R.string.import_opening, it) }
             ?: progress?.fileName.orEmpty()
-        if (current.isNotBlank()) {
-            Text(current, style = MaterialTheme.typography.labelSmall, color = retroOnSurface(0.65f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Text(
+            current.ifBlank { " " },
+            style = MaterialTheme.typography.labelSmall,
+            color = retroOnSurface(0.65f),
+            minLines = 1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -76,7 +81,7 @@ fun ImportWaitScreen(progress: ImportProgress?, onArcade: () -> Unit, onBack: ()
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         RetroBackdrop(null, scanlines = false, dim = 0.65f)
         Column(
-            Modifier.padding(LocalSafeArea.current).widthIn(max = 540.dp),
+            Modifier.padding(LocalSafeArea.current).widthIn(max = 540.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(stringResource(R.string.import_library_title), style = MaterialTheme.typography.headlineSmall,
@@ -87,7 +92,7 @@ fun ImportWaitScreen(progress: ImportProgress?, onArcade: () -> Unit, onBack: ()
             Spacer(Modifier.height(4.dp))
             RetroNavButton(Icons.Rounded.SportsEsports, stringResource(R.string.wait_play), accent, onArcade,
                 modifier = Modifier.focusRequester(focus))
-            RetroNavButton(Icons.Rounded.ArrowBack, stringResource(R.string.hint_back), accent, onBack)
+            RetroNavButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.hint_back), accent, onBack)
         }
     }
 }

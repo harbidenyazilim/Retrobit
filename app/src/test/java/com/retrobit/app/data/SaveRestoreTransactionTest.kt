@@ -15,6 +15,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -56,7 +57,7 @@ class SaveRestoreTransactionTest {
     @Test
     fun restoresNativeMemoryCardsAndArcadeSaves() {
         val live = liveSaves()
-        val names = listOf("pcsx-card2.mcd", "mame/hi/dino.hi", "mame/nvram/dino.nv", "mame/cfg/dino.cfg")
+        val names = listOf("pcsx-card2.mcd", "nested/hi/dino.hi", "nested/nvram/dino.nv", "nested/cfg/dino.cfg")
         val bytes = zip(*names.map { it to byteArrayOf(1, 2, 3) }.toTypedArray())
         assertEquals(names.size, SaveRestoreTransaction.restore(live, bytes.inputStream()))
         names.forEach { assertArrayEquals(byteArrayOf(1, 2, 3), File(live, it).readBytes()) }
@@ -505,6 +506,51 @@ class SaveRestoreTransactionTest {
         assertEquals("old", File(foreign, "previous/game.state").readText())
         assertFalse(stagingOnly.exists())
     }
+
+    @Test
+    fun enospcDuringExtractionClassifiesAsStorageFull() {
+        val live = liveSaves()
+        val before = snapshot(live)
+        val outcome = SaveRestoreTransaction.restoreOutcome(
+            live,
+            zip("game.state" to byteArrayOf(1)).inputStream(),
+            extractArchive = { _, _ -> throw IOException("write failed: ENOSPC (No space left on device)") }
+        )
+
+        assertEquals(RestoreOutcome.StorageFull, outcome)
+        assertEquals(before, snapshot(live))
+        assertNoWorkspace()
+    }
+
+    @Test
+    fun startupRecoveryBeforeMkdirsPreservesAllFilesAndSha256() {
+        val files = mapOf(
+            "game.state" to "state-payload".toByteArray(),
+            "game.srm" to byteArrayOf(1, 2, 3, 4, 5),
+            "nested/slot1.state" to "nested-state".toByteArray()
+        )
+        val expectedHashes = files.mapValues { (_, bytes) -> sha256(bytes) }
+        val work = workspace(phase = "committing", target = "saves")
+        files.forEach { (name, bytes) ->
+            File(work, "previous/$name").apply { parentFile?.mkdirs(); writeBytes(bytes) }
+        }
+        File(work, "staged/new.state").apply { parentFile?.mkdirs(); writeText("staged") }
+
+        val live = File(temp.root, "saves")
+        assertEquals(1, SaveRestoreTransaction.recoverInterruptedRestore(live))
+        live.mkdirs()
+
+        assertTrue(live.isDirectory)
+        expectedHashes.forEach { (name, expected) ->
+            val restored = File(live, name)
+            assertTrue(name, restored.isFile)
+            assertEquals(name, expected, sha256(restored.readBytes()))
+        }
+        assertNoWorkspace()
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun workspace(phase: String, target: String): File {
         val dir = File(temp.root, ".saves-restore-${System.nanoTime()}")

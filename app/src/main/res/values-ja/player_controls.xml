@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_startup_prompt">どのように開始しますか? Aで決定、Bでキャンセル。</string>
+    <string name="player_startup_resume">最後のセーブから再開</string>
+    <string name="player_startup_fresh">最初から開始 (ゲーム内のセーブは保持)</string>
+    <string name="player_startup_fresh_desc">ステートを復元せずに起動します。バッテリー / ゲーム内のセーブ (SRAM) とすべての手動セーブスロットは保持され、何も削除されません。</string>
+    <string name="player_startup_empty">再開できるステートやゲーム内のセーブデータがありません。</string>
+    <string name="player_startup_restore_failed">保存済みの進行状況を復元できませんでした。ゲームは停止し、復元用データやゲーム内のセーブデータは上書きされません。再試行、最初から開始、またはキャンセルしてください。ゲーム内のセーブデータが読み込めない場合は、再試行かキャンセルを選んでください。</string>
+    <string name="player_startup_retry">保存済みの進行状況を再試行</string>
+    <string name="player_gamepad_edit">コントローラーの配置</string>
+    <string name="player_gamepad_reset_swaps">変更をリセット</string>
+    <string name="player_gamepad_instant_save_hint">このゲームでは変更が自動的に保存されます。</string>
+    <string name="player_gamepad_swap_ab">A ↔ B を入れ替え</string>
+    <string name="player_gamepad_swap_xy">X ↔ Y を入れ替え</string>
+    <string name="player_gamepad_swap_l1r1">L1 ↔ R1 を入れ替え</string>
+    <string name="player_gamepad_swap_l2r2">L2 ↔ R2 を入れ替え</string>
+    <string name="player_gamepad_swap_dpad_ranalog">D-pad ↔ 右アナログを入れ替え</string>
+    <string name="player_gamepad_turbo">ターボ (自動連射)</string>
+    <string name="player_gamepad_save">ボタンを保存</string>
+    <string name="player_gamepad_apply_console">%1$sコンソール用に保存</string>
+    <string name="player_gamepad_save_failed">コントローラーの設定を保存できませんでした。再試行するか、閉じてください。</string>
+</resources>

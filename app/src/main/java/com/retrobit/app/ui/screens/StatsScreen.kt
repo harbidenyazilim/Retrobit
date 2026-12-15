@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,7 +128,7 @@ fun StatsScreen(
 
             item {
                 Text(
-                    stringResource(R.string.stats_most_played).uppercase(),
+                    stringResource(R.string.stats_most_played).uppercase(androidx.compose.ui.platform.LocalConfiguration.current.locales[0]),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
@@ -147,7 +148,7 @@ fun StatsScreen(
 
             item {
                 Text(
-                    stringResource(R.string.stats_console_split).uppercase(),
+                    stringResource(R.string.stats_console_split).uppercase(androidx.compose.ui.platform.LocalConfiguration.current.locales[0]),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Bold,
@@ -204,7 +205,7 @@ private fun MostPlayedRow(
         Modifier.fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
             .tvFocus(RoundedCornerShape(12.dp), consoleColor(console))
-            .focusable(enabled = LocalIsTv.current)
+            .focusable(enabled = com.retrobit.app.ui.components.LocalPadUse.current)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -218,7 +219,7 @@ private fun MostPlayedRow(
             url = coverUrl,
             title = game.title,
             console = console,
-            modifier = Modifier.size(46.dp),
+            modifier = Modifier.size(46.dp).clearAndSetSemantics {},
             corner = 11.dp,
             showMonogram = false
         )
@@ -259,7 +260,7 @@ private fun ConsoleStatRow(consoleId: String, seconds: Long, share: Float, isTr:
         Modifier.fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .tvFocus(RoundedCornerShape(12.dp), accent)
-            .focusable(enabled = LocalIsTv.current)
+            .focusable(enabled = com.retrobit.app.ui.components.LocalPadUse.current)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

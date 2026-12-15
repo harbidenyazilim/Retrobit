@@ -1,0 +1,41 @@
+diff --git a/Makefile b/Makefile
+index 9702274..f817d3b 100644
+--- a/Makefile
++++ b/Makefile
+@@ -487,12 +487,12 @@ PYTHON ?= python3
+ 	$(PYTHON) ./cpu_dsl.py -d $(shell echo $@ | sed -E -e "s/^z80.*$$/$(Z80_DISPATCH)/" -e '/^goto/! s/^.*$$/call/') $< > $(shell echo $@ | sed -E 's/\.[ch]$$/./')c
+ 
+ %.db.c : %.db
+-	sed -e 's/"/\\"/g' -e 's/^\(.*\)$$/"\1\\n"/' -e'1s/^\(.*\)$$/const char $(shell echo $< | tr '.' '_')_data[] = \1/' -e '$$s/^\(.*\)$$/\1;/' $< > $@
++	sed -e 's/"/\\"/g' -e 's/^\(.*\)$$/"\1\\\\n"/' -e'1s/^\(.*\)$$/const char $(shell echo $< | tr '.' '_')_data[] = \1/' -e '$$s/^\(.*\)$$/\1;/' $< > $@
+ 
+ #The libretro core has no files of its own next to it, so the machine
+ #descriptions get built in the same way the ROM database does.
+ %.cfg.c : %.cfg
+-	sed -e 's/"/\\"/g' -e 's/^\(.*\)$$/"\1\\n"/' -e'1s/^\(.*\)$$/const char $(shell echo $< | tr '.' '_')_data[] = \1/' -e '$$s/^\(.*\)$$/\1;/' $< > $@
++	sed -e 's/"/\\"/g' -e 's/^\(.*\)$$/"\1\\\\n"/' -e'1s/^\(.*\)$$/const char $(shell echo $< | tr '.' '_')_data[] = \1/' -e '$$s/^\(.*\)$$/\1;/' $< > $@
+ 
+ $(OBJDIR)/%.o : %.S | $(ORDERONLY)
+ 	$(CC) -c -MMD -o $@ $<
+diff --git a/sh2_util.c b/sh2_util.c
+index 4923a79..cbb7e24 100644
+--- a/sh2_util.c
++++ b/sh2_util.c
+@@ -626,7 +626,7 @@ void init_sh2_opts(sh2_options *opts, const memmap_chunk *chunks, uint32_t num_c
+ 	opts->gen.max_address = 0x8000000;
+ 	opts->gen.clock_divider = 7;
+ 	opts->gen.byte_swap = 1;
+-#if defined(X86_32) || defined(X86_64)
++#if (defined(X86_32) || defined(X86_64)) && !defined(NEW_CORE)
+ 	opts->gen.address_size = SZ_D;
+ 	opts->gen.mem_ptr_off = offsetof(sh2_context, mem_pointers);
+ 	opts->gen.cycles_off = offsetof(sh2_context, cycles);
+@@ -647,7 +647,7 @@ sh2_context *init_sh2_context(sh2_options *opts, sh2_fun *next_int)
+ 	sh2->need_reset = 1;
+ 	sh2->calc_next_interrupt = next_int;
+ 	//cache starts disabled, so first 2 memory spaces use the uncached external space
+-#if defined(X86_32) || defined(X86_64)
++#if (defined(X86_32) || defined(X86_64)) && !defined(NEW_CORE)
+ 	opts->gen.code.stack_off = 0;
+ 	sh2->write16[0] = sh2->write16[1] = (sh2_write16 *)gen_mem_fun(&opts->gen, opts->gen.memmap, opts->gen.memmap_chunks, WRITE_16, NULL, 1);
+ 	opts->gen.code.stack_off = 0;

@@ -85,18 +85,30 @@ fun ShowcaseScreen(
         if (building) return
         building = true
         failed = false
-        val games = library.take(12)
         scope.launch {
-            val missing = games.filter { !vm.coverUrls.value.containsKey("lib:${it.id}") }
-            missing.forEach { vm.ensureCover(it) }
-            if (missing.isNotEmpty()) {
+            // Resolve art for a sample first, then build from games that really have a cover:
+            // the collection wall is the shop window, so placeholders do not belong on it.
+            val unknown = withContext(Dispatchers.Default) {
+                val curSettings = vm.settings.value
+                val curCovers = vm.coverUrls.value
+                library.filter { vm.coverLink(it, curSettings, curCovers) == null }.shuffled().take(24)
+            }
+            unknown.forEach { vm.ensureCover(it) }
+            if (unknown.isNotEmpty()) {
                 withTimeoutOrNull(10_000) {
-                    vm.coverUrls.first { map -> missing.all { map.containsKey("lib:${it.id}") } }
+                    vm.coverUrls.first { map ->
+                        unknown.all { map.containsKey("lib:${it.id}") || it.coverUrl != null }
+                    }
                 }
             }
-            val file = runCatching {
-                buildCollage(context, games, vm.coverUrls.value)
-            }.getOrNull()
+            val file = withContext(Dispatchers.IO) {
+                val curSettings = vm.settings.value
+                val curCovers = vm.coverUrls.value
+                val games = library.filter { vm.coverLink(it, curSettings, curCovers) != null }.shuffled().take(12)
+                if (games.isEmpty()) null else runCatching {
+                    buildCollage(context, games) { vm.coverLink(it, curSettings, curCovers) }
+                }.getOrNull()
+            }
             building = false
             if (file == null) failed = true else output = file
         }
@@ -202,12 +214,6 @@ fun ShowcaseScreen(
                             Text(stringResource(R.string.showcase_share))
                         }
                     }
-                    Text(
-                        stringResource(R.string.showcase_desc),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 14.dp)
-                    )
                 }
             }
         }
@@ -223,25 +229,49 @@ private const val COLLAGE_HEIGHT = 1350
 private suspend fun buildCollage(
     context: Context,
     games: List<LibraryGame>,
-    covers: Map<String, String?>
+    resolveCover: (LibraryGame) -> String?
 ): File? = withContext(Dispatchers.IO) {
     runCatching {
         val bitmap = Bitmap.createBitmap(COLLAGE_WIDTH, COLLAGE_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.parseColor("#0D0D12"))
+        canvas.drawColor(Color.parseColor("#08111F"))
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F2F2F6")
-            textSize = 62f
+            color = Color.parseColor("#F2F5FF")
+            textSize = 60f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             letterSpacing = 0.08f
         }
         val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#5B4BDB")
-            textSize = 28f
+            color = Color.parseColor("#36E0CD")
+            textSize = 26f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             letterSpacing = 0.22f
             textAlign = Paint.Align.CENTER
+        }
+        val sloganPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#9BA8C7")
+            textSize = 18f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            letterSpacing = 0.18f
+            textAlign = Paint.Align.CENTER
+        }
+        val accentLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                COLLAGE_WIDTH * 0.28f,
+                0f,
+                COLLAGE_WIDTH * 0.72f,
+                0f,
+                intArrayOf(
+                    Color.parseColor("#0036E0CD"),
+                    Color.parseColor("#FF36E0CD"),
+                    Color.parseColor("#FFFF4E9B"),
+                    Color.parseColor("#00FF4E9B")
+                ),
+                floatArrayOf(0f, 0.35f, 0.65f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            strokeWidth = 3f
         }
 
         val margin = 72f
@@ -273,7 +303,7 @@ private suspend fun buildCollage(
             canvas.save()
             canvas.clipPath(path)
 
-            val model = covers["lib:${game.id}"] ?: game.coverUrl
+            val model = resolveCover(game)
             val cover = loadCover(context, loader, model, cellWidth.toInt(), cellHeight.toInt())
             if (cover != null) {
                 canvas.drawBitmap(cover, null, rect, coverPaint)
@@ -300,11 +330,24 @@ private suspend fun buildCollage(
             canvas.restore()
         }
 
+        canvas.drawLine(
+            COLLAGE_WIDTH * 0.28f,
+            COLLAGE_HEIGHT - 102f,
+            COLLAGE_WIDTH * 0.72f,
+            COLLAGE_HEIGHT - 102f,
+            accentLinePaint
+        )
         canvas.drawText(
             context.getString(R.string.app_name).uppercase(Locale.ROOT),
             COLLAGE_WIDTH / 2f,
-            COLLAGE_HEIGHT - 58f,
+            COLLAGE_HEIGHT - 64f,
             brandPaint
+        )
+        canvas.drawText(
+            context.getString(R.string.app_slogan).uppercase(Locale.ROOT),
+            COLLAGE_WIDTH / 2f,
+            COLLAGE_HEIGHT - 34f,
+            sloganPaint
         )
 
         val directory = File(context.cacheDir, "showcase").apply { mkdirs() }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="game_genre_action_adventure">Ação e aventura</string>
+    <string name="game_genre_jrpg">RPG japonês</string>
+    <string name="game_genre_shoot_em_up">Tiro de nave</string>
+</resources>

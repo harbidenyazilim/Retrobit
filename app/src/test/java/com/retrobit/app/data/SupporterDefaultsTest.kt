@@ -1,0 +1,58 @@
+package com.retrobit.app.data
+
+import com.retrobit.app.ui.minigames.GameId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SupporterDefaultsTest {
+
+    @Test
+    fun unlockedDefaultsActivateAllSupporterFeaturesInDataModel() {
+        val base = SettingsData(
+            supporterUnlocked = false,
+            retroThemeTest = false,
+            libraryShelf = false,
+            coolAnimations = true,
+            uiScanlines = false,
+            supporterAmbientFx = true,
+            materialPalette = "sage",
+            touchTheme = SettingsData.TOUCH_THEME_MINIMAL
+        )
+        assertFalse(base.retroTheme)
+        assertFalse(base.effectiveLibraryShelf)
+        assertFalse(base.effectiveAmbientFx)
+        assertEquals(SettingsData.PALETTE_ORION, base.effectiveMaterialPalette)
+        assertEquals(SettingsData.BACKDROP_DEFAULT, base.backdropFor("nes"))
+
+        val unlocked = base.copy(
+            supporterUnlocked = true,
+            retroThemeTest = true,
+            libraryShelf = true,
+            coolAnimations = true,
+            uiScanlines = true,
+            supporterAmbientFx = true,
+            materialPalette = "sage",
+            touchTheme = SettingsData.TOUCH_THEME_CONSOLE,
+            consoleBackdrops = mapOf("nes" to SettingsData.BACKDROP_ART2, "snes" to "custom:snes_1.jpg")
+        )
+        assertTrue(unlocked.retroTheme)
+        assertTrue(unlocked.effectiveLibraryShelf)
+        assertTrue(unlocked.effectiveAmbientFx)
+        assertEquals("sage", unlocked.effectiveMaterialPalette)
+        assertEquals(SettingsData.BACKDROP_ART2, unlocked.backdropFor("nes"))
+        assertEquals("custom:snes_1.jpg", unlocked.backdropFor("snes"))
+        assertEquals(SettingsData.BACKDROP_DEFAULT, unlocked.backdropFor("ps1"))
+        assertEquals(SettingsData.BACKDROP_DEFAULT, unlocked.backdropFor(null))
+    }
+
+    @Test
+    fun refinedMiniGamesCatalogueHasFourGames() {
+        assertEquals(4, GameId.entries.size)
+        assertEquals(
+            listOf(GameId.SNAKE, GameId.G2048, GameId.BRICKS, GameId.BLOCKS),
+            GameId.entries
+        )
+    }
+}

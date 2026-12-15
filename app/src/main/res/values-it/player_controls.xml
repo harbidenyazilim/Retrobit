@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_startup_prompt">Come vuoi iniziare? A conferma, B annulla.</string>
+    <string name="player_startup_resume">Riprendi l\'ultimo salvataggio</string>
+    <string name="player_startup_fresh">Ricomincia da capo (salvataggi interni conservati)</string>
+    <string name="player_startup_fresh_desc">Avvia senza ripristinare alcuno stato. Batteria / salvataggi interni (SRAM) e tutti gli slot manuali vengono conservati. Non viene eliminato nulla.</string>
+    <string name="player_startup_empty">Nessuno stato o salvataggio interno disponibile da riprendere.</string>
+    <string name="player_startup_restore_failed">Impossibile ripristinare i progressi salvati. Il gioco viene fermato e il recupero / i salvataggi interni non verranno sovrascritti. Riprova, ricomincia da capo o annulla. Se i salvataggi interni non sono leggibili, riprova o annulla.</string>
+    <string name="player_startup_retry">Riprova con i progressi salvati</string>
+    <string name="player_gamepad_edit">Layout del controller</string>
+    <string name="player_gamepad_reset_swaps">Ripristina le modifiche</string>
+    <string name="player_gamepad_instant_save_hint">Le modifiche vengono salvate automaticamente per questo gioco.</string>
+    <string name="player_gamepad_swap_ab">Scambia A ↔ B</string>
+    <string name="player_gamepad_swap_xy">Scambia X ↔ Y</string>
+    <string name="player_gamepad_swap_l1r1">Scambia L1 ↔ R1</string>
+    <string name="player_gamepad_swap_l2r2">Scambia L2 ↔ R2</string>
+    <string name="player_gamepad_swap_dpad_ranalog">Scambia D-pad ↔ levetta destra</string>
+    <string name="player_gamepad_turbo">Turbo (fuoco automatico)</string>
+    <string name="player_gamepad_save">Salva pulsanti</string>
+    <string name="player_gamepad_apply_console">Salva per la console %1$s</string>
+    <string name="player_gamepad_save_failed">Impossibile salvare le impostazioni del controller. Riprova o chiudi.</string>
+</resources>

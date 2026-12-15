@@ -3,6 +3,7 @@ Retrobit Android components
 The application uses these third-party libraries at runtime:
 
 - AndroidX Core, AppCompat, Activity, Lifecycle, Navigation, DataStore, DocumentFile, Compose UI/Foundation/Material — Apache-2.0 — https://github.com/androidx/androidx
+- ZXing Core 3.5.3 — Apache-2.0 — https://github.com/zxing/zxing
 - Coil 2.7.0 — Apache-2.0 — https://github.com/coil-kt/coil
 - OkHttp 4.12.0 — Apache-2.0 — https://github.com/square/okhttp
 - Apache Commons Compress 1.26.2 — Apache-2.0 — https://github.com/apache/commons-compress
@@ -10,4 +11,21 @@ The application uses these third-party libraries at runtime:
 - XZ for Java 1.9 — public domain — https://tukaani.org/xz/java.html
 - Google Play Billing 9.1.0 — Google Play SDK terms — https://developer.android.com/google/play/billing
 
+Google Play Billing 9.1.0 includes the following transitive dependencies:
+- Google Play services (play-services-base, play-services-basement, play-services-location, play-services-tasks) and places-placereport — Android Software Development Kit License — https://developer.android.com/studio/terms
+- Google Data Transport (transport-api, transport-backend-cct, transport-runtime) and Firebase Encoders (firebase-encoders, firebase-encoders-json, firebase-encoders-proto) — Apache-2.0 — https://github.com/firebase/firebase-android-sdk
+
+Libretro-Thumbnails filename index (assets/boxart_index.bin)
+Retrobit derives this offline lookup index from public repository file listings at https://github.com/libretro-thumbnails. The APK contains filenames from those listings and no box-art images from the project. Optional artwork is fetched at runtime when a user looks up a cover. Opening the library or importing games can also trigger cover requests automatically.
+
 The Apache License 2.0 text is included as Apache-2.0.txt. Font licenses are provided in their individual OFL files in this directory.
+
+Retrobit adapted selected GPL-3.0 architecture, algorithms, and fixes for cheat handling,
+save protection, PlayStation disc identification, core settings, and GPU capability detection.
+These adaptations draw on Arcadune and its Lemuroid and Retrograde predecessors:
+
+- Arcadune — Shahrukh Maniyar and contributors — https://github.com/shahrukhmaniyar/Arcadune
+- Lemuroid — Swordfish90 and contributors — https://github.com/Swordfish90/Lemuroid
+- Retrograde — Retrograde contributors — https://github.com/retrograde/retrograde-android
+
+The GNU General Public License version 3 text is included in GPL-3.0.txt.

@@ -2,85 +2,27 @@ package com.retrobit.app.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.retrobit.app.data.SettingsData
 
-private val DarkScheme = darkColorScheme(
-    primary = Violet,
-    onPrimary = Color(0xFF140B33),
-    primaryContainer = Color(0xFF2A2158),
-    onPrimaryContainer = Color(0xFFE7E2FF),
-    secondary = Cyan,
-    onSecondary = Color(0xFF03211D),
-    secondaryContainer = Color(0xFF0C3733),
-    onSecondaryContainer = Color(0xFFB8FFF5),
-    tertiary = Pink,
-    onTertiary = Color(0xFF3A0A22),
-    background = Ink,
-    onBackground = TextPrimary,
-    surface = Surface,
-    onSurface = TextPrimary,
-    surfaceVariant = SurfaceHigh,
-    onSurfaceVariant = TextSecondary,
-    outline = Stroke,
-    outlineVariant = Color(0xFF1F1F2C),
-    error = Color(0xFFFF6B81),
-    onError = Color(0xFF2A000A)
-)
-
-private val LightScheme = lightColorScheme(
-    primary = VioletDeep,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE6E1FF),
-    onPrimaryContainer = Color(0xFF1B1040),
-    secondary = Color(0xFF00897B),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFCFF7F2),
-    onSecondaryContainer = Color(0xFF00201C),
-    tertiary = Color(0xFFC2185B),
-    onTertiary = Color.White,
-    background = Color(0xFFF7F6FC),
-    onBackground = Color(0xFF16141F),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF16141F),
-    surfaceVariant = Color(0xFFF0EEF9),
-    onSurfaceVariant = Color(0xFF5A5670),
-    outline = Color(0xFFD8D5E6),
-    outlineVariant = Color(0xFFE9E6F4),
-    error = Color(0xFFB3261E),
-    onError = Color.White
-)
-
-/** True blacks for OLED panels; surfaces stay a hair above #000 so borders remain visible. */
-private val OledScheme = darkColorScheme(
-    primary = Color(0xFFB4A5FF),
-    onPrimary = Color(0xFF130A2E),
-    primaryContainer = Color(0xFF241A55),
-    onPrimaryContainer = Color(0xFFE9E3FF),
-    secondary = Color(0xFF3EE8D2),
-    onSecondary = Color(0xFF00201C),
-    secondaryContainer = Color(0xFF073A34),
-    onSecondaryContainer = Color(0xFFB9FFF6),
-    tertiary = Color(0xFFFF8FC7),
-    onTertiary = Color(0xFF3A0A22),
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFF1F1F6),
-    surface = Color(0xFF08080A),
-    onSurface = Color(0xFFF1F1F6),
-    surfaceVariant = Color(0xFF141418),
-    onSurfaceVariant = Color(0xFFA9A8B6),
-    outline = Color(0xFF2C2C33),
-    outlineVariant = Color(0xFF1A1A1F),
-    error = Color(0xFFFF6B81),
-    onError = Color(0xFF2A000A)
+/** Enriches bespoke dark retro schemes with a smooth Material 3 surfaceContainer elevation ladder. */
+private fun ColorScheme.withTonalSurfaceLadder(): ColorScheme = copy(
+    surfaceDim = background,
+    surfaceContainerLowest = lerp(background, Color.Black, 0.35f),
+    surfaceContainerLow = lerp(background, surface, 0.55f),
+    surfaceContainer = surface,
+    surfaceContainerHigh = lerp(surface, surfaceVariant, 0.55f),
+    surfaceContainerHighest = surfaceVariant,
+    surfaceBright = lerp(surfaceVariant, onSurface, 0.08f)
 )
 
 private val AmberScheme = darkColorScheme(
@@ -104,7 +46,7 @@ private val AmberScheme = darkColorScheme(
     outlineVariant = Color(0xFF3A2800),
     error = Color(0xFFFF6B5C),
     onError = Color(0xFF2A0500)
-)
+).withTonalSurfaceLadder()
 
 private val GreenScheme = darkColorScheme(
     primary = Color(0xFF45FF7A),
@@ -127,7 +69,7 @@ private val GreenScheme = darkColorScheme(
     outlineVariant = Color(0xFF0F3319),
     error = Color(0xFFFF6B81),
     onError = Color(0xFF2A000A)
-)
+).withTonalSurfaceLadder()
 
 private val NintendoScheme = darkColorScheme(
     primary = Color(0xFFE60012),
@@ -150,7 +92,7 @@ private val NintendoScheme = darkColorScheme(
     outlineVariant = Color(0xFF262633),
     error = Color(0xFFFF6B81),
     onError = Color(0xFF2A000A)
-)
+).withTonalSurfaceLadder()
 
 private val SegaScheme = darkColorScheme(
     primary = Color(0xFF1E90FF),
@@ -173,7 +115,7 @@ private val SegaScheme = darkColorScheme(
     outlineVariant = Color(0xFF172B45),
     error = Color(0xFFFF6B81),
     onError = Color(0xFF2A000A)
-)
+).withTonalSurfaceLadder()
 
 private val PsxScheme = darkColorScheme(
     primary = Color(0xFF4A9BFF),
@@ -196,37 +138,39 @@ private val PsxScheme = darkColorScheme(
     outlineVariant = Color(0xFF24242F),
     error = Color(0xFFFF6B81),
     onError = Color(0xFF2A000A)
-)
+).withTonalSurfaceLadder()
 
 @Composable
 fun RetrobitTheme(
-    themeId: String = SettingsData.THEME_DARK,
+    themeId: String = SettingsData.THEME_DUSK,
+    paletteId: String = SettingsData.PALETTE_ORION,
     content: @Composable () -> Unit
 ) {
-    val dark = when (themeId) {
-        SettingsData.THEME_LIGHT -> false
-        SettingsData.THEME_SYSTEM -> isSystemInDarkTheme()
-        else -> true
+    val systemDark = isSystemInDarkTheme()
+    val scheme = remember(themeId, paletteId, systemDark) {
+        val palette = orionPaletteById(paletteId)
+        when (themeId) {
+            SettingsData.THEME_LIGHT -> palette.light
+            SettingsData.THEME_DUSK -> palette.dusk
+            SettingsData.THEME_DARK -> palette.dark
+            SettingsData.THEME_OLED -> palette.oled
+            SettingsData.THEME_SYSTEM -> if (systemDark) palette.dark else palette.light
+            SettingsData.THEME_AMBER -> AmberScheme
+            SettingsData.THEME_GREEN -> GreenScheme
+            SettingsData.THEME_NINTENDO -> NintendoScheme
+            SettingsData.THEME_SEGA -> SegaScheme
+            SettingsData.THEME_PSX -> PsxScheme
+            else -> palette.dusk
+        }
     }
-    val scheme = when (themeId) {
-        SettingsData.THEME_LIGHT -> LightScheme
-        SettingsData.THEME_OLED -> OledScheme
-        SettingsData.THEME_AMBER -> AmberScheme
-        SettingsData.THEME_GREEN -> GreenScheme
-        SettingsData.THEME_NINTENDO -> NintendoScheme
-        SettingsData.THEME_SEGA -> SegaScheme
-        SettingsData.THEME_PSX -> PsxScheme
-        else -> if (dark) DarkScheme else LightScheme
-    }
+    val lightBars = scheme.isLightSurface
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
-            window.statusBarColor = Color.Transparent.toArgb()
-            window.navigationBarColor = Color.Transparent.toArgb()
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
             val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !dark
-            controller.isAppearanceLightNavigationBars = !dark
+            controller.isAppearanceLightStatusBars = lightBars
+            controller.isAppearanceLightNavigationBars = lightBars
         }
     }
     MaterialTheme(
