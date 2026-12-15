@@ -1,5 +1,11 @@
 package com.retrobit.app.ui
 
+import com.retrobit.app.ui.components.LocalConstrained
+import com.retrobit.app.ui.components.LocalUiEffects
+import com.retrobit.app.data.UiEffect
+import com.retrobit.app.ui.screens.PhonePadLan
+import com.retrobit.app.ui.screens.PhonePadPairingDialog
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -10,14 +16,13 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,15 +38,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +73,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -86,18 +101,31 @@ import androidx.navigation.compose.rememberNavController
 import com.retrobit.app.AppViewModel
 import com.retrobit.app.R
 import com.retrobit.app.data.ConsoleCatalog
+import com.retrobit.app.data.DeviceClass
 import com.retrobit.app.data.ImportProgress
+import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.ui.components.GameCover
 import com.retrobit.app.ui.components.ImportWaitScreen
+import com.retrobit.app.ui.components.IntroVideo
 import com.retrobit.app.ui.components.LocalIsTv
 import com.retrobit.app.ui.components.LocalReducedMotion
 import com.retrobit.app.ui.components.LocalRetroTheme
 import com.retrobit.app.ui.components.LocalSafeArea
+import com.retrobit.app.ui.components.LocalUiSounds
+import com.retrobit.app.ui.components.OrionCookie9
+import com.retrobit.app.ui.components.OrionSnackbarCard
 import com.retrobit.app.ui.components.RetroBackdrop
 import com.retrobit.app.ui.components.RetroInk
+import com.retrobit.app.ui.components.RouteSweep
+import com.retrobit.app.ui.components.ThemeRevealHost
+import com.retrobit.app.ui.components.UiSound
+import com.retrobit.app.ui.components.rememberGamepadPresent
 import com.retrobit.app.ui.components.rememberIsTv
 import com.retrobit.app.ui.components.tvFocus
 import com.retrobit.app.ui.minigames.MiniGamesScreen
+import com.retrobit.app.ui.`import`.ExternalImportConfirmDialog
+import com.retrobit.app.ui.screens.CustomCatalogScreen
+import com.retrobit.app.ui.screens.CoverManagerScreen
 import com.retrobit.app.ui.screens.FavoritesScreen
 import com.retrobit.app.ui.screens.GameListScreen
 import com.retrobit.app.ui.screens.LibraryDetailScreen
@@ -108,12 +136,25 @@ import com.retrobit.app.ui.screens.ShowcaseScreen
 import com.retrobit.app.ui.screens.StatsScreen
 import com.retrobit.app.ui.screens.SupportersScreen
 import com.retrobit.app.ui.screens.SystemsScreen
+import com.retrobit.app.ui.screens.TouchStudioScreen
+import com.retrobit.app.ui.theme.RetroTypographyTv
+import coil.imageLoader
+import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun RetrobitApp(vm: AppViewModel) {
+    PhonePadPairingDialog()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val isTv = rememberIsTv(settings.layoutMode)
+    val constrained = DeviceClass.isConstrained(LocalContext.current)
+    // A tablet keeps the touch-first look but must still accept D-pad focus as soon as a pad is
+    // connected, so "pad use" is broader than the TV layout flag.
+    val padPresent = rememberGamepadPresent()
+    val padUse = isTv || padPresent || com.retrobit.app.ui.components.GamepadSession.inputSeen
     val dir = LocalLayoutDirection.current
     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     // TVs crop the picture edge, so the frontend keeps a fixed overscan margin instead of insets.
@@ -129,12 +170,24 @@ fun RetrobitApp(vm: AppViewModel) {
     }
     CompositionLocalProvider(
         LocalIsTv provides isTv,
+        com.retrobit.app.ui.components.LocalPadUse provides padUse,
         LocalSafeArea provides safe,
         LocalRetroTheme provides settings.retroTheme,
-        LocalReducedMotion provides settings.reducedMotion,
+        LocalConstrained provides constrained,
+        LocalReducedMotion provides (settings.reducedMotion || constrained),
+        LocalUiEffects provides settings,
         LocalContentColor provides MaterialTheme.colorScheme.onBackground
     ) {
-        RetrobitAppContent(vm)
+        ThemeRevealHost {
+            if (isTv) {
+                MaterialTheme(
+                    colorScheme = MaterialTheme.colorScheme,
+                    typography = RetroTypographyTv
+                ) { RetrobitAppContent(vm) }
+            } else {
+                RetrobitAppContent(vm)
+            }
+        }
     }
 }
 
@@ -152,6 +205,20 @@ private fun RetrobitAppContent(vm: AppViewModel) {
     val libraryError by vm.libraryError.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val importProgress by vm.importProgress.collectAsStateWithLifecycle()
+    val livePreview by vm.livePreview.collectAsStateWithLifecycle()
+    val supporterPrice by vm.supporterPrice.collectAsStateWithLifecycle()
+    var previewUpgradeHighlight by remember { mutableStateOf<String?>(null) }
+    val pendingExternalImport by vm.pendingExternalImport.collectAsStateWithLifecycle()
+    var catalogVisible by rememberSaveable { mutableStateOf(false) }
+    var catalogInitialSource by remember { mutableStateOf<com.retrobit.app.data.external.CustomCatalogSource?>(null) }
+    val pendingOpenCatalog by vm.openCatalogSource.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingOpenCatalog) {
+        pendingOpenCatalog?.let { source ->
+            catalogInitialSource = source
+            catalogVisible = true
+            vm.consumeOpenCatalogSource()
+        }
+    }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow
@@ -159,10 +226,54 @@ private fun RetrobitAppContent(vm: AppViewModel) {
 
     LaunchedEffect(Unit) {
         vm.messages.collect { message ->
-            snackbarHostState.showSnackbar(
-                context.getString(message.resId, *message.args.toTypedArray())
-            )
+            val text = context.getString(message.resId, *message.args.toTypedArray())
+            if (message.playGameId != null) {
+                val result = snackbarHostState.showSnackbar(
+                    text, actionLabel = context.getString(R.string.import_play_action),
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) vm.launchGame(message.playGameId)
+            } else {
+                snackbarHostState.showSnackbar(text)
+            }
         }
+    }
+
+    val activePhoneSeats = PhonePadLan.peerSeats.filterValues { it }.keys.toSet()
+    var prevPhoneSeats by remember { mutableStateOf(activePhoneSeats) }
+    var phoneBannerText by remember { mutableStateOf<String?>(null) }
+    var phoneBannerConnected by remember { mutableStateOf(false) }
+    LaunchedEffect(activePhoneSeats) {
+        val added = (activePhoneSeats - prevPhoneSeats).sorted()
+        val removed = prevPhoneSeats - activePhoneSeats
+        prevPhoneSeats = activePhoneSeats
+        when {
+            added.isNotEmpty() -> {
+                phoneBannerConnected = true
+                phoneBannerText = context.getString(R.string.pad_connected_banner, added.first() + 1)
+                delay(3600)
+                phoneBannerText = null
+            }
+            removed.isNotEmpty() && activePhoneSeats.isEmpty() -> {
+                phoneBannerConnected = false
+                phoneBannerText = context.getString(R.string.pad_disconnected_banner)
+                delay(2400)
+                phoneBannerText = null
+            }
+        }
+    }
+
+    // Cover work only runs while the app is on screen, and restarts once an import has landed so
+    // new games pick up their artwork without the next visit to the library paying for it.
+    LaunchedEffect(lifecycleState, libraryLoaded) {
+        if (lifecycleState == Lifecycle.State.RESUMED && libraryLoaded) {
+            vm.prefetchCovers()
+        } else {
+            vm.cancelPrefetch()
+        }
+    }
+    LaunchedEffect(importing) {
+        if (!importing) vm.prefetchCovers()
     }
 
     if (!settingsLoaded || !libraryLoaded) {
@@ -170,9 +281,45 @@ private fun RetrobitAppContent(vm: AppViewModel) {
         return
     }
 
+    // The branded intro always plays FIRST on cold launch — before Quick-Start / SetupScreen —
+    // and can be replayed on demand from About. Rendering a black gate while introVisible is true
+    // guarantees SetupScreen never flashes underneath before IntroVideoActivity opens.
+    var introVisible by remember { mutableStateOf(!settings.introShown) }
+    LaunchedEffect(Unit) {
+        if (!settings.introShown) {
+            vm.markIntroShown()
+            introVisible = true
+        }
+    }
+    LaunchedEffect(Unit) {
+        vm.replayIntro.collect { introVisible = true }
+    }
+    if (introVisible) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            IntroVideo(onDone = {
+                introVisible = false
+            })
+        }
+        return
+    }
+
+    if (catalogVisible) CustomCatalogScreen(
+        vm = vm,
+        initialSource = catalogInitialSource,
+        onClose = {
+            catalogVisible = false
+            catalogInitialSource = null
+        }
+    )
+    pendingExternalImport?.let { request ->
+        ExternalImportConfirmDialog(request, importing,
+            onConfirm = { vm.confirmExternalImport(request) },
+            onCancel = { vm.cancelExternalImport(request) })
+    }
+
     if (!settings.onboardingDone) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            SetupScreen(vm, isTr)
+            SetupScreen(vm, onCustomCatalog = { catalogVisible = true })
             SnackbarHost(
                 snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(LocalSafeArea.current)
@@ -181,13 +328,24 @@ private fun RetrobitAppContent(vm: AppViewModel) {
         return
     }
 
+    // Leave library-dependent destinations when an import starts.
+    LaunchedEffect(importing) {
+        if (importing && !canOpenRouteDuringImport(currentRoute.orEmpty())) {
+            navController.popBackStack("systems", inclusive = false)
+        }
+    }
+
     fun open(route: String) {
+        if (importing && !canOpenRouteDuringImport(route)) return
         navController.navigate(route) { launchSingleTop = true }
     }
 
+    val sounds = LocalUiSounds.current
     // Menus reached from anywhere replace each other instead of piling up, so B always returns
     // to the system or game list the user came from.
     fun openMenu(route: String) {
+        if (importing && !canOpenRouteDuringImport(route)) return
+        if (route == "search") sounds.play(UiSound.Search) else sounds.play(UiSound.TabSwitch)
         navController.navigate(route) {
             launchSingleTop = true
             if (currentRoute in menuRoutes) {
@@ -229,27 +387,33 @@ private fun RetrobitAppContent(vm: AppViewModel) {
             }
     ) {
         SharedTransitionLayout(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalSharedScope provides if (settings.reducedMotion) null else this) {
+        val constrained = LocalConstrained.current
+        val allowBackdropMotion = (currentRoute == null || currentRoute == "systems") && !constrained
+        val routeReducedMotion = settings.reducedMotion || !allowBackdropMotion
+        val routeUiEffects = remember(settings, allowBackdropMotion, constrained) {
+            when {
+                constrained -> settings.copy(disabledUiEffects = settings.disabledUiEffects + setOf(
+                    UiEffect.NAVIGATION.key, UiEffect.FOCUS.key, UiEffect.CAROUSEL.key,
+                    UiEffect.CONSOLE_DETAILS.key, UiEffect.BACKDROP_MOTION.key, UiEffect.BACKDROP_TRANSITION.key
+                ))
+                allowBackdropMotion -> settings
+                else -> settings.copy(disabledUiEffects = settings.disabledUiEffects + UiEffect.BACKDROP_MOTION.key)
+            }
+        }
+        val cheap = !routeUiEffects.animates(UiEffect.NAVIGATION)
+        CompositionLocalProvider(
+            LocalSharedScope provides if (cheap) null else this,
+            LocalReducedMotion provides routeReducedMotion,
+            LocalUiEffects provides routeUiEffects
+        ) {
         NavHost(
             navController = navController,
             startDestination = "systems",
             modifier = Modifier.fillMaxSize(),
-            enterTransition = {
-                if (settings.reducedMotion) fadeIn(tween(0))
-                else fadeIn(tween(220)) + slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 16 }
-            },
-            exitTransition = {
-                if (settings.reducedMotion) fadeOut(tween(0))
-                else fadeOut(tween(160)) + slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 24 }
-            },
-            popEnterTransition = {
-                if (settings.reducedMotion) fadeIn(tween(0))
-                else fadeIn(tween(220)) + slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 16 }
-            },
-            popExitTransition = {
-                if (settings.reducedMotion) fadeOut(tween(0))
-                else fadeOut(tween(160)) + slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 24 }
-            }
+            enterTransition = { fadeIn(tween(if (cheap) 0 else 170)) },
+            exitTransition = { fadeOut(tween(if (cheap) 0 else 140)) },
+            popEnterTransition = { fadeIn(tween(if (cheap) 0 else 170)) },
+            popExitTransition = { fadeOut(tween(if (cheap) 0 else 140)) }
         ) {
             composable("systems") {
                 SystemsScreen(
@@ -259,14 +423,19 @@ private fun RetrobitAppContent(vm: AppViewModel) {
                     onFavorites = { openMenu("favorites") },
                     onSearch = { openMenu("search") },
                     onSettings = { openMenu("settings") },
-                    onArcade = { open("arcade") }
+                    onArcade = { open("arcade") },
+                    onCustomCatalog = {
+                        catalogInitialSource = settings.customCatalogSources.singleOrNull()
+                        catalogVisible = true
+                    }
                 )
             }
             composable("arcade") {
                 MiniGamesScreen(
-                    isTr = isTr,
                     importing = importing,
                     progress = importProgress,
+                    savedBests = settings.miniGameHighScores,
+                    onSaveBest = vm::recordMiniGameScore,
                     onExit = { navController.popBackStack() }
                 )
             }
@@ -329,7 +498,38 @@ private fun RetrobitAppContent(vm: AppViewModel) {
                         onBack = { navController.popBackStack() },
                         onStats = { open("stats") },
                         onSupporters = { open("supporters") },
-                        onShowcase = { open("showcase") }
+                        onShowcase = { open("showcase") },
+                        onCoverManager = { open("covers") },
+                        onCustomCatalog = { catalogVisible = true },
+                        onTouchStudio = { open("touchstudio") },
+                        onHelp = { open("help") }
+                    )
+                }
+            }
+            composable("help") {
+                RetroSheet(settings.uiScanlines) {
+                    com.retrobit.app.ui.screens.HelpCenterScreen(
+                        vm = vm,
+                        isTr = isTr,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+            }
+            composable("touchstudio") {
+                RetroSheet(settings.uiScanlines) {
+                    TouchStudioScreen(
+                        vm = vm,
+                        isTr = isTr,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+            }
+            composable("covers") {
+                RetroSheet(settings.uiScanlines) {
+                    CoverManagerScreen(
+                        vm = vm,
+                        isTr = isTr,
+                        onBack = { navController.popBackStack() }
                     )
                 }
             }
@@ -352,15 +552,18 @@ private fun RetrobitAppContent(vm: AppViewModel) {
         }
         }
 
+        RouteSweep(currentRoute, Modifier.matchParentSize())
+
         SnackbarHost(
             snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(LocalSafeArea.current)
-                .padding(bottom = 36.dp)
+                .padding(bottom = 36.dp),
+            snackbar = { data -> OrionSnackbarCard(data) }
         )
 
-                if (importing && currentRoute in setOf("settings", "stats", "supporters", "showcase")) {
+                if (importing && currentRoute in setOf("settings", "covers", "stats", "supporters", "showcase", "touchstudio", "help")) {
             ImportStatusPill(
                 progress = importProgress,
                 modifier = Modifier
@@ -369,13 +572,125 @@ private fun RetrobitAppContent(vm: AppViewModel) {
                     .padding(bottom = 44.dp)
             )
         }
+        AnimatedVisibility(
+            visible = phoneBannerText != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(LocalSafeArea.current)
+                .padding(top = 6.dp)
+        ) {
+            val pillAccent = if (phoneBannerConnected) Color(0xFF4ADE80) else MaterialTheme.colorScheme.error
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = RetroInk.copy(alpha = 0.92f),
+                border = BorderStroke(1.2.dp, pillAccent.copy(alpha = 0.7f)),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.SportsEsports, null, Modifier.size(16.dp), tint = pillAccent)
+                    Text(
+                        phoneBannerText.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = livePreview != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(LocalSafeArea.current)
+                .padding(top = if (phoneBannerText != null) 48.dp else 8.dp, start = 12.dp, end = 12.dp)
+        ) {
+            livePreview?.let { activePreview ->
+                val pillGold = Color(0xFFFFD166)
+                val pillViolet = Color(0xFF9B7BFF)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = RetroInk.copy(alpha = 0.94f),
+                    border = BorderStroke(1.2.dp, pillViolet.copy(alpha = 0.78f)),
+                    shadowElevation = 8.dp
+                ) {
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.supporter_live_preview_pill,
+                                activePreview.label,
+                                activePreview.secondsRemaining
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        androidx.compose.material3.Button(
+                            onClick = { previewUpgradeHighlight = activePreview.label },
+                            shape = RoundedCornerShape(50),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = pillViolet,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(
+                                supporterPrice?.let { "$it · ${stringResource(R.string.supporter_live_preview_unlock)}" }
+                                    ?: stringResource(R.string.supporter_live_preview_unlock),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = pillGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = { vm.clearLivePreview() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(
+                                "✕",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (previewUpgradeHighlight != null) {
+        com.retrobit.app.ui.components.SupporterUpgradeDialog(
+            supporterPrice = supporterPrice,
+            featureHighlight = previewUpgradeHighlight,
+            onBuy = { (context as? android.app.Activity)?.let { vm.purchaseSupporter(it) } },
+            onDismiss = { previewUpgradeHighlight = null }
+        )
     }
 
     if (attractVisible && attractEnabled) {
         AttractModeDialog(
             vm = vm,
             isTr = isTr,
-            onDismiss = { interactionTick++ }
+            onDismiss = { interactionTick++ },
+            onOpenGame = { game ->
+                interactionTick++
+                open("libgame/${game.id}")
+            }
         )
     }
 
@@ -400,6 +715,20 @@ private fun StartupGate(error: Boolean, onRetry: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.widthIn(max = 520.dp).padding(horizontal = 32.dp)
         ) {
+            Box(
+                Modifier
+                    .size(72.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer, OrionCookie9),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.SportsEsports,
+                    contentDescription = null,
+                    modifier = Modifier.size(34.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+            Spacer(Modifier.height(16.dp))
             Text(
                 stringResource(R.string.app_name),
                 style = MaterialTheme.typography.headlineMedium,
@@ -457,10 +786,12 @@ private fun ImportStatusPill(progress: ImportProgress?, modifier: Modifier = Mod
     val scanning = progress == null || progress.scanning
     val fraction = progress?.fraction?.takeUnless { scanning }
     Surface(
-        modifier = modifier.widthIn(max = 360.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        tonalElevation = 4.dp
+        modifier = modifier.width(300.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -496,23 +827,34 @@ private fun ImportStatusPill(progress: ImportProgress?, modifier: Modifier = Mod
 
 private val menuRoutes = setOf("favorites", "search", "settings")
 
-/** Long form screens sit on a centred translucent sheet over the dimmed CRT backdrop. */
+internal fun canOpenRouteDuringImport(route: String): Boolean =
+    route.startsWith("settings") || route == "help" || route == "about" ||
+        route == "systems" || route == "arcade"
+
+/** Long form screens sit on an Orion-styled rounded tonal sheet over the calm backdrop. */
 @Composable
 private fun RetroSheet(scanlines: Boolean, content: @Composable () -> Unit) {
+    val retro = LocalRetroTheme.current
+    val sheetShape = RoundedCornerShape(28.dp)
     Box(Modifier.fillMaxSize()) {
-        RetroBackdrop(null, scanlines = scanlines, dim = 0.55f)
+        RetroBackdrop(null, scanlines = scanlines, dim = 0.58f)
         Surface(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .widthIn(max = 880.dp)
                 .fillMaxWidth()
                 .padding(
-                    top = LocalSafeArea.current.calculateTopPadding(),
-                    bottom = LocalSafeArea.current.calculateBottomPadding()
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = LocalSafeArea.current.calculateTopPadding() + 4.dp,
+                    bottom = LocalSafeArea.current.calculateBottomPadding() + 4.dp
                 )
                 .fillMaxHeight(),
-            color = MaterialTheme.colorScheme.background.copy(alpha = 0.9f),
-            contentColor = MaterialTheme.colorScheme.onBackground
+            shape = sheetShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (retro) 0.94f else 0.98f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            shadowElevation = 8.dp
         ) {
             content()
         }
@@ -523,23 +865,66 @@ private fun RetroSheet(scanlines: Boolean, content: @Composable () -> Unit) {
 private fun AttractModeDialog(
     vm: AppViewModel,
     isTr: Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenGame: (LibraryGame) -> Unit
 ) {
     val library by vm.library.collectAsStateWithLifecycle()
     val covers by vm.coverUrls.collectAsStateWithLifecycle()
-    val reducedMotion = LocalReducedMotion.current
-    val games = remember(library) { library.shuffled().take(12) }
-    var index by remember { mutableIntStateOf(0) }
-    val focus = remember { FocusRequester() }
-
-    LaunchedEffect(games) {
-        games.forEach { vm.ensureCover(it) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val constrained = remember(context) { DeviceClass.isConstrained(context) }
+    val reducedMotion = !settings.animates(UiEffect.BACKDROP_MOTION) || constrained
+    val slideFadeMillis = if (settings.animates(UiEffect.BACKDROP_TRANSITION)) 300 else 0
+    // Attract mode is the shop window: only real box art earns a slide, and the library keeps
+    // producing new batches instead of looping the same handful of games forever.
+    val games = remember(library, covers, settings.customCovers) {
+        library.filter { game ->
+            val link = settings.customCovers[game.id]
+                ?: covers["lib:${game.id}"]
+                ?: game.coverUrl
+            !link.isNullOrBlank()
+        }
     }
-    LaunchedEffect(games.size) {
-        if (games.size > 1) {
-            while (true) {
-                delay(6000)
-                index = (index + 1) % games.size
+    var order by remember(games) { mutableStateOf(games.shuffled()) }
+    var index by remember(games) { mutableIntStateOf(0) }
+    val focus = remember { FocusRequester() }
+    val loader = context.imageLoader
+
+    suspend fun prefetch(game: LibraryGame?) {
+        val url = game?.let { covers["lib:${it.id}"] ?: it.coverUrl }
+        if (url.isNullOrBlank()) return
+        withContext(Dispatchers.IO) {
+            withTimeoutOrNull(5_000) {
+                val request = ImageRequest.Builder(context).data(url)
+                if (constrained) request.size(384, 512)
+                runCatching { loader.execute(request.build()) }
+            }
+        }
+    }
+
+    // Warm the incoming cover before the timer fires; loading it cold after the switch shows the
+    // console backdrop first and makes one slide change feel like two separate transitions.
+    LaunchedEffect(order, index) {
+        val upcoming = if (index + 1 < order.size) {
+            order[index + 1]
+        } else {
+            games.shuffled().firstOrNull { it.id != order.lastOrNull()?.id }
+        }
+        prefetch(upcoming)
+    }
+
+    LaunchedEffect(order, index) {
+        if (order.size > 1) {
+            delay(6000)
+            if (index + 1 < order.size) {
+                index += 1
+            } else {
+                var next = games.shuffled()
+                if (next.size > 1 && next.first().id == order.last().id) {
+                    next = next.drop(1) + next.first()
+                }
+                order = next
+                index = 0
             }
         }
     }
@@ -555,15 +940,28 @@ private fun AttractModeDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        com.retrobit.app.ui.screens.BindPhonePadDialog(onDismiss = onDismiss)
         Box(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
                 .focusRequester(focus)
                 .focusable()
-                .onKeyEvent {
-                    onDismiss()
-                    true
+                .onKeyEvent { event ->
+                    val confirm = event.key == Key.DirectionCenter ||
+                        event.key == Key.Enter || event.key == Key.NumPadEnter
+                    when {
+                        // Hold the confirm until release so it is not also read as "any key".
+                        confirm && event.type == KeyEventType.KeyDown -> true
+                        confirm -> {
+                            order.getOrNull(index)?.let(onOpenGame)
+                            true
+                        }
+                        else -> {
+                            onDismiss()
+                            true
+                        }
+                    }
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -571,7 +969,7 @@ private fun AttractModeDialog(
                     onClick = onDismiss
                 )
         ) {
-            val game = games.getOrNull(index % games.size.coerceAtLeast(1))
+            val game = order.getOrNull(index)
             if (game == null) {
                 Text(
                     stringResource(R.string.attract_collection),
@@ -580,7 +978,7 @@ private fun AttractModeDialog(
                     modifier = Modifier.align(Alignment.Center)
                 )
             } else {
-                Crossfade(targetState = game, animationSpec = tween(if (reducedMotion) 0 else 300), label = "attract") { current ->
+                Crossfade(targetState = game, animationSpec = tween(slideFadeMillis), label = "attract") { current ->
                     val console = ConsoleCatalog.get(current.consoleId)
                     // Each slide zooms slowly for its 6 s on screen (Ken Burns).
                     val zoom = remember { Animatable(1f) }
@@ -629,7 +1027,7 @@ private fun AttractModeDialog(
                             )
                         }
                         Text(
-                            stringResource(R.string.app_name).uppercase(),
+                            stringResource(R.string.app_name).uppercase(java.util.Locale.ROOT),
                             style = MaterialTheme.typography.labelLarge,
                             letterSpacing = 6.sp,
                             color = Color.White.copy(alpha = 0.55f),

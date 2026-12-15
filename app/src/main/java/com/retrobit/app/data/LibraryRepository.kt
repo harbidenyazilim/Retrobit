@@ -1,6 +1,7 @@
 package com.retrobit.app.data
 
 import android.content.Context
+import android.util.Log
 import com.retrobit.app.data.db.RetrobitDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,10 @@ import java.io.File
 import java.util.UUID
 
 class LibraryRepository(private val context: Context) {
+
+    private companion object {
+        const val TAG = "LibraryRepository"
+    }
 
     private val db = RetrobitDatabase(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -36,7 +41,19 @@ class LibraryRepository(private val context: Context) {
 
     private val _loadError = MutableStateFlow(false)
     val loadError: StateFlow<Boolean> = _loadError.asStateFlow()
+
+    /** True while an old JSON source is still waiting to be fully moved into the database. */
+    private val _migrationWarning = MutableStateFlow(false)
+    val migrationWarning: StateFlow<Boolean> = _migrationWarning.asStateFlow()
     private val mutationLock = Any()
+    private val identityIndex = HashSet<String>()
+
+    private fun rebuildIdentityIndex(games: List<LibraryGame>) {
+        identityIndex.clear()
+        for (game in games) {
+            identityIndex.addAll(ImportTitle.gameIdentities(game))
+        }
+    }
 
     init {
         // The JSON migration and first DB read used to block Application.onCreate. On a 2 GB
@@ -53,12 +70,22 @@ class LibraryRepository(private val context: Context) {
     private fun load() {
         scope.launch {
             synchronized(mutationLock) {
+                var migrationComplete = true
                 runCatching {
-                    migrateFromJsonIfNeeded()
-                    purgeRetiredMame()
-                    _library.value = reconcileTitles(db.getAllGames())
+                    migrationComplete = migrateFromJsonIfNeeded()
+                    db.remapConsole("gbc", "gb")
+                    val games = reconcileTitles(db.getAllGames())
+                    rebuildIdentityIndex(games)
+                    _library.value = games
                     _favorites.value = db.getAllFavorites()
-                    _loaded.value = true
+                    _migrationWarning.value = !migrationComplete
+                    // A failed migration keeps its source JSON, so retryLoad can still recover
+                    // it. Only block the UI when that also left the library genuinely empty.
+                    if (migrationComplete || games.isNotEmpty()) {
+                        _loaded.value = true
+                    } else {
+                        _loadError.value = true
+                    }
                 }.onFailure {
                     _loadError.value = true
                 }
@@ -66,24 +93,26 @@ class LibraryRepository(private val context: Context) {
         }
     }
 
+    /** Re-runs the legacy JSON transfer; the source file is kept until every row is present. */
+    suspend fun retryMigration(): Boolean = withContext(Dispatchers.IO) {
+        synchronized(mutationLock) {
+            val complete = runCatching { migrateFromJsonIfNeeded() }.getOrElse { false }
+            _migrationWarning.value = !complete
+            if (complete) {
+                runCatching {
+                    val games = reconcileTitles(db.getAllGames())
+                    rebuildIdentityIndex(games)
+                    _library.value = games
+                    _favorites.value = db.getAllFavorites()
+                }
+            }
+            complete
+        }
+    }
+
     private suspend fun <T> mutate(block: () -> T): T {
         loaded.first { it }
         return withContext(Dispatchers.IO) { synchronized(mutationLock, block) }
-    }
-
-    /**
-     * MAME left in 1.16.0. Its rows, favorites, imported romsets and orphaned core go; saves stay.
-     * Idempotent, so a crash halfway simply finishes on the next launch.
-     */
-    private fun purgeRetiredMame() {
-        db.purgeConsole("mame")
-        runCatching {
-            listOfNotNull(context.getExternalFilesDir("roms"), File(context.filesDir, "roms"))
-                .map { File(it, "mame") }
-                .filter { it.exists() }
-                .forEach { it.deleteRecursively() }
-            File(context.filesDir, "cores/mame2003_plus_libretro_android.so").delete()
-        }
     }
 
     /** Repairs numeric names cut by the old track-number rule. */
@@ -101,45 +130,116 @@ class LibraryRepository(private val context: Context) {
         return games.map { game -> updates[game.id]?.let { game.copy(title = it) } ?: game }
     }
 
-    private fun migrateFromJsonIfNeeded() {
-        runCatching {
-            if (libraryFile.exists() && libraryFile.length() > 0) {
-                val legacyGames: List<LibraryGame> = json.decodeFromString(libraryFile.readText())
-                if (legacyGames.isNotEmpty()) {
-                    db.insertGames(legacyGames)
-                }
-                libraryFile.renameTo(File(root, "library.json.bak"))
-            }
+    /** Returns false when an existing legacy file could not be fully transferred and kept. */
+    private fun migrateFromJsonIfNeeded(): Boolean {
+        var complete = true
+        if (libraryFile.exists() && libraryFile.length() > 0L) {
+            complete = migrateLibraryJson() && complete
         }
-        runCatching {
-            if (favoritesFile.exists() && favoritesFile.length() > 0) {
-                val legacyFavs: Set<String> = json.decodeFromString(favoritesFile.readText())
-                if (legacyFavs.isNotEmpty()) {
-                    db.insertFavorites(legacyFavs)
-                }
-                favoritesFile.renameTo(File(root, "favorites.json.bak"))
+        if (favoritesFile.exists() && favoritesFile.length() > 0L) {
+            complete = migrateFavoritesJson() && complete
+        }
+        return complete
+    }
+
+    private fun migrateLibraryJson(): Boolean {
+        val legacy = runCatching { json.decodeFromString<List<LibraryGame>>(libraryFile.readText()) }
+            .getOrElse {
+                Log.w(TAG, "library.json decode failed (${it.javaClass.simpleName}); source kept")
+                return false
             }
+        val transferred = runCatching {
+            if (legacy.isNotEmpty()) db.insertGames(legacy)
+            val ids = db.getAllGames().mapTo(HashSet()) { it.id }
+            check(legacy.all { it.id in ids }) { "library rows missing after transfer" }
+            true
+        }.getOrElse {
+            Log.w(TAG, "library.json transfer failed (${it.javaClass.simpleName}); source kept")
+            false
+        }
+        if (!transferred) return false
+        return archiveMigratedSource(libraryFile, "library.json.bak")
+    }
+
+    private fun migrateFavoritesJson(): Boolean {
+        val legacy = runCatching { json.decodeFromString<Set<String>>(favoritesFile.readText()) }
+            .getOrElse {
+                Log.w(TAG, "favorites.json decode failed (${it.javaClass.simpleName}); source kept")
+                return false
+            }
+        val transferred = runCatching {
+            if (legacy.isNotEmpty()) db.insertFavorites(legacy)
+            check(db.getAllFavorites().containsAll(legacy)) { "favorites missing after transfer" }
+            true
+        }.getOrElse {
+            Log.w(TAG, "favorites.json transfer failed (${it.javaClass.simpleName}); source kept")
+            false
+        }
+        if (!transferred) return false
+        return archiveMigratedSource(favoritesFile, "favorites.json.bak")
+    }
+
+    private fun archiveMigratedSource(source: File, backupName: String): Boolean {
+        val backup = File(root, backupName)
+        runCatching { if (backup.exists()) backup.delete() }
+        if (source.renameTo(backup)) return true
+        return runCatching {
+            source.copyTo(backup, overwrite = true)
+            check(source.delete()) { "source not removable" }
+            true
+        }.getOrElse {
+            Log.w(TAG, "${source.name} could not be archived (${it.javaClass.simpleName}); source kept")
+            false
         }
     }
 
     // region library
 
     suspend fun addLibraryGames(games: List<LibraryGame>): List<LibraryGame> = mutate {
-        val inserted = db.insertGames(ImportTitle.newGames(_library.value, games))
+        if (games.isEmpty()) return@mutate emptyList()
+        val uniqueIncoming = ArrayList<LibraryGame>(games.size)
+        for (game in games) {
+            val keys = ImportTitle.gameIdentities(game)
+            if (ImportTitle.hasDuplicate(keys, identityIndex)) continue
+            identityIndex.addAll(keys)
+            uniqueIncoming += game
+        }
+        val inserted = if (uniqueIncoming.isEmpty()) emptyList() else db.insertGames(uniqueIncoming)
         if (inserted.isNotEmpty()) {
-            _library.update { current -> (inserted + current).sortedByDescending { it.addedAt } }
+            _library.update { current ->
+                val sortedNew = if (inserted.size > 1) inserted.sortedByDescending { it.addedAt } else inserted
+                val newestExisting = current.firstOrNull()?.addedAt ?: Long.MIN_VALUE
+                if (current.isEmpty() || sortedNew.last().addedAt >= newestExisting) {
+                    ArrayList<LibraryGame>(sortedNew.size + current.size).apply {
+                        addAll(sortedNew)
+                        addAll(current)
+                    }
+                } else {
+                    (sortedNew + current).sortedByDescending { it.addedAt }
+                }
+            }
         }
         inserted
     }
 
     suspend fun removeLibraryGame(id: String) = mutate {
         db.deleteGame(id)
-        _library.value = db.getAllGames()
+        val games = db.getAllGames()
+        rebuildIdentityIndex(games)
+        _library.value = games
     }
 
     suspend fun clearLibrary() = mutate {
         db.clearAllGames()
+        identityIndex.clear()
         _library.value = emptyList()
+    }
+
+    /** Returns every filePath and unpackedPath stored in the DB, including hidden legacy consoles. */
+    suspend fun allReferencedPaths(): Set<String> = mutate {
+        db.getAllGames().flatMapTo(HashSet()) { game ->
+            listOfNotNull(game.filePath.takeIf { it.isNotBlank() }, game.unpackedPath?.takeIf { it.isNotBlank() })
+        }
     }
 
     suspend fun markPlayed(id: String) = mutate {

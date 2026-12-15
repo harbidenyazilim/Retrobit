@@ -1,33 +1,72 @@
+/*
+ * Retrobit UI Sound Engine — Orion tactile soundscape blended with Retrobit arcade tones.
+ * Portions derived from Orion Store (https://github.com/RookieEnough/Orion-Store),
+ * Copyright (C) The Orion Store Authors, licensed under GPL-3.0-only.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.retrobit.app.ui.components
 
+import android.app.NotificationManager
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.SoundPool
 import android.os.SystemClock
 import android.view.KeyEvent
+import androidx.annotation.RawRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.retrobit.app.R
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.sin
 
-/** Original, short sine-tone gestures; no samples, music, assets or audio-focus stealing. */
-enum class UiSound(val durationMs: Int, val cooldownMs: Long) {
-    Move(42, 70), Confirm(86, 120), Back(74, 120),
-    Score(130, 100), Collision(55, 85), GameOver(230, 600)
+/**
+ * Tactile Orion soundscape for menus & navigation, blended with crisp synthesized tones
+ * for Retrobit's built-in arcade mini-games.
+ */
+enum class UiSound(
+    val durationMs: Int,
+    val cooldownMs: Long,
+    @RawRes val rawRes: Int = 0,
+    val volume: Float = 0.56f,
+    val replacesClick: Boolean = false
+) {
+    // Orion tactile UI sounds
+    Move(42, 45, R.raw.orion_dial_tick, volume = 0.44f, replacesClick = true),
+    Confirm(86, 95, R.raw.orion_ui_click, volume = 0.58f, replacesClick = true),
+    Back(140, 140, R.raw.orion_dock_swipe, volume = 0.54f),
+    CarouselStep(140, 130, R.raw.orion_carousel_swipe, volume = 0.52f),
+    RowSwipe(110, 115, R.raw.orion_card_row_swipe, volume = 0.44f),
+    TabSwitch(140, 140, R.raw.orion_pill_nav, volume = 0.54f),
+    Search(120, 150, R.raw.orion_search_activate, volume = 0.54f),
+    Favorite(180, 160, R.raw.orion_wishlist_add, volume = 0.60f),
+    ThemeSwitch(220, 160, R.raw.orion_orbit_add, volume = 0.58f),
+    Success(260, 180, R.raw.orion_app_installed, volume = 0.60f),
+    Blocked(180, 160, R.raw.orion_install_blocked, volume = 0.54f),
+    Delete(180, 160, R.raw.orion_apk_delete, volume = 0.56f),
+
+    // Retrobit built-in mini-game arcade synth tones
+    Score(130, 100, rawRes = 0, volume = 0.34f),
+    Collision(55, 85, rawRes = 0, volume = 0.34f),
+    GameOver(230, 600, rawRes = 0, volume = 0.38f)
 }
 
 val LocalUiSounds = staticCompositionLocalOf { UiSounds() }
@@ -38,22 +77,41 @@ class UiSounds internal constructor() {
     private val samples = IntArray(UiSound.entries.size)
     private val loaded = HashSet<Int>()
     private val lastPlayed = LongArray(UiSound.entries.size) { -10_000L }
-    private val recent = LongArray(12) { -10_000L }
+    private val recent = LongArray(16) { -10_000L }
     private var recentIndex = 0
-    private val streams = IntArray(2)
-    private val expires = LongArray(2)
-    private var lastAny = -10_000L
+    private var activeClickStream = 0
+    private var clickSuppressUntil = 0L
     private var enabled = false
     private var gameplayOwners = 0
     private var lastKeyTime = Long.MIN_VALUE
     private var lastKeyCode = -1
+    private var audioManager: AudioManager? = null
+    private var notificationManager: NotificationManager? = null
+    private var isTvDevice = false
 
     internal fun setEnabled(value: Boolean) {
         enabled = value
         if (!value) release()
     }
 
-    /** Suppress menu move/confirm tones while the game supplies meaningful action sounds. */
+    internal fun attachSystemServices(context: Context) {
+        audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val uiMode = context.getSystemService(UiModeManager::class.java)?.currentModeType
+        isTvDevice = uiMode == Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+    /** Respect silent/vibrate/DND on phones; Android TV boxes stay audible unless muted via media volume. */
+    private fun deviceIsQuiet(): Boolean {
+        if (isTvDevice) return false
+        val ringer = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        val filter = notificationManager?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+        return ringer != AudioManager.RINGER_MODE_NORMAL ||
+            (filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN)
+    }
+
+    /** Suppress menu move/confirm tones while a mini-game supplies meaningful action sounds. */
     fun beginGameplay(): () -> Unit {
         gameplayOwners++
         return { gameplayOwners = (gameplayOwners - 1).coerceAtLeast(0) }
@@ -80,51 +138,66 @@ class UiSounds internal constructor() {
     }
 
     fun play(sound: UiSound) {
-        if (!enabled) return
+        if (!enabled || deviceIsQuiet()) return
         val current = pool ?: return
         val sample = samples[sound.ordinal]
-        if (sample !in loaded) return
+        if (sample == 0 || sample !in loaded) return
         val now = SystemClock.uptimeMillis()
-        // At most 12 starts/sec, 2 overlapping voices, and no keyboard-repeat chatter.
-        if (now - lastAny < 40 || now - lastPlayed[sound.ordinal] < sound.cooldownMs ||
+        // Suppress raw click when a richer gesture sound (favorite, theme switch, tab switch) just fired.
+        if (sound == UiSound.Confirm && now < clickSuppressUntil) return
+        if (now - lastPlayed[sound.ordinal] < sound.cooldownMs ||
             now - recent[recentIndex] < 1_000
         ) return
-        var slot = expires.indexOfFirst { it <= now }
-        if (slot < 0) {
-            if (sound != UiSound.GameOver) return
-            slot = if (expires[0] < expires[1]) 0 else 1
-            current.stop(streams[slot])
+        // Non-linear Orion gain curve (vol^1.4) keeps quiet sounds silky and non-fatiguing.
+        val gain = sound.volume.coerceIn(0f, 1f).toDouble().pow(1.4).toFloat().coerceIn(0f, 1f)
+        if (sound.replacesClick) {
+            if (activeClickStream != 0) current.stop(activeClickStream)
+            val stream = current.play(sample, gain, gain, 1, 0, 1f)
+            if (stream == 0) return
+            activeClickStream = stream
+        } else {
+            if (activeClickStream != 0) {
+                current.stop(activeClickStream)
+                activeClickStream = 0
+            }
+            val stream = current.play(sample, gain, gain, 2, 0, 1f)
+            if (stream == 0) return
+            if (sound != UiSound.RowSwipe && sound != UiSound.CarouselStep) {
+                clickSuppressUntil = now + 150L
+            }
         }
-        val stream = current.play(sample, 0.16f, 0.16f, 1, 0, 1f)
-        if (stream == 0) return
-        streams[slot] = stream
-        expires[slot] = now + sound.durationMs + 20
         lastPlayed[sound.ordinal] = now
-        lastAny = now
         recent[recentIndex] = now
         recentIndex = (recentIndex + 1) % recent.size
     }
 
-    internal fun load(files: List<File>): SoundPool? {
+    internal fun createPool(): SoundPool? {
         release()
         if (!enabled) return null
-        val current = SoundPool.Builder().setMaxStreams(2).setAudioAttributes(
+        // Media attributes follow media volume and allow clean capture in screen recordings.
+        val current = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
             AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build()
         ).build()
         pool = current
         current.setOnLoadCompleteListener { source, sample, status ->
             if (source === pool && status == 0) loaded.add(sample)
         }
-        try {
-            files.forEachIndexed { i, file -> samples[i] = current.load(file.absolutePath, 1) }
-        } catch (_: RuntimeException) {
-            release(current)
-            return null
-        }
         return current
+    }
+
+    internal fun loadEntry(expected: SoundPool, context: Context, sound: UiSound, synthFile: File?) {
+        if (pool !== expected) return
+        runCatching {
+            val id = if (sound.rawRes != 0) {
+                expected.load(context, sound.rawRes, 1)
+            } else if (synthFile != null) {
+                expected.load(synthFile.absolutePath, 1)
+            } else 0
+            if (id != 0) samples[sound.ordinal] = id
+        }
     }
 
     internal fun release(expected: SoundPool? = pool) {
@@ -134,8 +207,8 @@ class UiSounds internal constructor() {
         pool = null
         loaded.clear()
         samples.fill(0)
-        streams.fill(0)
-        expires.fill(0)
+        activeClickStream = 0
+        clickSuppressUntil = 0L
     }
 }
 
@@ -143,7 +216,7 @@ class UiSounds internal constructor() {
 fun rememberUiSounds(enabled: Boolean): UiSounds {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val sounds = remember { UiSounds() }
+    val sounds = remember { UiSounds().apply { attachSystemServices(context) } }
     SideEffect { sounds.setEnabled(enabled) }
     DisposableEffect(sounds, lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -162,11 +235,25 @@ fun rememberUiSounds(enabled: Boolean): UiSounds {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var session: SoundPool? = null
             try {
-                // Tiny WAVs are synthesized/cached on IO, never in a frame or key callback.
-                val files = withContext(Dispatchers.IO) {
-                    runCatching { cachedUiSounds(context) }.getOrNull()
+                session = runCatching { sounds.createPool() }.getOrNull()
+                if (session != null) {
+                    val active = session
+                    // Load tap & tick immediately for zero-latency cold start.
+                    val priority = listOf(UiSound.Confirm, UiSound.Move, UiSound.CarouselStep, UiSound.Back)
+                    withContext(Dispatchers.IO) {
+                        priority.forEach { sounds.loadEntry(active, context, it, null) }
+                    }
+                    // Defer remaining WAVs + mini-game synths slightly so first frames stay buttery.
+                    delay(280)
+                    val synthFiles = withContext(Dispatchers.IO) {
+                        runCatching { cachedSynthSounds(context) }.getOrDefault(emptyMap())
+                    }
+                    withContext(Dispatchers.IO) {
+                        UiSound.entries
+                            .filterNot { it in priority }
+                            .forEach { sounds.loadEntry(active, context, it, synthFiles[it]) }
+                    }
                 }
-                if (files != null) session = runCatching { sounds.load(files) }.getOrNull()
                 awaitCancellation()
             } finally {
                 sounds.release(session)
@@ -178,11 +265,9 @@ fun rememberUiSounds(enabled: Boolean): UiSounds {
 
 private val uiSoundCacheLock = Any()
 
-private fun cachedUiSounds(context: Context): List<File> = synchronized(uiSoundCacheLock) {
-    UiSound.entries.map { sound ->
-        // Versioned, bounded cache: six files, under 32 KB total, safe to regenerate if evicted.
-        // Serialize tiny IO writes so a rapid mute/resume cannot expose a half-written WAV.
-        val file = File(context.cacheDir, "ui-tone-v1-${sound.name}.wav")
+private fun cachedSynthSounds(context: Context): Map<UiSound, File> = synchronized(uiSoundCacheLock) {
+    UiSound.entries.filter { it.rawRes == 0 }.associateWith { sound ->
+        val file = File(context.cacheDir, "ui-tone-v2-${sound.name}.wav")
         val bytes = synthesizeUiSound(sound)
         if (!file.isFile || file.length() != bytes.size.toLong()) file.writeBytes(bytes)
         file
@@ -205,12 +290,10 @@ internal fun synthesizeUiSound(sound: UiSound): ByteArray {
         val t = i.toDouble() / rate
         val p = i.toDouble() / (count - 1).coerceAtLeast(1)
         val frequency = when (sound) {
-            UiSound.Move -> 440.0 - 80.0 * p
-            UiSound.Confirm -> if (p < 0.45) 523.25 else 659.25
-            UiSound.Back -> 420.0 - 170.0 * p
             UiSound.Score -> when { p < 0.33 -> 523.25; p < 0.66 -> 659.25; else -> 783.99 }
             UiSound.Collision -> 210.0 - 90.0 * p
             UiSound.GameOver -> 330.0 - 165.0 * p
+            else -> 440.0 - 80.0 * p
         }
         phase += 2 * PI * frequency / rate
         val envelope = minOf(1.0, t / 0.006, (1 - p) / 0.22).coerceAtLeast(0.0)

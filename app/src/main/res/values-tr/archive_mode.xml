@@ -1,0 +1,7 @@
+<resources>
+    <string name="archive_mode_title">Oyunlar nasıl eklensin?</string>
+    <string name="archive_mode_description">Normal içe aktar (Önerilen · En stabil): Oyunların tamamı uygulama depolamasına çıkarılır. İşlem sonrası orijinal ZIP dosyasını sildiğinde Yer Tasarrufu ile aynı alanı kaplar; oyunlar hızlı açılır ve dosya izni kaybolmaz.\n\nYer tasarrufu: Arşiv bağlı kalır; her oyun açılırken geçici olarak çıkarılır. Aktarım sırasında geçici ek alan harcamaz, ancak PS1/PSP oyunları daha geç açılır, kalıcı dosya izni gerekir ve çok dosyalı klasör oyunları atlanır.</string>
+    <string name="crt_game_loading">Yükleniyor, Lütfen bekleyin.</string>
+    <string name="archive_mode_saving">Yer tasarrufu</string>
+    <string name="archive_mode_import">Normal içe aktar</string>
+</resources>

@@ -21,13 +21,15 @@ object EmulatorManager {
 
     private val allConsoles: Set<String> = ConsoleCatalog.consoles.map { it.id }.toSet()
 
+    // PPSSPP is bundled; external preferences apply only when the
+    // user explicitly selects the external player mode.
+    private val lowEndPreference = emptyMap<String, List<String>>()
+
     private val known = listOf(
         KnownEmulator("com.retroarch", "RetroArch", allConsoles),
         KnownEmulator("com.retroarch.aarch64", "RetroArch (AArch64)", allConsoles),
         KnownEmulator("org.ppsspp.ppsspp", "PPSSPP", setOf("psp")),
         KnownEmulator("org.ppsspp.ppssppgold", "PPSSPP Gold", setOf("psp")),
-        KnownEmulator("com.dsemu.drastic", "DraStic", setOf("nds")),
-        KnownEmulator("me.magnum.melonds", "melonDS", setOf("nds")),
         KnownEmulator("org.mupen64plusae.v3.fz", "M64Plus FZ", setOf("n64")),
         KnownEmulator("com.github.stenzek.duckstation", "DuckStation", setOf("ps1")),
         KnownEmulator("com.explusalpha.Snes9x", "Snes9x EX+", setOf("snes")),
@@ -35,12 +37,10 @@ object EmulatorManager {
         KnownEmulator("com.explusalpha.NesEmu", "NES.emu", setOf("nes")),
         KnownEmulator("com.explusalpha.MdEmu", "MD.emu", setOf("genesis")),
         KnownEmulator("com.fastemulator.gba", "My Boy!", setOf("gba")),
-        KnownEmulator("com.fastemulator.gbc", "My OldBoy!", setOf("gb", "gbc")),
+        KnownEmulator("com.fastemulator.gbc", "My OldBoy!", setOf("gb")),
         KnownEmulator("com.johnemulators.johngbac", "John GBA Lite", setOf("gba")),
         KnownEmulator("com.johnemulators.johnnes", "John NES Lite", setOf("nes")),
         KnownEmulator("com.johnemulators.johnsnes", "John SNES Lite", setOf("snes")),
-        KnownEmulator("com.aether.emulator", "AetherSX2", setOf("psp")),
-        KnownEmulator("com.pcsx2.pcsx2", "PCSX2", setOf("ps1")),
         KnownEmulator("com.zzn.inputbridge", "Input Bridge", allConsoles),
         KnownEmulator("com.magicdroidx.tekkenring", "Retro Emulator", allConsoles)
     )
@@ -60,6 +60,13 @@ object EmulatorManager {
     fun supportsConsole(packageName: String, consoleId: String): Boolean =
         known.firstOrNull { it.packageName == packageName }?.consoles?.contains(consoleId) ?: true
 
+    fun lowEndPackages(consoleId: String): List<String> = lowEndPreference[consoleId].orEmpty()
+
+    fun preferredFor(context: Context, consoleId: String): String? {
+        if (!DeviceClass.isConstrained(context)) return null
+        return lowEndPreference[consoleId].orEmpty().firstOrNull { isInstalled(context, it) }
+    }
+
     fun launchFile(
         context: Context,
         file: File,
@@ -69,7 +76,7 @@ object EmulatorManager {
         if (!file.exists() || !file.canRead()) return LaunchResult.MISSING_FILE
         val uri = runCatching {
             FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        }.getOrNull() ?: Uri.fromFile(file)
+        }.getOrNull() ?: return LaunchResult.FAILED
         return launch(context, uri, mimeFor(file.extension), preferredPackage, file.absolutePath)
     }
 
@@ -142,7 +149,6 @@ object EmulatorManager {
         "gb" -> "application/x-gameboy-rom"
         "gbc" -> "application/x-gameboy-color-rom"
         "gba" -> "application/x-gba-rom"
-        "nds" -> "application/x-nintendo-ds-rom"
         "md", "gen", "smd", "32x" -> "application/x-genesis-rom"
         "iso", "cue", "chd", "pbp", "cso" -> "application/x-psx-rom"
         "pce", "sgx" -> "application/x-pc-engine-rom"

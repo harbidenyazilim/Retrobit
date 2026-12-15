@@ -1,0 +1,3454 @@
+diff --git a/libretrodroid/src/main/cpp/CMakeLists.txt b/libretrodroid/src/main/cpp/CMakeLists.txt
+index 5a845df..1741bcd 100644
+--- a/libretrodroid/src/main/cpp/CMakeLists.txt
++++ b/libretrodroid/src/main/cpp/CMakeLists.txt
+@@ -48,8 +48,11 @@ add_library(libretrodroid SHARED
+         audio.h
+         audio.cpp
+         resamplers/resampler.h
+-        resamplers/linearresampler.h
+         resamplers/linearresampler.cpp
++        resamplers/wsolastretcher.h
++        resamplers/wsolastretcher.cpp
++        resamplers/streamresampler.h
++        resamplers/streamresampler.cpp
+         resamplers/sincresampler.h
+         resamplers/sincresampler.cpp
+         fpssync.h
+diff --git a/libretrodroid/src/main/cpp/audio.cpp b/libretrodroid/src/main/cpp/audio.cpp
+index c6e721a..008ae6c 100644
+--- a/libretrodroid/src/main/cpp/audio.cpp
++++ b/libretrodroid/src/main/cpp/audio.cpp
+@@ -18,44 +18,88 @@
+ #include "log.h"
+ 
+ #include "audio.h"
++#include <algorithm>
+ #include <cmath>
+ #include <memory>
+ 
+ namespace libretrodroid {
+ 
+-Audio::Audio(int32_t sampleRate, double refreshRate, bool preferLowLatencyAudio) {
++
++Audio::Audio(int32_t sampleRate, double refreshRate, bool preferLowLatencyAudio, bool constrainedGeolith) {
+     LOGI("Audio initialization has been called with input sample rate %d", sampleRate);
+ 
+     contentRefreshRate = refreshRate;
+     inputSampleRate = sampleRate;
+     audioLatencySettings = findBestLatencySettings(preferLowLatencyAudio);
+-    initializeStream();
++    protectLowWater = constrainedGeolith;
++    if (protectLowWater) {
++        // Two hardware bursts to start. LatencyTuner may raise this on actual hardware xruns.
++        audioLatencySettings->hardwareBufferBursts = 2;
++        audioLatencySettings->steadySecondsBeforeShrink = 15;
++    }
++    baseBufferSamples = std::max<int32_t>(computeAudioBufferSize(), 256);
++    const int32_t fifoCapacitySamples = std::max<int32_t>(baseBufferSamples * 24, 65536);
++    fifoBuffer = std::make_unique<oboe::FifoBuffer>(sizeof(int16_t), fifoCapacitySamples);
++    if (!initializeStream()) streamError->disconnected.store(true);
+ }
+ 
+ bool Audio::initializeStream() {
+-    LOGI("Using low latency stream: %d", audioLatencySettings->useLowLatencyStream);
+-
+-    int32_t audioBufferSize = computeAudioBufferSize();
+-
+     oboe::AudioStreamBuilder builder;
+     builder.setChannelCount(2);
+     builder.setDirection(oboe::Direction::Output);
+     builder.setFormat(oboe::AudioFormat::I16);
+     builder.setDataCallback(this);
+-    builder.setErrorCallback(this);
++    builder.setErrorCallback(streamError);
+ 
+-    if (audioLatencySettings->useLowLatencyStream) {
+-        builder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
+-    } else {
+-        builder.setFramesPerCallback(audioBufferSize / 10);
+-    }
++    builder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
++    builder.setUsage(oboe::Usage::Game);
++    builder.setSharingMode(oboe::SharingMode::Exclusive);
+ 
+-    oboe::Result result = builder.openManagedStream(stream);
++    oboe::Result result = builder.openStream(stream);
++    if (result != oboe::Result::OK) {
++        LOGI("Exclusive audio open failed (%s), retrying shared", oboe::convertToText(result));
++        builder.setSharingMode(oboe::SharingMode::Shared);
++        result = builder.openStream(stream);
++    }
+     if (result == oboe::Result::OK) {
+-        baseConversionFactor = (double) inputSampleRate / stream->getSampleRate();
+-        fifoBuffer = std::make_unique<oboe::FifoBuffer>(2, audioBufferSize);
+-        temporaryAudioBuffer = std::unique_ptr<int16_t[]>(new int16_t[audioBufferSize]);
++        // The tuner constructor sets its own initial size. Apply the profile after that reset.
+         latencyTuner = std::make_unique<oboe::LatencyTuner>(*stream);
++        const int32_t burst = stream->getFramesPerBurst();
++        const int32_t capacity = stream->getBufferCapacityInFrames();
++        if (burst > 0 && capacity > 0) {
++            const int32_t target = std::min(capacity, burst * audioLatencySettings->hardwareBufferBursts);
++            latencyTuner->setMinimumBufferSize(target);
++            const auto sizeResult = stream->setBufferSizeInFrames(target);
++            if (!sizeResult) LOGI("Audio buffer size request (%d frames) failed: %s",
++                                  target, oboe::convertToText(sizeResult.error()));
++        }
++        LOGI("Audio opened: sharingMode=%s performanceMode=%s sampleRate=%d framesPerBurst=%d bufferCapacityInFrames=%d bufferSizeInFrames=%d",
++             oboe::convertToText(stream->getSharingMode()), oboe::convertToText(stream->getPerformanceMode()),
++             stream->getSampleRate(), burst, capacity, stream->getBufferSizeInFrames());
++        baseConversionFactor = (double) inputSampleRate / stream->getSampleRate();
++        nominalBufferSamples = baseBufferSamples;
++        playedFrames = 0;
++        steadyPlaybackFrames = 0;
++        lastRaiseFrame = -1;
++        smoothedFill = -1.0;
++        streamSampleRate = stream->getSampleRate();
++        trimPending = false;
++        maxTempStereoFrames = std::clamp<int32_t>(nominalBufferSamples, 16384, 65536);
++        temporaryAudioBuffer = std::make_unique<int16_t[]>(maxTempStereoFrames * 2);
++        smoothingCoefficient = static_cast<float>(std::exp(-2.0 * M_PI * SMOOTHING_CUTOFF_HZ / inputSampleRate));
++        configureHighPass(inputSampleRate);
++        configureCapacitor(inputSampleRate);
++        keepPitchReady.store(false);
++        streamRateScratchBuffer.reset();
++        wasKeepingPitch = false;
++        ffResamplerPrimed = false;
++        prepareKeepPitch(playbackSpeed.load(), fastForwardAudioMode.load());
++        streamResampler.configure(baseConversionFactor);
++        fadingOut = false;
++        dropoutGain = 0;
++        refilling = true;
++        framesToSubmit = 0.0;
++        errorIntegral = 0.0;
+         return true;
+     } else {
+         LOGE("Failed to create stream. Error: %s", oboe::convertToText(result));
+@@ -66,7 +110,10 @@ bool Audio::initializeStream() {
+ }
+ 
+ std::unique_ptr<Audio::AudioLatencySettings> Audio::findBestLatencySettings(bool preferLowLatencyAudio) {
+-    if (oboe::AudioStreamBuilder::isAAudioRecommended() && preferLowLatencyAudio) {
++    if (!preferLowLatencyAudio) {
++        return std::make_unique<AudioLatencySettings>(CONSTRAINED_LATENCY_SETTINGS);
++    }
++    if (oboe::AudioStreamBuilder::isAAudioRecommended()) {
+         return std::make_unique<AudioLatencySettings>(LOW_LATENCY_SETTINGS);
+     } else {
+         return std::make_unique<AudioLatencySettings>(DEFAULT_LATENCY_SETTINGS);
+@@ -75,7 +122,7 @@ std::unique_ptr<Audio::AudioLatencySettings> Audio::findBestLatencySettings(bool
+ 
+ int32_t Audio::computeAudioBufferSize() {
+     double maxLatency = computeMaximumLatency();
+-    LOGI("Average audio latency set to: %f ms", maxLatency * 0.5);
++    LOGI("Software FIFO target=%.1f ms (input=%d Hz lowWater=%d)", maxLatency * 0.5, inputSampleRate, protectLowWater);
+     double sampleRateDivisor = 500.0 / maxLatency;
+     return roundToEven(inputSampleRate / sampleRateDivisor);
+ }
+@@ -102,23 +149,407 @@ void Audio::write(const int16_t *data, size_t frames) {
+ }
+ 
+ void Audio::setPlaybackSpeed(const double newPlaybackSpeed) {
+-    playbackSpeed = newPlaybackSpeed;
++    prepareKeepPitch(newPlaybackSpeed, fastForwardAudioMode.load());
++    playbackSpeed.store(newPlaybackSpeed);
++}
++
++// FILTER_SMOOTH: the same gentle low-pass mGBA applies with its "Smooth sound" filter at its default strength (a
++// one-pole filter around 5 kHz) plus a 20 Hz high-pass, for cores that play a stepped sound with no filter of their own.
++// FILTER_GAME_BOY / FILTER_GAME_BOY_COLOR: the console's output capacitor (see configureCapacitor).
++void Audio::setAudioFilter(int mode) {
++    if (mode != filterMode.load(std::memory_order_relaxed)) {
++        static const char* names[] = { "off", "smooth", "Game Boy capacitor", "Game Boy Color capacitor" };
++        LOGI("Sound filter %s", names[std::clamp(mode, FILTER_OFF, FILTER_GAME_BOY_COLOR)]);
++    }
++    filterMode.store(mode, std::memory_order_relaxed);
++}
++
++void Audio::applyFilter(int16_t* frames, int32_t count) {
++    switch (filterMode.load(std::memory_order_relaxed)) {
++        case FILTER_SMOOTH:
++            smooth(frames, count);
++            break;
++        case FILTER_GAME_BOY:
++            applyCapacitor(frames, count, dmgCharge);
++            break;
++        case FILTER_GAME_BOY_COLOR:
++            applyCapacitor(frames, count, cgbCharge);
++            break;
++        default:
++            break;
++    }
++}
++
++void Audio::smooth(int16_t* frames, int32_t count) {
++    const float a = smoothingCoefficient;
++    for (int32_t i = 0; i < count; i++) {
++        float left = highPass(highPassLeft, frames[i * 2]);
++        float right = highPass(highPassRight, frames[i * 2 + 1]);
++        smoothedLeft = a * smoothedLeft + (1.0f - a) * left;
++        smoothedRight = a * smoothedRight + (1.0f - a) * right;
++        frames[i * 2] = static_cast<int16_t>(std::clamp(smoothedLeft, -32768.0f, 32767.0f));
++        frames[i * 2 + 1] = static_cast<int16_t>(std::clamp(smoothedRight, -32768.0f, 32767.0f));
++    }
++}
++
++// Part of FILTER_SMOOTH: a 20 Hz high-pass (2nd-order Butterworth) that removes slow level drift and leaves the music.
++void Audio::configureHighPass(int32_t sampleRate) {
++    const double w = 2.0 * M_PI * HIGH_PASS_CUTOFF_HZ / sampleRate;
++    const double cosW = std::cos(w);
++    const double alpha = std::sin(w) / (2.0 * M_SQRT1_2);
++    const double a0 = 1.0 + alpha;
++    highPassB0 = static_cast<float>((1.0 + cosW) / 2.0 / a0);
++    highPassB1 = static_cast<float>(-(1.0 + cosW) / a0);
++    highPassB2 = highPassB0;
++    highPassA1 = static_cast<float>(-2.0 * cosW / a0);
++    highPassA2 = static_cast<float>((1.0 - alpha) / a0);
++    highPassLeft = {};
++    highPassRight = {};
++}
++
++// Every Game Boy has a capacitor on its sound output, and Gambatte leaves it out. Without it each new note makes the
++// sound jump in level: a thump on every beat, heard on headphones as crackle and off-beats. This is a one-pole
++// high-pass at 175 Hz, tuned against a Pizza Boy C recording of Dragon Warrior: Gambatte through it matches that
++// recording within 1 dB from 160 Hz to 8 kHz, with the thumps gone (block-level jumps under 2.5% of the sound).
++// Pan Docs' own Game Boy Color figure (near 700 Hz) thins out the bass notes, and the original Game Boy's (28 Hz)
++// leaves most of the thumps in, so both consoles use this one.
++void Audio::configureCapacitor(int32_t sampleRate) {
++    constexpr double CUTOFF_HZ = 175.0;
++    const float charge = static_cast<float>(std::exp(-2.0 * M_PI * CUTOFF_HZ / sampleRate));
++    dmgCharge = charge;
++    cgbCharge = charge;
++    capacitorLeft = 0.0f;
++    capacitorRight = 0.0f;
++    configureGameBoyTone(sampleRate);
++}
++
++// After the capacitor, the Game Boy sound is shaped to the Pizza Boy C recording of Dragon Warrior the Reddit tester
++// shared, which is the sound to match: a 245 Hz high-pass, a 24 dB dip at 185 Hz (Q 2) and 4.25 dB less treble above
++// 1 kHz (that recording has very little bass). Fitted on the same notes, sample-aligned: 2.3 dB rms from that recording
++// over the bands from 100 Hz to 12.5 kHz (4.9 dB before, 8.3 dB with the capacitor alone). The rest is how loud
++// each emulator plays some notes, not something a filter should copy. Standard (RBJ cookbook) biquads.
++void Audio::configureGameBoyTone(int32_t sampleRate) {
++    auto set = [](ToneStage& stage, double b0, double b1, double b2, double a0, double a1, double a2) {
++        stage = ToneStage();
++        stage.b0 = b0 / a0;
++        stage.b1 = b1 / a0;
++        stage.b2 = b2 / a0;
++        stage.a1 = a1 / a0;
++        stage.a2 = a2 / a0;
++    };
++    {
++        const double w = 2.0 * M_PI * 245.0 / sampleRate, c = std::cos(w), alpha = std::sin(w) / (2.0 * M_SQRT1_2);
++        set(gameBoyTone[0], (1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha);
++    }
++    {
++        const double a = std::pow(10.0, -24.0 / 40.0), w = 2.0 * M_PI * 185.0 / sampleRate, c = std::cos(w);
++        const double alpha = std::sin(w) / (2.0 * 2.0);
++        set(gameBoyTone[1], 1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a);
++    }
++    {
++        const double a = std::pow(10.0, -4.25 / 40.0), w = 2.0 * M_PI * 1000.0 / sampleRate, c = std::cos(w);
++        const double sq = 2.0 * std::sqrt(a) * (std::sin(w) / 2.0 * M_SQRT2);
++        set(gameBoyTone[2],
++            a * ((a + 1.0) + (a - 1.0) * c + sq), -2.0 * a * ((a - 1.0) + (a + 1.0) * c), a * ((a + 1.0) + (a - 1.0) * c - sq),
++            (a + 1.0) - (a - 1.0) * c + sq, 2.0 * ((a - 1.0) - (a + 1.0) * c), (a + 1.0) - (a - 1.0) * c - sq);
++    }
++    // Two all-pass stages at 1.9 kHz (Q 1.3) spread the square waves' harmonics in time without changing the tone. The
++    // bass cut above leaves a sharp spike on every edge of a square wave, heard as a buzzy, crackly sound, and the Reddit
++    // recording is much less spiky: its peaks are 6.1 dB over its average, against 9.4 dB with the stages above on the
++    // same notes and 6.6 dB with these. On other Dragon Warrior passages they take 1.6 to 2.4 dB off the peaks.
++    for (int i = 3; i < 5; i++) {
++        const double w = 2.0 * M_PI * 1900.0 / sampleRate, c = std::cos(w), alpha = std::sin(w) / (2.0 * 1.3);
++        set(gameBoyTone[i], 1.0 - alpha, -2.0 * c, 1.0 + alpha, 1.0 + alpha, -2.0 * c, 1.0 - alpha);
++    }
++    // A 5 kHz low-pass (4th-order Butterworth, two stages). The wave channel builds its sound from 32 flat steps per
++    // cycle, and the emulator plays every step as a sharp jump: a bass line on it (Dragon Warrior's overworld theme)
++    // carries a gritty, zipper-like buzz, about 40 sharp clicks a second, heard as crackle from the moment that music
++    // starts. The console's analogue output rounds those steps off. This takes the clicks to about 9 a second on the
++    // densest bars; chosen by ear on headphones over 8 kHz, a gentler 5 kHz slope, 4 kHz, 3 kHz and none.
++    const double butterworthQ[2] = { 0.5412, 1.3066 };
++    for (int i = 0; i < 2; i++) {
++        const double w = 2.0 * M_PI * 5000.0 / sampleRate, c = std::cos(w), alpha = std::sin(w) / (2.0 * butterworthQ[i]);
++        set(gameBoyTone[5 + i], (1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha);
++    }
++}
++
++double Audio::ToneStage::run(int channel, double x) {
++    const double y = b0 * x + b1 * x1[channel] + b2 * x2[channel] - a1 * y1[channel] - a2 * y2[channel];
++    x2[channel] = x1[channel];
++    x1[channel] = x;
++    y2[channel] = y1[channel];
++    y1[channel] = y;
++    return y;
++}
++
++void Audio::applyCapacitor(int16_t* frames, int32_t count, float charge) {
++    for (int32_t i = 0; i < count; i++) {
++        const float inLeft = frames[i * 2];
++        const float inRight = frames[i * 2 + 1];
++        const float outLeft = inLeft - capacitorLeft;
++        const float outRight = inRight - capacitorRight;
++        capacitorLeft = inLeft - outLeft * charge;
++        capacitorRight = inRight - outRight * charge;
++        double left = outLeft;
++        double right = outRight;
++        for (auto& stage : gameBoyTone) {
++            left = stage.run(0, left);
++            right = stage.run(1, right);
++        }
++        frames[i * 2] = static_cast<int16_t>(std::clamp(left, -32768.0, 32767.0));
++        frames[i * 2 + 1] = static_cast<int16_t>(std::clamp(right, -32768.0, 32767.0));
++    }
++}
++
++float Audio::highPass(BiquadState& state, float x) const {
++    float y = highPassB0 * x + highPassB1 * state.x1 + highPassB2 * state.x2 - highPassA1 * state.y1 - highPassA2 * state.y2;
++    state.x2 = state.x1;
++    state.x1 = x;
++    state.y2 = state.y1;
++    state.y1 = y;
++    return y;
++}
++
++void Audio::setFastForwardAudioMode(int mode) {
++    int clamped = std::clamp<int>(mode, FF_AUDIO_KEEP_PITCH, FF_AUDIO_MUTE);
++    prepareKeepPitch(playbackSpeed.load(), clamped);
++    fastForwardAudioMode.store(clamped);
++}
++
++// Called by the emulation thread before publishing a speed or mode change.
++void Audio::prepareKeepPitch(double speed, int mode) {
++    if (!stream || speed <= 1.0 || mode != FF_AUDIO_KEEP_PITCH || streamRateScratchBuffer) return;
++    wsolaStretcher.configure(stream->getSampleRate());
++    streamRateScratchBuffer = std::make_unique<int16_t[]>(maxTempStereoFrames * 2);
++    keepPitchReady.store(true, std::memory_order_release);
++}
++
++void Audio::renderKeepPitch(int16_t* outputArray, int32_t numFrames, double speed) {
++    // FF_AUDIO_KEEP_PITCH: continuously resample core audio to stream sample rate at
++    // phase-continuous 1.0x pitch across callbacks, then compress time in WSOLA/TDHS.
++    const double step = std::max(baseConversionFactor, 0.05);
++    int32_t availStereoFrames = static_cast<int32_t>(fifoBuffer->getFullFramesAvailable()) / 2;
++    int32_t maxInputForScratch = static_cast<int32_t>(
++        std::floor((maxTempStereoFrames - 4) * step)
++    );
++    int32_t readLimit = std::max<int32_t>(1, std::min(maxTempStereoFrames, maxInputForScratch));
++    int32_t readStereoFrames = std::clamp<int32_t>(availStereoFrames, 0, readLimit);
++    int32_t streamInFrames = 0;
++
++    if (readStereoFrames > 0) {
++        int32_t actualReadSamples = fifoBuffer->read(temporaryAudioBuffer.get(), readStereoFrames * 2);
++        int32_t actualFrames = actualReadSamples / 2;
++        applyFilter(temporaryAudioBuffer.get(), actualFrames);
++        const int16_t* src = temporaryAudioBuffer.get();
++        int16_t* dst = streamRateScratchBuffer.get();
++
++        for (int32_t i = 0; i < actualFrames; ++i) {
++            const float nextL = static_cast<float>(src[i * 2]);
++            const float nextR = static_cast<float>(src[i * 2 + 1]);
++            if (!ffResamplerPrimed) {
++                ffPrevL = nextL;
++                ffPrevR = nextR;
++                ffCurrL = nextL;
++                ffCurrR = nextR;
++                ffResamplePhase = 0.0;
++                ffResamplerPrimed = true;
++            } else {
++                ffPrevL = ffCurrL;
++                ffPrevR = ffCurrR;
++                ffCurrL = nextL;
++                ffCurrR = nextR;
++                ffResamplePhase -= 1.0;
++            }
++
++            while (ffResamplePhase < 1.0 && streamInFrames < maxTempStereoFrames) {
++                const float t = static_cast<float>(std::clamp(ffResamplePhase, 0.0, 1.0));
++                const float outL = ffPrevL + t * (ffCurrL - ffPrevL);
++                const float outR = ffPrevR + t * (ffCurrR - ffPrevR);
++                dst[streamInFrames * 2] = static_cast<int16_t>(
++                    std::clamp<int32_t>(static_cast<int32_t>(std::lrintf(outL)), -32768, 32767)
++                );
++                dst[streamInFrames * 2 + 1] = static_cast<int16_t>(
++                    std::clamp<int32_t>(static_cast<int32_t>(std::lrintf(outR)), -32768, 32767)
++                );
++                streamInFrames++;
++                ffResamplePhase += step;
++            }
++        }
++    }
++
++    wsolaStretcher.process(
++        streamRateScratchBuffer.get(),
++        streamInFrames,
++        outputArray,
++        numFrames,
++        speed
++    );
++}
++
++Audio::~Audio() {
++    if (stream) stream->close();
+ }
+ 
+ oboe::DataCallbackResult Audio::onAudioReady(oboe::AudioStream *oboeStream, void *audioData, int32_t numFrames) {
++    if (numFrames <= 0) return oboe::DataCallbackResult::Continue;
++    auto *outputArray = static_cast<int16_t *>(audioData);
++    const double speed = playbackSpeed.load();
++    const int mode = fastForwardAudioMode.load();
++    if (speed > 1.0 && mode == FF_AUDIO_KEEP_PITCH && keepPitchReady.load(std::memory_order_acquire)) {
++        renderKeepPitch(outputArray, numFrames, speed);
++        wasKeepingPitch = true;
++        latencyTuner->tune();
++        return oboe::DataCallbackResult::Continue;
++    }
++    if (wasKeepingPitch) {
++        if (speed == 1.0 && fifoBuffer->getFullFramesAvailable() < numFrames * baseConversionFactor * 2 &&
++            wsolaStretcher.bufferedOutputFrames() > 0) {
++            const int32_t drained = wsolaStretcher.drainSmoothToNormal(outputArray, numFrames);
++            std::fill_n(outputArray + drained * 2, (numFrames - drained) * 2, int16_t{0});
++            latencyTuner->tune();
++            return oboe::DataCallbackResult::Continue;
++        }
++        wsolaStretcher.reset();
++        ffResamplerPrimed = false;
++        wasKeepingPitch = false;
++        streamResampler.reset();
++        framesToSubmit = 0.0;
++        errorIntegral = 0.0;
++        smoothedFill = -1.0;
++    }
++    if (speed > 1.0 && mode == FF_AUDIO_MUTE) {
++        int32_t remaining = static_cast<int32_t>(fifoBuffer->getFullFramesAvailable()) / 2;
++        while (remaining > 0) {
++            const int32_t chunk = std::min(remaining, maxTempStereoFrames);
++            fifoBuffer->readNow(temporaryAudioBuffer.get(), chunk * 2);
++            remaining -= chunk;
++        }
++        std::fill_n(outputArray, numFrames * 2, int16_t{0});
++        refilling = true;
++        dropoutGain = 0.0f;
++        streamResampler.reset();
++        latencyTuner->tune();
++        return oboe::DataCallbackResult::Continue;
++    }
++    // After running dry the sound stays silent until the buffer is back at its working level, and only then fades
++    // back in. Catching up by playing slower instead lowered the pitch for up to a minute (0.5% after one stall).
++    if (refilling) {
++        if (static_cast<int32_t>(fifoBuffer->getFullFramesAvailable()) < nominalBufferSamples / 2) {
++            std::fill_n(outputArray, numFrames * 2, int16_t{0});
++            lastOutputLeft = 0;
++            lastOutputRight = 0;
++            playedFrames += numFrames;
++            latencyTuner->tune();
++            return oboe::DataCallbackResult::Continue;
++        }
++        refilling = false;
++        errorIntegral = 0.0;
++        smoothedFill = -1.0;
++        framesToSubmit = 0.0;
++    }
++
+     double dynamicBufferFactor = computeDynamicBufferConversionFactor(0.001 * numFrames);
+-    double finalConversionFactor = baseConversionFactor * dynamicBufferFactor * playbackSpeed;
++    double finalConversionFactor = baseConversionFactor * dynamicBufferFactor * speed;
++    // Far more sound than needed (the game catching up after a stall): skip the extra under a short fade, as when
++    // the buffer is made smaller, instead of playing fast, and sharp, for half a minute to use it up.
++    if (!trimPending && !fadingOut && smoothedFill > nominalBufferSamples * OVERFILL_TRIM_RATIO) {
++        trimPending = true;
++    }
+ 
+     // When using low-latency stream, numFrames is very low (~100) and the dynamic buffer scaling doesn't work with rounding.
+     // By keeping track of the "fractional" frames we can keep the error smaller.
+     framesToSubmit += numFrames * finalConversionFactor;
+-    int32_t currentFramesToSubmit = std::round(framesToSubmit);
+-    framesToSubmit -= currentFramesToSubmit;
+-
+-    fifoBuffer->readNow(temporaryAudioBuffer.get(), currentFramesToSubmit * 2);
+-
+-    auto outputArray = reinterpret_cast<int16_t *>(audioData);
+-    resampler.resample(temporaryAudioBuffer.get(), currentFramesToSubmit, outputArray, numFrames);
++    // A sub-frame request can draw entirely from the resampler history. Carry its fraction forward.
++    const double wholeFrames = std::round(framesToSubmit);
++    framesToSubmit -= wholeFrames;
++    int32_t currentFramesToSubmit = static_cast<int32_t>(std::clamp(wholeFrames, 0.0,
++        static_cast<double>(maxTempStereoFrames)));
++
++    // When the game is a moment late (a slow frame, the game starting) the buffer can hold less than this
++    // callback needs. The missing part used to be filled with silence, a sudden drop that clicks. Instead the
++    // sound that is there is played a little slower for this one callback, and the buffer controller catches up
++    // over the next ones. With nothing at all to play, the last sample fades out instead of stopping dead.
++    int32_t availableFrames = static_cast<int32_t>(fifoBuffer->getFullFramesAvailable()) / 2;
++    const int32_t wantedFrames = currentFramesToSubmit;
++    if (currentFramesToSubmit > availableFrames) {
++        currentFramesToSubmit = std::max<int32_t>(availableFrames, 0);
++    }
++    playedFrames += numFrames;
++
++    // Running dry means the buffer could not give this callback what it needed, and what it could give is too
++    // little to stretch over the callback. A callback that only asked for a few frames, and got them, has not run
++    // dry: treating it so cut the sound for an instant every second or so, a regular click (Android asks for a
++    // handful of samples between its 27 ms bursts, about once a second on a Galaxy A50s).
++    const bool ranDry = currentFramesToSubmit < wantedFrames && currentFramesToSubmit < MIN_STRETCH_FRAMES;
++
++    if (ranDry) steadyPlaybackFrames = 0;
++    if (!ranDry && !fadingOut && !trimPending) {
++        fifoBuffer->readNow(temporaryAudioBuffer.get(), currentFramesToSubmit * 2);
++        applyFilter(temporaryAudioBuffer.get(), currentFramesToSubmit);
++        // The exact rate, so the speed stays the same from one callback to the next; a callback that got less than it
++        // asked for is stretched instead (step 0).
++        const double resampleStep = currentFramesToSubmit < wantedFrames ? 0.0 : finalConversionFactor;
++        if (speed > 1.0 && currentFramesToSubmit > 0) {
++            classicResampler.resample(temporaryAudioBuffer.get(), currentFramesToSubmit, outputArray, numFrames);
++            usedClassicResampler = true;
++        } else {
++            if (usedClassicResampler) {
++                streamResampler.reset();
++                usedClassicResampler = false;
++            }
++            streamResampler.resample(temporaryAudioBuffer.get(), currentFramesToSubmit, outputArray, numFrames, resampleStep);
++        }
++        // Back after running dry: fade the sound in rather than starting it at full level.
++        for (int32_t k = 0; k < numFrames && dropoutGain < 1.0f; k++) {
++            dropoutGain = std::min(1.0f, dropoutGain + DROPOUT_FADE_STEP);
++            outputArray[k * 2] = static_cast<int16_t>(outputArray[k * 2] * dropoutGain);
++            outputArray[k * 2 + 1] = static_cast<int16_t>(outputArray[k * 2 + 1] * dropoutGain);
++        }
++        if (nominalBufferSamples > baseBufferSamples) {
++            steadyPlaybackFrames += numFrames;
++            shrinkBufferWhenSteady(oboeStream->getSampleRate());
++        }
++    } else {
++        // Nothing to play (the game fell behind for a moment). The last sound is held and faded out over about
++        // 5 ms, carried across callbacks, and then faded back in once the buffer has refilled. The old fade lasted
++        // one callback, a fraction of a millisecond on a low-latency stream: as sharp as a cut, a click each time.
++        // The same short fade also covers trimming a buffer that was made smaller (see shrinkBufferWhenSteady).
++        if (!fadingOut && dropoutGain > 0.0f) {
++            fadingOut = true;
++            heldLeft = lastOutputLeft;
++            heldRight = lastOutputRight;
++            if (ranDry) {
++                // Only a real dropout grows the buffer: the sound is silent until it has refilled anyway. Growing
++                // it while the sound plays made the buffer controller fill it by playing slower, up to 0.9% flat
++                // for a minute.
++                growBufferAfterUnderrun(oboeStream->getSampleRate());
++                dropoutCount++;
++                LOGI("Sound buffer empty, faded out (%d times this game)", dropoutCount);
++            }
++        }
++        for (int32_t k = 0; k < numFrames; k++) {
++            dropoutGain = std::max(0.0f, dropoutGain - DROPOUT_FADE_STEP);
++            outputArray[k * 2] = static_cast<int16_t>(heldLeft * dropoutGain);
++            outputArray[k * 2 + 1] = static_cast<int16_t>(heldRight * dropoutGain);
++        }
++        if (dropoutGain <= 0.0f) {
++            fadingOut = false;
++            refilling = true;
++            if (trimPending) {
++                trimPending = false;
++                int32_t excessSamples =
++                    static_cast<int32_t>(fifoBuffer->getFullFramesAvailable()) - nominalBufferSamples / 2;
++                while (excessSamples >= 2) {
++                    int32_t chunkFrames = std::min<int32_t>(excessSamples / 2, maxTempStereoFrames);
++                    fifoBuffer->readNow(temporaryAudioBuffer.get(), chunkFrames * 2);
++                    excessSamples -= chunkFrames * 2;
++                }
++            }
++        }
++        streamResampler.reset();
++    }
++    lastOutputLeft = outputArray[(numFrames - 1) * 2];
++    lastOutputRight = outputArray[(numFrames - 1) * 2 + 1];
+ 
+     latencyTuner->tune();
+ 
+@@ -128,44 +559,83 @@ oboe::DataCallbackResult Audio::onAudioReady(oboe::AudioStream *oboeStream, void
+ // To prevent audio buffer overruns or underruns we set up a PI controller. The idea is to run the
+ // audio slower when the buffer is empty and faster when it's full.
+ double Audio::computeDynamicBufferConversionFactor(double dt) {
+-    double framesCapacityInBuffer = fifoBuffer->getBufferCapacityInFrames();
+-    double framesAvailableInBuffer = fifoBuffer->getFullFramesAvailable();
++    const double framesCapacityInBuffer = nominalBufferSamples;
++    const double fill = fifoBuffer->getFullFramesAvailable();
++    const double seconds = dt * 1000.0 / streamSampleRate;
++    if (smoothedFill < 0.0) {
++        smoothedFill = fill;
++    } else {
++        smoothedFill += (fill - smoothedFill) * std::min(1.0, seconds / FILL_SMOOTHING_SECONDS);
++    }
++    double framesAvailableInBuffer = smoothedFill;
+ 
+-    // Error is represented by normalized distance to half buffer utilization. Range [-1.0, 1.0]
+-    double errorMeasure = (framesCapacityInBuffer - 2.0f * framesAvailableInBuffer) / framesCapacityInBuffer;
++    // Clamp both the instantaneous error and integral to avoid windup after a stall.
++    double errorMeasure = std::clamp(
++        (framesCapacityInBuffer - 2.0 * framesAvailableInBuffer) / framesCapacityInBuffer, -1.0, 1.0);
+ 
+-    errorIntegral += errorMeasure * dt;
++    errorIntegral = std::clamp(errorIntegral + errorMeasure * dt, -maxi / ki, maxi / ki);
+ 
+-    // Wikipedia states that human ear resolution is around 3.6 Hz within the octave of 1000–2000 Hz.
+-    // This changes continuously, so we should try to keep it a very low value.
+     double proportionalAdjustment = std::clamp(kp * errorMeasure, -maxp, maxp);
+ 
+-    // Ki is a lot lower, so it's safe if it exceeds the ear threshold. Hopefully convergence will
+-    // be slow enough to be not perceptible. We need to battle test this value.
+     double integralAdjustment = std::clamp(ki * errorIntegral, -maxi, maxi);
+ 
+     double finalAdjustment = proportionalAdjustment + integralAdjustment;
+ 
+     LOGD("Audio speed adjustments (p: %f) (i: %f)", proportionalAdjustment, integralAdjustment);
+ 
+-    return 1.0 - (finalAdjustment);
++    // The two-second average masks brief stalls. At less than two callback periods of
++    // headroom ease consumption immediately (at most 1.5%, normal speed only).
++    if (protectLowWater && playbackSpeed.load() == 1.0) {
++        const double reserve = std::max(1.0, 2.0 * seconds * inputSampleRate);
++        const double deficit = std::clamp((reserve - fill * 0.5) / reserve, 0.0, 1.0);
++        if (deficit > 0.0) return 1.0 - std::max(finalAdjustment, deficit * 0.015);
++    }
++    return 1.0 - finalAdjustment;
++}
++
++// Some phones fall behind for a moment now and then (the system moves the game to a slower core, or is busy), and
++// the buffer runs dry: a crackle. A bigger buffer rides that out, but costs every other phone extra delay. So the
++// buffer starts at its normal size and only grows, by half each time, on a phone where it really runs dry during
++// play. The first seconds are ignored, since the buffer is always still filling while the game starts.
++void Audio::growBufferAfterUnderrun(int32_t streamSampleRate) {
++    if (playedFrames < static_cast<int64_t>(streamSampleRate) * audioLatencySettings->underrunGraceSeconds) return;
++    const int32_t maxSamples = roundToEven(static_cast<int32_t>(baseBufferSamples * audioLatencySettings->maxBufferGrowth));
++    if (nominalBufferSamples >= maxSamples) return;
++    // One stall makes several callbacks in a row come up short: that is one reason to grow, not one per callback
++    // (a single stall used to raise the buffer to its limit at once).
++    if (lastRaiseFrame >= 0 && playedFrames - lastRaiseFrame < static_cast<int64_t>(streamSampleRate)) return;
++    lastRaiseFrame = playedFrames;
++    nominalBufferSamples = std::min(roundToEven(nominalBufferSamples * 3 / 2), maxSamples);
++    LOGI("Sound buffer ran dry, raising it to %d samples (target %.1f ms)", nominalBufferSamples, 250.0 * nominalBufferSamples / inputSampleRate);
++}
++
++// A phone can stutter for a while (just after an app update Android is still optimising the app, or the game is
++// loading) and be fine afterwards. After sustained playback without running dry the buffer steps back towards its normal size,
++// so the extra delay does not last the whole session.
++void Audio::shrinkBufferWhenSteady(int32_t streamSampleRate) {
++    if (steadyPlaybackFrames < static_cast<int64_t>(streamSampleRate) * audioLatencySettings->steadySecondsBeforeShrink) return;
++    nominalBufferSamples = std::max(roundToEven(nominalBufferSamples * 2 / 3), baseBufferSamples);
++    steadyPlaybackFrames = 0;
++    // A normal step from 50% to 75% fill is below the overfill threshold. Let the
++    // rate controller drain it instead of introducing an audible fade on every shrink.
++    errorIntegral = 0.0;
++    LOGI("Sound steady again, lowering the buffer to %d samples (target %.1f ms)", nominalBufferSamples,
++         250.0 * nominalBufferSamples / inputSampleRate);
+ }
+ 
+ int32_t Audio::roundToEven(int32_t x) {
+     return (x / 2) * 2;
+ }
+ 
+-void Audio::onErrorAfterClose(oboe::AudioStream* oldStream, oboe::Result result) {
+-    AudioStreamErrorCallback::onErrorAfterClose(oldStream, result);
+-    LOGI("Stream error in oboe::onErrorAfterClose %s", oboe::convertToText(result));
+-
+-    if (result != oboe::Result::ErrorDisconnected)
++void Audio::recoverDisconnectedStream() {
++    if (!streamError->disconnected.load() || std::chrono::steady_clock::now() < nextOpenAttempt) return;
++    streamError->disconnected.store(false);
++    if (!initializeStream()) {
++        nextOpenAttempt = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
++        streamError->disconnected.store(true);
+         return;
+-
+-    initializeStream();
+-    if (startRequested) {
+-        start();
+     }
++    if (startRequested) start();
+ }
+ 
+ } //namespace libretrodroid
+diff --git a/libretrodroid/src/main/cpp/audio.h b/libretrodroid/src/main/cpp/audio.h
+index b0cb5ed..7eaea53 100644
+--- a/libretrodroid/src/main/cpp/audio.h
++++ b/libretrodroid/src/main/cpp/audio.h
+@@ -18,28 +18,46 @@
+ #ifndef LIBRETRODROID_AUDIO_H
+ #define LIBRETRODROID_AUDIO_H
+ 
+-#include <array>
+-#include <unistd.h>
++#include <memory>
++#include <atomic>
++#include <chrono>
++#include <cstdint>
+ #include <oboe/Oboe.h>
+ #include <oboe/FifoBuffer.h>
+ 
++#include "resamplers/wsolastretcher.h"
+ #include "resamplers/linearresampler.h"
++#include "resamplers/streamresampler.h"
+ 
+ namespace libretrodroid {
+ 
+-class Audio: public oboe::AudioStreamDataCallback, oboe::AudioStreamErrorCallback {
++class Audio: public oboe::AudioStreamDataCallback {
++public:
++    enum FastForwardAudioMode {
++        FF_AUDIO_KEEP_PITCH = 0,
++        FF_AUDIO_CLASSIC = 1,
++        FF_AUDIO_MUTE = 2,
++    };
++
+ private:
+     struct AudioLatencySettings {
+         unsigned bufferSizeInVideoFrames;
+-        bool useLowLatencyStream;
++        int32_t hardwareBufferBursts = 2;
++        double maxBufferGrowth = 2.0;
++        int32_t underrunGraceSeconds = 10;
++        int32_t steadySecondsBeforeShrink = 60;
+     };
+ 
+-    const AudioLatencySettings DEFAULT_LATENCY_SETTINGS { 8, false };
+-    const AudioLatencySettings LOW_LATENCY_SETTINGS { 4, true };
++    const AudioLatencySettings CONSTRAINED_LATENCY_SETTINGS { 9, 3, 2.5, 2, 30 };
++    const AudioLatencySettings DEFAULT_LATENCY_SETTINGS { 8 };
++    const AudioLatencySettings LOW_LATENCY_SETTINGS { 4 };
++
++    // Below this many frames a short buffer is faded out rather than stretched over a whole callback.
++    static constexpr int32_t MIN_STRETCH_FRAMES = 8;
+ 
+ public:
+-    Audio(int32_t sampleRate, double refreshRate, bool preferLowLatencyAudio);
+-    ~Audio() override = default;
++    Audio(int32_t sampleRate, double refreshRate, bool preferLowLatencyAudio, bool constrainedGeolith = false);
++    ~Audio() override;
+ 
+     void start();
+     void stop();
+@@ -50,14 +68,26 @@ public:
+         int32_t numFrames
+     ) override;
+ 
+-    void onErrorAfterClose(oboe::AudioStream *oldStream, oboe::Result result) override;
++    void recoverDisconnectedStream();
+ 
+ public:
+     void write(const int16_t *data, size_t frames);
+     void setPlaybackSpeed(const double newPlaybackSpeed);
++    void setFastForwardAudioMode(int mode);
++    void setAudioFilter(int mode);
++
++    // Sound filters a game can ask for (see setAudioFilter).
++    static constexpr int FILTER_OFF = 0;
++    static constexpr int FILTER_SMOOTH = 1;
++    static constexpr int FILTER_GAME_BOY = 2;
++    static constexpr int FILTER_GAME_BOY_COLOR = 3;
+ 
+ private:
++    void prepareKeepPitch(double speed, int mode);
++    void renderKeepPitch(int16_t* outputArray, int32_t numFrames, double speed);
+     static int32_t roundToEven(int32_t x);
++    void growBufferAfterUnderrun(int32_t streamSampleRate);
++    void shrinkBufferWhenSteady(int32_t streamSampleRate);
+     double computeDynamicBufferConversionFactor(double dt);
+     int32_t computeAudioBufferSize();
+     bool initializeStream();
+@@ -65,19 +95,106 @@ private:
+     double computeMaximumLatency() const;
+ 
+ private:
+-    const double kp = 0.006;
+-    const double ki = 0.00002;
++    const double kp = 0.002;
++    const double ki = 0.000005;
+     const double maxp = 0.003;
+-    const double maxi = 0.02;
+-
+-    LinearResampler resampler;
++    // The slow correction changes the pitch by as much as it changes the speed. At 2% it was heard: Dragon Warrior played
++    // 0.9% flat (a sixth of a semitone) for a minute after the buffer grew. 0.6% still covers the gap between the
++    // display's and the console's frame rates (about 0.5%) and stays under 11 cents.
++    const double maxi = 0.006;
++
++    LinearResampler classicResampler;
++    bool usedClassicResampler = false;
++    StreamResampler streamResampler;
++    int16_t lastOutputLeft = 0;
++    int16_t lastOutputRight = 0;
++
++    // When the buffer runs dry the sound is faded out and back in over a few milliseconds, never cut: a cut is a click.
++    static constexpr float DROPOUT_FADE_STEP = 1.0f / 240.0f;
++    float dropoutGain = 1.0f;
++    bool fadingOut = false;
++    float heldLeft = 0.0f;
++    float heldRight = 0.0f;
++    int32_t dropoutCount = 0;
++    // Silent after a dropout until the buffer is back at half its size (see onAudioReady).
++    bool refilling = false;
++    // The buffer was made smaller: skip the extra sound at the next fade (see shrinkBufferWhenSteady).
++    bool trimPending = false;
++    int64_t lastRaiseFrame = -1;
++    // The buffer level the speed is steered by, averaged over about this long (see computeDynamicBufferConversionFactor).
++    static constexpr double FILL_SMOOTHING_SECONDS = 2.0;
++    double smoothedFill = -1.0;
++    // Above this share of the buffer (1.6 times its target of half) the extra sound is skipped (see onAudioReady).
++    static constexpr double OVERFILL_TRIM_RATIO = 0.8;
++    double streamSampleRate = 48000.0;
++
++    // Optional filter for cores that play their system's raw sound (see setAudioFilter).
++    std::atomic<int> filterMode { FILTER_OFF };
++    float smoothingCoefficient = 0.0f;
++    float smoothedLeft = 0.0f;
++    float smoothedRight = 0.0f;
++    void applyFilter(int16_t* frames, int32_t count);
++    void smooth(int16_t* frames, int32_t count);
++    static constexpr double SMOOTHING_CUTOFF_HZ = 5300.0;
++
++    // Part of FILTER_SMOOTH: a 20 Hz high-pass (see configureHighPass).
++    struct BiquadState {
++        float x1 = 0.0f;
++        float x2 = 0.0f;
++        float y1 = 0.0f;
++        float y2 = 0.0f;
++    };
++    static constexpr double HIGH_PASS_CUTOFF_HZ = 20.0;
++    float highPassB0 = 1.0f;
++    float highPassB1 = 0.0f;
++    float highPassB2 = 0.0f;
++    float highPassA1 = 0.0f;
++    float highPassA2 = 0.0f;
++    BiquadState highPassLeft;
++    BiquadState highPassRight;
++    void configureHighPass(int32_t sampleRate);
++    float highPass(BiquadState& state, float x) const;
++
++    // The Game Boy's output capacitor, as Pan Docs gives it (see configureCapacitor).
++    float dmgCharge = 1.0f;
++    float cgbCharge = 1.0f;
++    float capacitorLeft = 0.0f;
++    float capacitorRight = 0.0f;
++    void configureCapacitor(int32_t sampleRate);
++    void applyCapacitor(int16_t* frames, int32_t count, float charge);
++
++    // The Game Boy tone that follows the capacitor (see configureGameBoyTone): biquads run in double precision.
++    struct ToneStage {
++        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
++        double x1[2] = { 0.0, 0.0 }, x2[2] = { 0.0, 0.0 }, y1[2] = { 0.0, 0.0 }, y2[2] = { 0.0, 0.0 };
++        double run(int channel, double x);
++    };
++    static constexpr int GAME_BOY_TONE_STAGES = 7;
++    ToneStage gameBoyTone[GAME_BOY_TONE_STAGES];
++    void configureGameBoyTone(int32_t sampleRate);
++    WsolaStretcher wsolaStretcher;
++    std::unique_ptr<int16_t[]> streamRateScratchBuffer;
+     std::unique_ptr<oboe::FifoBuffer> fifoBuffer = nullptr;
+     std::unique_ptr<int16_t[]> temporaryAudioBuffer = nullptr;
+-
+-    oboe::ManagedStream stream = nullptr;
++    int32_t nominalBufferSamples = 0;
++    int32_t baseBufferSamples = 0;
++    int64_t playedFrames = 0;
++    int64_t steadyPlaybackFrames = 0;
++    int32_t maxTempStereoFrames = 0;
++
++    struct StreamError : oboe::AudioStreamErrorCallback {
++        std::atomic<bool> disconnected {false};
++        void onErrorAfterClose(oboe::AudioStream *, oboe::Result result) override {
++            disconnected.store(result == oboe::Result::ErrorDisconnected);
++        }
++    };
++    std::shared_ptr<StreamError> streamError = std::make_shared<StreamError>();
++    std::shared_ptr<oboe::AudioStream> stream;
+     std::unique_ptr<oboe::LatencyTuner> latencyTuner = nullptr;
+ 
+     bool startRequested = false;
++    std::chrono::steady_clock::time_point nextOpenAttempt{};
++    bool protectLowWater = false;
+     int32_t inputSampleRate;
+     double contentRefreshRate = 60.0;
+ 
+@@ -85,8 +202,16 @@ private:
+ 
+     double framesToSubmit = 0.0;
+     double errorIntegral = 0.0;
+-
+-    double playbackSpeed = 1.0;
++    bool ffResamplerPrimed = false;
++    float ffPrevL = 0.0f;
++    float ffPrevR = 0.0f;
++    float ffCurrL = 0.0f;
++    float ffCurrR = 0.0f;
++    double ffResamplePhase = 0.0;
++    std::atomic<bool> keepPitchReady { false };
++    bool wasKeepingPitch = false;
++    std::atomic<int> fastForwardAudioMode { FF_AUDIO_CLASSIC };
++    std::atomic<double> playbackSpeed { 1.0 };
+ 
+     std::unique_ptr<AudioLatencySettings> audioLatencySettings;
+ };
+diff --git a/libretrodroid/src/main/cpp/core.cpp b/libretrodroid/src/main/cpp/core.cpp
+index f72d78d..1b22cc7 100644
+--- a/libretrodroid/src/main/cpp/core.cpp
++++ b/libretrodroid/src/main/cpp/core.cpp
+@@ -38,7 +38,8 @@ void* get_symbol(void* handle, const char* symbol) {
+ void Core::open(const std::string& soCorePath) {
+     libHandle = dlopen(soCorePath.c_str(), RTLD_LOCAL | RTLD_LAZY);
+     if (!libHandle) {
+-        LOGE("Cannot dlopen library, closing");
++        const char* error = dlerror();
++        LOGE("Cannot dlopen library %s: %s", soCorePath.c_str(), error ? error : "unknown error");
+         throw std::runtime_error("Cannot dlopen library");
+     }
+     retro_cheat_reset = (void (*)()) get_symbol(libHandle, "retro_cheat_reset");
+diff --git a/libretrodroid/src/main/cpp/environment.cpp b/libretrodroid/src/main/cpp/environment.cpp
+index 941de81..8976a6d 100644
+--- a/libretrodroid/src/main/cpp/environment.cpp
++++ b/libretrodroid/src/main/cpp/environment.cpp
+@@ -17,6 +17,9 @@
+ 
+ #define MODULE_NAME_CORE "Libretro Core"
+ 
++#include <chrono>
++#include <cstdio>
++#include <mutex>
+ #include <utility>
+ #include <vector>
+ #include <string>
+@@ -31,6 +34,9 @@
+ #include "vfs/vfs.h"
+ #include "microphone/microphoneinterface.h"
+ 
++// Map synchronous core load failures to localized frontend messages. Never retain paths or raw logs.
++thread_local int Environment::gameLoadError = 0;
++
+ void Environment::initialize(
+     const std::string &requiredSystemDirectory,
+     const std::string &requiredSavesDirectory,
+@@ -59,6 +65,7 @@ void Environment::deinitialize() {
+     bottomLeftOrigin = false;
+     screenRotation = 0;
+ 
++    timingUpdated = false;
+     gameGeometryUpdated = false;
+     gameGeometryWidth = 0;
+     gameGeometryHeight = 0;
+@@ -146,6 +153,26 @@ bool Environment::environment_handle_set_controller_info(const struct retro_cont
+ }
+ 
+ bool Environment::environment_handle_set_hw_render(struct retro_hw_render_callback* hw_render_callback) {
++    LOGI(
++        "Core asked for hardware rendering: context %d, version %u.%u",
++        hw_render_callback->context_type,
++        hw_render_callback->version_major,
++        hw_render_callback->version_minor
++    );
++
++    // Phones only have OpenGL ES. A core that asks for desktop OpenGL (or Vulkan) must hear "no", as RetroArch on
++    // Android tells it, so it tries OpenGL ES next. Saying yes made SwanStation build desktop shaders that the phone
++    // cannot compile: a black screen with the sound still playing.
++    switch (hw_render_callback->context_type) {
++        case RETRO_HW_CONTEXT_OPENGLES2:
++        case RETRO_HW_CONTEXT_OPENGLES3:
++        case RETRO_HW_CONTEXT_OPENGLES_VERSION:
++            break;
++        default:
++            LOGI("Hardware rendering context %d is not available on Android", hw_render_callback->context_type);
++            return false;
++    }
++
+     useHWAcceleration = true;
+     useDepth = hw_render_callback->depth;
+     useStencil = hw_render_callback->stencil;
+@@ -179,6 +206,25 @@ bool Environment::environment_handle_get_microphone_interface(struct retro_micro
+ }
+ 
+ void Environment::callback_retro_log(enum retro_log_level level, const char *fmt, ...) {
++#if !VERBOSE_LOGGING
++    if (level != RETRO_LOG_ERROR) {
++        return;
++    }
++    static std::mutex logMutex;
++    static std::chrono::steady_clock::time_point window;
++    static unsigned count = 0;
++    {
++        std::lock_guard<std::mutex> lock(logMutex);
++        auto now = std::chrono::steady_clock::now();
++        if (now - window >= std::chrono::seconds(1)) {
++            window = now;
++            count = 0;
++        }
++        if (count >= 20) return;
++        ++count;
++    }
++#endif
++
+     va_list argptr;
+     va_start(argptr, fmt);
+ 
+@@ -187,20 +233,29 @@ void Environment::callback_retro_log(enum retro_log_level level, const char *fmt
+         case RETRO_LOG_DEBUG:
+             __android_log_vprint(ANDROID_LOG_DEBUG, MODULE_NAME_CORE, fmt, argptr);
+             break;
+-#endif
+         case RETRO_LOG_INFO:
+             __android_log_vprint(ANDROID_LOG_INFO, MODULE_NAME_CORE, fmt, argptr);
+             break;
+         case RETRO_LOG_WARN:
+             __android_log_vprint(ANDROID_LOG_WARN, MODULE_NAME_CORE, fmt, argptr);
+             break;
++#endif
+         case RETRO_LOG_ERROR:
+-            __android_log_vprint(ANDROID_LOG_ERROR, MODULE_NAME_CORE, fmt, argptr);
++        {
++            char line[384];
++            std::vsnprintf(line, sizeof(line), fmt, argptr);
++            if (std::strstr(line, "MVS and Universe BIOS only")) gameLoadError = 7101;
++            else if (std::strstr(line, "from BIOS archive") || std::strstr(line, "Failed to load bios at"))
++                gameLoadError = 7102;
++            __android_log_write(ANDROID_LOG_ERROR, MODULE_NAME_CORE, line);
++        }
+             break;
+         default:
+             // Log nothing in here.
+             break;
+     }
++
++    va_end(argptr);
+ }
+ 
+ bool Environment::callback_set_rumble_state(unsigned port, enum retro_rumble_effect effect, uint16_t strength) {
+@@ -303,8 +358,20 @@ bool Environment::handle_callback_environment(unsigned cmd, void *data) {
+             LOGD("Called RETRO_ENVIRONMENT_GET_PERF_INTERFACE");
+             return false;
+ 
+-            // TODO... RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO can also change frame-rate
+-        case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
++        case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
++            auto *avInfo = static_cast<struct retro_system_av_info *>(data);
++            gameGeometryHeight = avInfo->geometry.base_height;
++            gameGeometryWidth = avInfo->geometry.base_width;
++            gameGeometryAspectRatio = avInfo->geometry.aspect_ratio;
++            gameGeometryUpdated = true;
++            if (avInfo->timing.fps > 0 && avInfo->timing.sample_rate > 0) {
++                timingFps = avInfo->timing.fps;
++                timingSampleRate = avInfo->timing.sample_rate;
++                timingUpdated = true;
++            }
++            return true;
++        }
++
+         case RETRO_ENVIRONMENT_SET_GEOMETRY: {
+             struct retro_game_geometry *geometry = static_cast<struct retro_game_geometry *>(data);
+             gameGeometryHeight = geometry->base_height;
+diff --git a/libretrodroid/src/main/cpp/environment.h b/libretrodroid/src/main/cpp/environment.h
+index 9f4a06c..bf78e6d 100644
+--- a/libretrodroid/src/main/cpp/environment.h
++++ b/libretrodroid/src/main/cpp/environment.h
+@@ -42,6 +42,7 @@ public:
+     Environment(Environment const&) = delete;
+     void operator=(Environment const&) = delete;
+ 
++    static thread_local int gameLoadError;
+     static void callback_retro_log(enum retro_log_level level, const char *fmt, ...);
+ 
+     static bool callback_set_rumble_state(
+@@ -99,6 +100,10 @@ public:
+     unsigned int getGameGeometryWidth() const;
+     unsigned int getGameGeometryHeight() const;
+     float getGameGeometryAspectRatio() const;
++    bool isTimingUpdated() const { return timingUpdated; }
++    void clearTimingUpdated() { timingUpdated = false; }
++    double getTimingFps() const { return timingFps; }
++    double getTimingSampleRate() const { return timingSampleRate; }
+     bool isGameGeometryUpdated() const;
+     void clearGameGeometryUpdated();
+ 
+@@ -137,6 +142,9 @@ private:
+     float screenRotation = 0;
+     bool screenRotationUpdated = false;
+ 
++    bool timingUpdated = false;
++    double timingFps = 0;
++    double timingSampleRate = 0;
+     bool gameGeometryUpdated = false;
+     unsigned gameGeometryWidth = 0;
+     unsigned gameGeometryHeight = 0;
+diff --git a/libretrodroid/src/main/cpp/fpssync.cpp b/libretrodroid/src/main/cpp/fpssync.cpp
+index ffbe156..4915401 100644
+--- a/libretrodroid/src/main/cpp/fpssync.cpp
++++ b/libretrodroid/src/main/cpp/fpssync.cpp
+@@ -15,6 +15,7 @@
+  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <algorithm>
+ #include <cmath>
+ #include "fpssync.h"
+ #include "log.h"
+@@ -22,24 +23,77 @@
+ namespace libretrodroid {
+ 
+ unsigned FPSSync::advanceFrames() {
+-    if (useVSync) return 1;
++    if (useVSync) return advanceVSyncFrames();
+ 
+     if (lastFrame == MIN_TIME) {
+         start();
+     }
+ 
+     auto now = std::chrono::steady_clock::now();
+-    auto frames = std::max((now - lastFrame) / sampleInterval, (long long) 1);
++    if (now - lastFrame > RESYNC_AFTER) {
++        // Far behind: a pause or the app in the background, not a stall. Start counting again from now.
++        lastFrame = now;
++    }
++    // Frames that are due but above the catch-up limit stay due (lastFrame only moves by what runs now), so they
++    // are made up over the next steps instead of being dropped with their sound.
++    long long frames = std::clamp<long long>((now - lastFrame) / sampleInterval, 1, MAX_CATCH_UP_FRAMES);
+     lastFrame = lastFrame + sampleInterval * frames;
+ 
+     return frames;
+ }
+ 
++// With vsync the game runs one frame per screen refresh. When the phone misses refreshes (it was busy for a moment),
++// those frames used to be lost, and with them their sound: the audio buffer ran dry and the sound crackled. Now the
++// missed frames are run on the following refreshes instead, up to MAX_CATCH_UP_FRAMES at a time. A long gap (a
++// pause, the app in the background) starts the count again rather than racing to catch up.
++unsigned FPSSync::advanceVSyncFrames() {
++    auto now = std::chrono::steady_clock::now();
++
++    // Some phones (120 Hz screens that switch rate by themselves) tell the app 60 Hz but then draw at 120 Hz: one
++    // frame a refresh ran the game twice as fast, with its sound overflowing. When the refreshes come much faster
++    // than the screen rate the game was started with, the game is timed by the clock instead, as on a 90 or 120 Hz
++    // screen. Coming slower (a busy phone) is handled by the catch-up below, so only too fast switches.
++    if (windowStart == MIN_TIME) {
++        windowStart = now;
++        windowFrames = 0;
++    } else if (++windowFrames >= MEASURE_FRAMES) {
++        double seconds = std::chrono::duration<double>(now - windowStart).count();
++        double measuredRate = seconds > 0 ? windowFrames / seconds : 0;
++        windowStart = now;
++        windowFrames = 0;
++        if (measuredRate > screenRefreshRate * TOO_FAST_RATIO) {
++            LOGI("Screen refreshes at %f Hz, not %f: timing the game by the clock", measuredRate, screenRefreshRate);
++            useVSync = false;
++            lastFrame = MIN_TIME;
++            measuredScreenRate = measuredRate;
++            return 1;
++        }
++    }
++
++    if (nextVSync == MIN_TIME || now - nextVSync > RESYNC_AFTER || nextVSync - now > RESYNC_AFTER) {
++        nextVSync = now + screenInterval;
++        return 1;
++    }
++
++    long long frames = 1;
++    if (now > nextVSync) {
++        frames = std::min<long long>(1 + (now - nextVSync) / screenInterval, MAX_CATCH_UP_FRAMES);
++    }
++    nextVSync = nextVSync + screenInterval * frames;
++    return static_cast<unsigned>(frames);
++}
++
+ FPSSync::FPSSync(double contentRefreshRate, double screenRefreshRate) {
+     this->contentRefreshRate = contentRefreshRate;
+     this->screenRefreshRate = screenRefreshRate;
+-    this->useVSync = std::abs(contentRefreshRate - screenRefreshRate) < FPS_TOLERANCE;
+-    this->sampleInterval = std::chrono::microseconds((long) ((1000000L / contentRefreshRate)));
++    // Game Boy, Game Boy Color and GBA games run at their own 59.73 fps, timed by the clock, not at the screen's rate:
++    // run at a 60 Hz screen's rate they played everything about 0.5% fast and sharp (more on a screen a little over
++    // 60 Hz), a pitch difference heard next to Pizza Boy, which plays them at the console's own pitch. The price is
++    // one frame shown twice every few seconds, which these games hide well. Other systems keep vsync.
++    const bool handheldTiming = std::abs(contentRefreshRate - HANDHELD_REFRESH_RATE) < 0.01;
++    this->useVSync = !handheldTiming && std::abs(contentRefreshRate - screenRefreshRate) < FPS_TOLERANCE;
++    this->sampleInterval = Duration(std::llround(1e9 / contentRefreshRate));
++    this->screenInterval = Duration(std::llround(1e9 / screenRefreshRate));
+     reset();
+ }
+ 
+@@ -50,10 +104,22 @@ void FPSSync::start() {
+ 
+ void FPSSync::reset() {
+     lastFrame = MIN_TIME;
++    nextVSync = MIN_TIME;
++    windowStart = MIN_TIME;
++    windowFrames = 0;
+ }
+ 
++// With vsync the core runs at the screen's rate, not its own: a GBA game (59.73 fps) on a 60 Hz screen makes
++// 0.45% more sound per second than its nominal sample rate. The audio has to expect that, or the buffer drifts and
++// the speed correction has to work against it all the time (it was the other way round, a 0.9% error).
+ double FPSSync::getTimeStretchFactor() {
+-    return useVSync ? contentRefreshRate / screenRefreshRate : 1.0;
++    return useVSync ? screenRefreshRate / contentRefreshRate : 1.0;
++}
++
++double FPSSync::consumeMeasuredScreenRate() {
++    double rate = measuredScreenRate;
++    measuredScreenRate = 0;
++    return rate;
+ }
+ 
+ void FPSSync::wait() {
+diff --git a/libretrodroid/src/main/cpp/fpssync.h b/libretrodroid/src/main/cpp/fpssync.h
+index 324937d..d61b6cd 100644
+--- a/libretrodroid/src/main/cpp/fpssync.h
++++ b/libretrodroid/src/main/cpp/fpssync.h
+@@ -24,7 +24,8 @@
+ namespace libretrodroid {
+ 
+ typedef std::chrono::steady_clock::time_point TimePoint;
+-typedef std::chrono::duration<long, std::micro> Duration;
++// Nanoseconds: in microseconds a 59.73 fps frame was rounded off, running the game (and its pitch) slightly off.
++typedef std::chrono::nanoseconds Duration;
+ 
+ class FPSSync {
+ public:
+@@ -35,18 +36,37 @@ public:
+     unsigned advanceFrames();
+     void wait();
+     double getTimeStretchFactor();
++    // The real screen rate once vsync was found to run too fast (see advanceVSyncFrames), once; 0 otherwise.
++    double consumeMeasuredScreenRate();
++
++    // How many frames one step may run to make up for a stall, in both timing modes.
++    static constexpr unsigned MAX_CATCH_UP_FRAMES = 4;
+ private:
++    // Further behind than this is a pause, not a stall: timing starts again instead of catching up.
++    const Duration RESYNC_AFTER = std::chrono::milliseconds(250);
++    unsigned advanceVSyncFrames();
+ 
+     double screenRefreshRate;
+     double contentRefreshRate;
+     bool useVSync;
+     const double FPS_TOLERANCE = 5;
++    // The frame rate of the Game Boy, Game Boy Color and GBA (4194304 / 70224).
++    static constexpr double HANDHELD_REFRESH_RATE = 59.7275;
+ 
+     const TimePoint MIN_TIME = TimePoint::min();
+     void start();
+ 
+     TimePoint lastFrame = MIN_TIME;
++    TimePoint nextVSync = MIN_TIME;
++
++    // The real refresh rate, measured over MEASURE_FRAMES refreshes in vsync mode (see advanceVSyncFrames).
++    static constexpr unsigned MEASURE_FRAMES = 120;
++    static constexpr double TOO_FAST_RATIO = 1.3;
++    TimePoint windowStart = MIN_TIME;
++    unsigned windowFrames = 0;
++    double measuredScreenRate = 0;
+     Duration sampleInterval;
++    Duration screenInterval;
+ };
+ 
+ }
+diff --git a/libretrodroid/src/main/cpp/input.cpp b/libretrodroid/src/main/cpp/input.cpp
+index f52cec7..3001cec 100644
+--- a/libretrodroid/src/main/cpp/input.cpp
++++ b/libretrodroid/src/main/cpp/input.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include "input.h"
+ 
++#include <chrono>
+ #include <cmath>
+ 
+ #include <android/input.h>
+@@ -29,7 +30,7 @@ namespace libretrodroid {
+ int16_t Input::getInputState(unsigned port, unsigned device, unsigned index, unsigned id) {
+     if (port >= 4 || port < 0) return 0;
+ 
+-    switch (device) {
++    switch (device & RETRO_DEVICE_MASK) {
+         case RETRO_DEVICE_JOYPAD: {
+             switch (id) {
+                 case RETRO_DEVICE_ID_JOYPAD_LEFT: {
+@@ -102,6 +103,9 @@ int16_t Input::getInputState(unsigned port, unsigned device, unsigned index, uns
+             }
+         }
+ 
++        case RETRO_DEVICE_LIGHTGUN:
++            return getLightGunState(port, id);
++
+         case RETRO_DEVICE_POINTER: {
+             // TODO... Here we should hanlde multitouch...
+             if (index > 0) {
+@@ -131,6 +135,68 @@ int16_t Input::getInputState(unsigned port, unsigned device, unsigned index, uns
+     }
+ }
+ 
++/**
++ * A light gun aimed with the touch screen: the finger shows where it points and pulls the trigger. The aim stays
++ * where the last finger was after it lifts, because a light gun game checks what the gun sees on the frames after
++ * the trigger is pulled (the NES Zapper and the Light Phaser wait for the target to flash white). The trigger is
++ * held for at least [LIGHT_GUN_MIN_TRIGGER_MS], so even a quick tap lasts a few frames. The gun's other buttons
++ * are the RetroPad buttons of its port and of port 1 (where the on-screen controls are): A and B for its two side
++ * buttons (the Super Scope's Cursor and Turbo), X to fire off the screen, Start and Select.
++ */
++int16_t Input::getLightGunState(unsigned port, unsigned id) {
++    const float aimX = lightGunAimX.load();
++    const float aimY = lightGunAimY.load();
++    const bool onScreen = aimX >= 0.0F && aimX <= 1.0F && aimY >= 0.0F && aimY <= 1.0F;
++
++    switch (id) {
++        case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X:
++            return onScreen ? (int16_t) (2.0F * (aimX - 0.5F) * MAX_RANGE_MOTION) : 0;
++        case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y:
++            return onScreen ? (int16_t) (2.0F * (aimY - 0.5F) * MAX_RANGE_MOTION) : 0;
++        case RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN:
++            return (int16_t) (onScreen ? 0 : 1);
++        case RETRO_DEVICE_ID_LIGHTGUN_TRIGGER: {
++            if (lightGunTouching.load()) return 1;
++            const int64_t heldFor = nowMillis() - lightGunPressedAtMs.load();
++            return (int16_t) (heldFor >= 0 && heldFor < LIGHT_GUN_MIN_TRIGGER_MS ? 1 : 0);
++        }
++        case RETRO_DEVICE_ID_LIGHTGUN_RELOAD:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_X);
++        case RETRO_DEVICE_ID_LIGHTGUN_AUX_A:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_A);
++        case RETRO_DEVICE_ID_LIGHTGUN_AUX_B:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_B);
++        case RETRO_DEVICE_ID_LIGHTGUN_AUX_C:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_Y);
++        case RETRO_DEVICE_ID_LIGHTGUN_PAUSE:
++        case RETRO_DEVICE_ID_LIGHTGUN_START:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_START);
++        case RETRO_DEVICE_ID_LIGHTGUN_SELECT:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_SELECT);
++        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_UP:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_UP);
++        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_DOWN);
++        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_LEFT);
++        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT:
++            return gunButton(port, RETRO_DEVICE_ID_JOYPAD_RIGHT);
++        default:
++            // RETRO_DEVICE_ID_LIGHTGUN_X / _Y ask how far a mouse-like gun moved: an aimed gun never does.
++            return 0;
++    }
++}
++
++int16_t Input::gunButton(unsigned port, unsigned joypadId) const {
++    return (int16_t) (anyPressed(port, joypadId) || anyPressed(0, joypadId) ? 1 : 0);
++}
++
++int64_t Input::nowMillis() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()
++    ).count();
++}
++
+ int Input::convertAndroidToLibretroKey(int keyCode) const {
+     switch (keyCode) {
+         case AKEYCODE_BUTTON_START:
+@@ -178,16 +244,36 @@ int Input::convertAndroidToLibretroKey(int keyCode) const {
+     }
+ }
+ 
++void Input::beginFrame() {
++    for (auto &pad : pads) {
++        pad.frameTaps = pad.pendingTaps;
++        pad.pendingTaps = 0;
++        pad.pressesSinceFrame = 0;
++    }
++}
++
+ void Input::onKeyEvent(unsigned int port, int action, int keyCode) {
+     int retroKeyCode = convertAndroidToLibretroKey(keyCode);
+-    if (retroKeyCode == UNKNOWN_KEY) {
++    if (port >= std::size(pads) || retroKeyCode == UNKNOWN_KEY || retroKeyCode >= 64) {
+         return;
+     }
+ 
++    auto &pad = pads[port];
++    const uint64_t bit = uint64_t{1} << retroKeyCode;
+     if (action == AKEY_EVENT_ACTION_DOWN) {
+-        pads[port].pressedKeys.insert(retroKeyCode);
++        if (pad.pressedKeys.insert(retroKeyCode).second) {
++            pad.pressesSinceFrame |= bit;
++        }
++    } else if (action == RELEASE_REMOTE_KEY) {
++        if (pad.pressedKeys.erase(retroKeyCode) && (pad.pressesSinceFrame & bit)) {
++            pad.pendingTaps |= bit;
++        }
++        pad.pressesSinceFrame &= ~bit;
+     } else if (action == AKEY_EVENT_ACTION_UP) {
+-        pads[port].pressedKeys.erase(retroKeyCode);
++        pad.pressedKeys.erase(retroKeyCode);
++        pad.pressesSinceFrame &= ~bit;
++        pad.pendingTaps &= ~bit;
++        pad.frameTaps &= ~bit;
+     }
+ }
+ 
+@@ -208,10 +294,23 @@ void Input::onMotionEvent(int port, int motionSource, float xAxis, float yAxis)
+             pads[port].joypadRightYAxis = yAxis;
+             break;
+ 
+-        case Input::MOTION_SOURCE_POINTER:
++        case Input::MOTION_SOURCE_POINTER: {
+             pads[port].pointerScreenXAxis = xAxis;
+             pads[port].pointerScreenYAxis = yAxis;
++
++            // The touch screen also aims the light gun (only the first finger reaches here).
++            const bool touching = xAxis >= 0.0F && xAxis <= 1.0F && yAxis >= 0.0F && yAxis <= 1.0F;
++            if (touching) {
++                lightGunAimX.store(xAxis);
++                lightGunAimY.store(yAxis);
++                if (!lightGunTouching.exchange(true)) {
++                    lightGunPressedAtMs.store(nowMillis());
++                }
++            } else {
++                lightGunTouching.store(false);
++            }
+             break;
++        }
+     }
+ }
+ 
+@@ -221,7 +320,9 @@ bool Input::anyPressed(unsigned int port, unsigned int id, T &... args) const {
+ }
+ 
+ bool Input::anyPressed(unsigned int port, unsigned int id) const {
+-    return pads[port].pressedKeys.count(id) > 0;
++    const auto &pad = pads[port];
++    return pad.pressedKeys.count(id) > 0 ||
++        (id < 64 && (pad.frameTaps & (uint64_t{1} << id)) != 0);
+ }
+ 
+ } //namespace libretrodroid
+diff --git a/libretrodroid/src/main/cpp/input.h b/libretrodroid/src/main/cpp/input.h
+index 9d7c44b..1435acd 100644
+--- a/libretrodroid/src/main/cpp/input.h
++++ b/libretrodroid/src/main/cpp/input.h
+@@ -18,6 +18,7 @@
+ #ifndef LIBRETRODROID_INPUT_H
+ #define LIBRETRODROID_INPUT_H
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <unordered_set>
+ #include <array>
+@@ -29,6 +30,9 @@ class Input {
+ private:
+     struct GamePadState {
+         std::unordered_set<int> pressedKeys;
++        uint64_t pressesSinceFrame = 0;
++        uint64_t pendingTaps = 0;
++        uint64_t frameTaps = 0;
+ 
+         int dpadXAxis = 0;
+         int dpadYAxis = 0;
+@@ -54,10 +58,13 @@ public:
+ 
+     int16_t getInputState(unsigned port, unsigned device, unsigned index, unsigned id);
+ 
++    void beginFrame();
+     void onKeyEvent(unsigned int port, int action, int keyCode);
+     void onMotionEvent(int port, int motionSource, float xAxis, float yAxis);
+ 
+ private:
++    // RetroBit's remote button release. Ordinary Android ACTION_UP also serves as a hard reset.
++    static constexpr int RELEASE_REMOTE_KEY = -1;
+     const int UNKNOWN_KEY = -1;
+ 
+     template<typename ...T>
+@@ -65,6 +72,18 @@ private:
+     bool anyPressed(unsigned int port, unsigned int id) const;
+     int convertAndroidToLibretroKey(int keyCode) const;
+ 
++    int16_t getLightGunState(unsigned port, unsigned id);
++    int16_t gunButton(unsigned port, unsigned joypadId) const;
++    static int64_t nowMillis();
++
++    static constexpr int64_t LIGHT_GUN_MIN_TRIGGER_MS = 100;
++
++    // Set from the UI thread (touches), read on the emulator's thread.
++    std::atomic<float> lightGunAimX { -1.0F };
++    std::atomic<float> lightGunAimY { -1.0F };
++    std::atomic<bool> lightGunTouching { false };
++    std::atomic<int64_t> lightGunPressedAtMs { INT64_MIN / 2 };
++
+     GamePadState pads[4];
+ };
+ 
+diff --git a/libretrodroid/src/main/cpp/libretrodroid.cpp b/libretrodroid/src/main/cpp/libretrodroid.cpp
+index 60640c4..8e96dc2 100644
+--- a/libretrodroid/src/main/cpp/libretrodroid.cpp
++++ b/libretrodroid/src/main/cpp/libretrodroid.cpp
+@@ -19,6 +19,10 @@
+ 
+ #include <EGL/egl.h>
+ 
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#include <memory>
+ #include <string>
+ #include <utility>
+ #include <vector>
+@@ -62,7 +66,8 @@ void LibretroDroid::callback_hw_video_refresh(
+ }
+ 
+ void LibretroDroid::callback_audio_sample(int16_t left, int16_t right) {
+-    LOGE("callback audio sample (left, right) has been called");
++    const int16_t sample[] = {left, right};
++    getInstance().handleAudioCallback(sample, 1);
+ }
+ 
+ size_t LibretroDroid::callback_set_audio_sample_batch(const int16_t *data, size_t frames) {
+@@ -91,7 +96,10 @@ void LibretroDroid::updateAudioSampleRateMultiplier() {
+ // TODO... Do we really need this?
+ void LibretroDroid::resetGlobalVariables() {
+     core = nullptr;
+-    audio = nullptr;
++    {
++        std::lock_guard<std::mutex> audioGuard(audioWriteLock);
++        audio.reset();
++    }
+     video = nullptr;
+     fpsSync = nullptr;
+     input = nullptr;
+@@ -153,20 +161,33 @@ bool LibretroDroid::unserializeState(int8_t *data, size_t size) {
+ JNIEXPORT jboolean JNICALL LibretroDroid::unserializeSRAM(int8_t* data, size_t size) {
+     std::lock_guard<std::mutex> lock(coreLock);
+ 
++    if (!core || data == nullptr || size == 0) {
++        return false;
++    }
++
+     size_t sramSize = core->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+     void *sramState = core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+ 
+-    if (sramState == nullptr) {
+-        LOGE("Cannot load SRAM: nullptr in retro_get_memory_data");
++    if (sramState == nullptr || sramSize == 0) {
++        sramLoadFailedSizeMismatch_ = true;
++        LOGE("Cannot load SRAM: nullptr or 0 size in retro_get_memory_data");
+         return false;
+     }
+ 
+-    if (size > sramSize) {
+-        LOGE("Cannot load SRAM: size mismatch");
++    // mGBA appends a 16-byte RTC footer onto 128KB Flash saves (131088 vs 131072 bytes).
++    size_t copySize = size;
++    if (size == 131088 && sramSize == 131072) {
++        copySize = 131072;
++    }
++
++    if (copySize > sramSize) {
++        LOGE("Cannot load SRAM: size mismatch (%zu > %zu); preserving existing .srm on disk", size, sramSize);
++        sramLoadFailedSizeMismatch_ = true;
+         return false;
+     }
+ 
+-    memcpy(sramState, data, size);
++    sramLoadFailedSizeMismatch_ = false;
++    memcpy(sramState, data, copySize);
+ 
+     return true;
+ }
+@@ -174,11 +195,33 @@ JNIEXPORT jboolean JNICALL LibretroDroid::unserializeSRAM(int8_t* data, size_t s
+ std::pair<int8_t*, size_t> LibretroDroid::serializeSRAM() {
+     std::lock_guard<std::mutex> lock(coreLock);
+ 
++    if (!core || sramLoadFailedSizeMismatch_) return {nullptr, 0};
+     size_t size = core->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+-    auto* data = new int8_t[size];
+-    memcpy(data, (int8_t*) core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), size);
++    const void *source = core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
++    if (!source || size == 0) return {nullptr, 0};
++    auto data = std::make_unique<int8_t[]>(size);
++    memcpy(data.get(), source, size);
++    return {data.release(), size};
++}
+ 
+-    return std::pair(data, size);
++std::pair<std::unique_ptr<int8_t[]>, size_t> LibretroDroid::serializeRTC() {
++    std::lock_guard<std::mutex> lock(coreLock);
++    if (!core || sramLoadFailedSizeMismatch_) return {nullptr, 0};
++    const size_t size = core->retro_get_memory_size(RETRO_MEMORY_RTC);
++    const void* source = core->retro_get_memory_data(RETRO_MEMORY_RTC);
++    if (!source || !size) return {nullptr, 0};
++    auto data = std::make_unique<int8_t[]>(size);
++    memcpy(data.get(), source, size);
++    return {std::move(data), size};
++}
++
++bool LibretroDroid::unserializeRTC(int8_t* data, size_t size) {
++    std::lock_guard<std::mutex> lock(coreLock);
++    if (!core || !data || !size || size != core->retro_get_memory_size(RETRO_MEMORY_RTC)) return false;
++    void* destination = core->retro_get_memory_data(RETRO_MEMORY_RTC);
++    if (!destination) return false;
++    memcpy(destination, data, size);
++    return true;
+ }
+ 
+ void LibretroDroid::onSurfaceChanged(unsigned int width, unsigned int height) {
+@@ -217,6 +260,7 @@ void LibretroDroid::onSurfaceCreated() {
+     );
+ 
+     video = std::unique_ptr<Video>(newVideo);
++    refreshAspectRatio();
+ 
+     if (Environment::getInstance().getHwContextReset() != nullptr) {
+         Environment::getInstance().getHwContextReset()();
+@@ -279,8 +323,11 @@ void LibretroDroid::create(
+     skipDuplicateFrames = duplicateFrames;
+     immersiveModeEnabled = GLESVersion >= 3 && immersiveModeConfig.has_value();
+     this->immersiveModeConfig = immersiveModeConfig.value_or(ImmersiveMode::Config{});
+-    audioEnabled = true;
++    setAudioEnabled(true);
+     frameSpeed = 1;
++    audioFilter = Audio::FILTER_OFF;
++    fastForwardAudioMode = Audio::FF_AUDIO_CLASSIC;
++    aspectRatioOverride = -1.0F;
+ 
+     core = std::make_unique<Core>(soFilePath);
+ 
+@@ -298,6 +345,7 @@ void LibretroDroid::create(
+     core->retro_init();
+ 
+     preferLowLatencyAudio = lowLatencyAudio;
++    constrainedGeolith = !lowLatencyAudio && soFilePath.find("libgeolith_libretro") != std::string::npos;
+ 
+     // HW accelerated cores are only supported on opengles 3.
+     if (Environment::getInstance().isUseHwAcceleration() && openglESVersion < 3) {
+@@ -420,23 +468,29 @@ void LibretroDroid::destroy() {
+     core = nullptr;
+     rumble = nullptr;
+     fpsSync = nullptr;
+-    audio = nullptr;
++    {
++        std::lock_guard<std::mutex> audioGuard(audioWriteLock);
++        audio.reset();
++    }
+ 
+     Environment::getInstance().deinitialize();
+     VFS::getInstance().deinitialize();
+ }
+ 
+ void LibretroDroid::resume() {
++    std::lock_guard<std::mutex> lock(coreLock);
+     LOGD("Performing libretrodroid resume");
+ 
+     input = std::make_unique<Input>();
+ 
++    resetSoundPacingLocked();
+     fpsSync->reset();
+     audio->start();
+     refreshAspectRatio();
+ }
+ 
+ void LibretroDroid::pause() {
++    std::lock_guard<std::mutex> lock(coreLock);
+     LOGD("Performing libretrodroid pause");
+     audio->stop();
+ 
+@@ -446,26 +500,47 @@ void LibretroDroid::pause() {
+ void LibretroDroid::step() {
+     std::lock_guard<std::mutex> lock(coreLock);
+ 
++    if (!core || !fpsSync) return;
++
+     LOGD("Stepping into retro_run()");
+ 
+-    unsigned frames = 1;
+-    if (fpsSync) {
+-        unsigned requestedFrames = fpsSync->advanceFrames();
++    audio->recoverDisconnectedStream();
++    const unsigned frames = fpsSync->advanceFrames();
++    const bool soundPacing = soundPaced && frameSpeed == 1;
++    // A 30 fps run advances two 60 Hz periods. Present the last frame on the intervening refresh.
++    size_t totalRuns = static_cast<size_t>(frames) * frameSpeed;
++    if (soundPacing) {
++        soundAheadFrames = std::max(soundAheadFrames - frames, -MAX_FRAMES_BEHIND);
++        const auto due = std::max(0.0, std::floor((-soundAheadFrames - 0.5) / framesPerRun) + 1);
++        totalRuns = std::min(totalRuns, static_cast<size_t>(due));
++    }
++    for (size_t i = 0; i < totalRuns; i++) {
++        // Fast-forward: only the last frame of the batch is drawn, the others are run and thrown away.
++        skipVideoFrame = (i + 1 < totalRuns);
++        if (input) input->beginFrame();
++        core->retro_run();
+ 
+-        // If the application runs too slow it's better to just skip those frames.
+-        frames = std::min(requestedFrames, 2u);
++        long long runSound = soundFramesProduced.exchange(0, std::memory_order_relaxed);
++        updateSoundPacingLocked(runSound);
++        if (soundPacing) {
++            soundAheadFrames += framesPerRun;
++        }
+     }
+-
+-    for (size_t i = 0; i < frames * frameSpeed; i++)
+-        core->retro_run();
++    skipVideoFrame = false;
+ 
+     if (video && !video->rendersInVideoCallback()) {
+         video->renderFrame();
++    } else if (video && !pictureDrawnThisStep) {
++        // A core drawing with the graphics chip is shown from its frame callback. On a step where it showed nothing
++        // (it did not run, as with a game paced by its sound), the last picture is drawn again: otherwise Android
++        // shows what is left in its other screen buffer, the picture from two runs before, and the game jerks back
++        // and forth (Jet Set Radio looked choppy that way).
++        video->renderFrame(true);
+     }
++    pictureDrawnThisStep = false;
+ 
+-    if (fpsSync) {
+-        fpsSync->wait();
+-    }
++    fpsSync->wait();
++    const double measuredRate = fpsSync->consumeMeasuredScreenRate();
+ 
+     if (rumble && rumbleEnabled) {
+         rumble->fetchFromEnvironment();
+@@ -483,6 +558,18 @@ void LibretroDroid::step() {
+         dirtyVideo = true;
+     }
+ 
++    auto &environment = Environment::getInstance();
++    if (measuredRate > 0 || environment.isTimingUpdated()) {
++        const double fps = environment.isTimingUpdated() ? environment.getTimingFps() : contentFps;
++        const double rate = environment.isTimingUpdated() ? environment.getTimingSampleRate() : contentSampleRate;
++        environment.clearTimingUpdated();
++        if (measuredRate > 0 || fps != contentFps || rate != contentSampleRate) {
++            if (measuredRate > 0) screenRefreshRate = static_cast<float>(measuredRate);
++            buildTimingAndAudioLocked(fps, rate);
++            if (input) audio->start();
++        }
++    }
++
+     if (video && Environment::getInstance().isScreenRotationUpdated()) {
+         Environment::getInstance().clearScreenRotationUpdated();
+ 
+@@ -491,11 +578,14 @@ void LibretroDroid::step() {
+ }
+ 
+ float LibretroDroid::getAspectRatio() {
++    if (aspectRatioOverride > 0.0F) return aspectRatioOverride;
+     float gameAspectRatio = Environment::getInstance().retrieveGameSpecificAspectRatio();
+     return gameAspectRatio > 0 ? gameAspectRatio : defaultAspectRatio;
+ }
+ 
+ void LibretroDroid::refreshAspectRatio() {
++    if (!video) return;
++    video->updateStretch(aspectRatioOverride == 0.0F);
+     video->updateAspectRatio(getAspectRatio());
+ }
+ 
+@@ -507,12 +597,31 @@ bool LibretroDroid::isRumbleEnabled() const {
+     return rumbleEnabled;
+ }
+ 
++void LibretroDroid::setAudioFilter(int filter) {
++    std::lock_guard<std::mutex> lock(coreLock);
++    audioFilter = filter;
++    if (audio) audio->setAudioFilter(filter);
++}
++
++void LibretroDroid::setFastForwardAudioMode(int mode) {
++    std::lock_guard<std::mutex> lock(coreLock);
++    fastForwardAudioMode = mode;
++    if (audio) audio->setFastForwardAudioMode(mode);
++}
++
++void LibretroDroid::setAspectRatioOverride(float ratio) {
++    aspectRatioOverride = ratio;
++    refreshAspectRatio();
++}
++
+ void LibretroDroid::setFrameSpeed(unsigned int speed) {
+-    frameSpeed = speed;
++    std::lock_guard<std::mutex> lock(coreLock);
++    frameSpeed = std::max(1u, speed);
+     updateAudioSampleRateMultiplier();
+ }
+ 
+ void LibretroDroid::setAudioEnabled(bool enabled) {
++    std::lock_guard<std::mutex> lock(audioWriteLock);
+     audioEnabled = enabled;
+ }
+ 
+@@ -529,16 +638,20 @@ void LibretroDroid::handleVideoRefresh(
+     unsigned int height,
+     size_t pitch
+ ) {
+-    if (video) {
++    if (video && !skipVideoFrame) {
+         video->onNewFrame(data, width, height, pitch);
+ 
+         if (video->rendersInVideoCallback()) {
+-            video->renderFrame();
++            video->renderFrame(true);
++            pictureDrawnThisStep = true;
+         }
+     }
+ }
+ 
+ size_t LibretroDroid::handleAudioCallback(const int16_t *data, size_t frames) {
++    if (!data || frames == 0) return 0;
++    soundFramesProduced.fetch_add(frames, std::memory_order_relaxed);
++    std::lock_guard<std::mutex> lock(audioWriteLock);
+     if (audio && audioEnabled) {
+         audio->write(data, frames);
+     }
+@@ -573,12 +686,18 @@ void LibretroDroid::reset() {
+ std::pair<int8_t*, size_t> LibretroDroid::serializeState() {
+     std::lock_guard<std::mutex> lock(coreLock);
+ 
++    if (!core) return {nullptr, 0};
+     size_t size = core->retro_serialize_size();
+-    auto data = new int8_t[size];
+-
+-    core->retro_serialize(data, size);
++    // Queued JNI exceptions escape GLRetroView; empty snapshots are rejected by callers.
++    if (size == 0) {
++        return {nullptr, 0};
++    }
++    auto data = std::make_unique<int8_t[]>(size);
++    if (!core->retro_serialize(data.get(), size)) {
++        return {nullptr, 0};
++    }
+ 
+-    return std::pair(data, size);
++    return std::pair(data.release(), size);
+ }
+ 
+ void LibretroDroid::resetCheat() {
+@@ -601,22 +720,75 @@ void LibretroDroid::clearRequiresVideoRefresh() {
+     dirtyVideo = false;
+ }
+ 
+-void LibretroDroid::afterGameLoad() {
+-    struct retro_system_av_info system_av_info {};
+-    core->retro_get_system_av_info(&system_av_info);
++void LibretroDroid::buildTimingAndAudioLocked(double fps, double sampleRate) {
++    contentFps = fps;
++    contentSampleRate = sampleRate;
++    soundFramesProduced.store(0, std::memory_order_relaxed);
++    soundPaced = false;
++    framesPerRun = 1;
++    resetSoundPacingLocked();
+ 
+-    fpsSync = std::make_unique<FPSSync>(system_av_info.timing.fps, screenRefreshRate);
++    fpsSync = std::make_unique<FPSSync>(fps, screenRefreshRate);
+ 
+-    double inputSampleRate = system_av_info.timing.sample_rate * fpsSync->getTimeStretchFactor();
++    double inputSampleRate = sampleRate * fpsSync->getTimeStretchFactor();
+ 
++    std::lock_guard<std::mutex> audioGuard(audioWriteLock);
++    audio.reset();
+     audio = std::make_unique<Audio>(
+         (int32_t) std::lround(inputSampleRate),
+-        system_av_info.timing.fps,
+-        preferLowLatencyAudio
++        fps,
++        preferLowLatencyAudio, constrainedGeolith
+     );
+ 
++    LOGI("Initial sound filter=%d, pacing=frames until measured", audioFilter);
++    audio->setAudioFilter(audioFilter);
++    audio->setFastForwardAudioMode(fastForwardAudioMode);
+     updateAudioSampleRateMultiplier();
++}
++
++// Arcadune runs a game one frame (retro_run) per frame of the console's rate, which is right for nearly every core.
++// Flycast's retro_run instead runs until the game draws its next picture: a game drawing at 30 fps, like Jet Set
++// Radio, moves two frames ahead on each run and played twice as fast, its sound overflowing. RetroArch hides this
++// by blocking on a full sound buffer. Here each run's sound is measured: when runs make clearly more sound than one
++// frame's worth (over a window of PACE_WINDOW_RUNS runs), the game is paced by its sound instead: it only runs as
++// often as the frames a run covers allow (see step). Normal games make one frame of sound a run and are never paced.
++void LibretroDroid::updateSoundPacingLocked(long long runSound) {
++    if (contentFps <= 0 || contentSampleRate <= 0) return;
++    paceWindowRuns++;
++    paceWindowSound += runSound;
++    if (paceWindowRuns < PACE_WINDOW_RUNS) return;
++
++    double expected = paceWindowRuns * contentSampleRate / contentFps;
++    double ratio = expected > 0 ? paceWindowSound / expected : 1.0;
++    paceWindowRuns = 0;
++    paceWindowSound = 0;
++
++    // The sound of single runs arrives unevenly (Flycast makes it on its own thread), so the window's average is
++    // used, and a value close to a whole number of frames (a game locked to 30 or 20 fps) is taken as exactly that:
++    // the game then runs on a fixed rhythm of refreshes. The sound's small remaining drift is absorbed by the audio.
++    double nearest = std::round(ratio);
++    framesPerRun = std::abs(ratio - nearest) < WHOLE_FRAMES_TOLERANCE ? nearest : ratio;
++
++    bool paced = soundPaced ? ratio > SOUND_PACED_BELOW : ratio > SOUND_PACED_ABOVE;
++    if (paced != soundPaced) {
++        LOGI("Each run makes %.2f frames of sound: %s", ratio, paced ? "pacing the game by its sound" : "timing by frames");
++        soundPaced = paced;
++        soundAheadFrames = 0;
++    }
++}
++
++void LibretroDroid::resetSoundPacingLocked() {
++    paceWindowRuns = 0;
++    paceWindowSound = 0;
++    soundAheadFrames = 0;
++}
++
++void LibretroDroid::afterGameLoad() {
++    struct retro_system_av_info system_av_info {};
++    core->retro_get_system_av_info(&system_av_info);
+ 
++    sramLoadFailedSizeMismatch_ = false;
++    buildTimingAndAudioLocked(system_av_info.timing.fps, system_av_info.timing.sample_rate);
+     defaultAspectRatio = findDefaultAspectRatio(system_av_info);
+ }
+ 
+diff --git a/libretrodroid/src/main/cpp/libretrodroid.h b/libretrodroid/src/main/cpp/libretrodroid.h
+index b507aee..90b351d 100644
+--- a/libretrodroid/src/main/cpp/libretrodroid.h
++++ b/libretrodroid/src/main/cpp/libretrodroid.h
+@@ -19,6 +19,7 @@
+ #define LIBRETRODROID_LIBRETRODROID_H
+ 
+ #include <jni.h>
++#include <atomic>
+ 
+ #include <EGL/egl.h>
+ 
+@@ -71,6 +72,8 @@ public:
+     bool unserializeState(int8_t *data, size_t size);
+ 
+     std::pair<int8_t *, size_t> serializeSRAM();
++    std::pair<std::unique_ptr<int8_t[]>, size_t> serializeRTC();
++    bool unserializeRTC(int8_t* data, size_t size);
+     jboolean unserializeSRAM(int8_t *data, size_t size);
+ 
+     void onSurfaceCreated();
+@@ -128,6 +131,9 @@ public:
+ 
+     void setFrameSpeed(unsigned int speed);
+ 
++    void setAudioFilter(int filter);
++    void setFastForwardAudioMode(int mode);
++    void setAspectRatioOverride(float ratio);
+     void setAudioEnabled(bool enabled);
+ 
+     void setShaderConfig(ShaderManager::Config shaderConfig);
+@@ -156,9 +162,13 @@ protected:
+     static void callback_retro_set_input_poll();
+ 
+ private:
++    int audioFilter = Audio::FILTER_OFF;
++    int fastForwardAudioMode = Audio::FF_AUDIO_CLASSIC;
++    float aspectRatioOverride = -1.0F;
+     unsigned int frameSpeed = 1;
+     bool audioEnabled = true;
+     bool preferLowLatencyAudio = false;
++    bool constrainedGeolith = false;
+     bool rumbleEnabled = false;
+ 
+     ShaderManager::Config fragmentShaderConfig = ShaderManager::Config {
+@@ -168,6 +178,29 @@ private:
+     Rect viewportRect = Rect(0.0F, 0.0F, 1.0F, 1.0F);
+     unsigned int viewportAlignment = V_ALIGN_CENTER;
+     float screenRefreshRate = 60.0;
++    double contentFps = 0;
++    double contentSampleRate = 0;
++
++    // Pacing by sound (see updateSoundPacingLocked).
++    std::atomic<long long> soundFramesProduced { 0 };
++    bool soundPaced = false;
++    long long paceWindowRuns = 0;
++    long long paceWindowSound = 0;
++    // How far the game is ahead of the frames due, in frames, and how many frames one run covers.
++    double soundAheadFrames = 0;
++    double framesPerRun = 1;
++    // Whether the core showed a picture from its frame callback during this step (see step).
++    bool pictureDrawnThisStep = false;
++    static constexpr long long PACE_WINDOW_RUNS = 60;
++    static constexpr double SOUND_PACED_ABOVE = 1.3;
++    static constexpr double SOUND_PACED_BELOW = 1.15;
++    static constexpr double WHOLE_FRAMES_TOLERANCE = 0.15;
++    static constexpr double MAX_FRAMES_BEHIND = 6;
++    void updateSoundPacingLocked(long long runSound);
++    void resetSoundPacingLocked();
++    bool skipVideoFrame = false;
++    bool sramLoadFailedSizeMismatch_ = false;
++    void buildTimingAndAudioLocked(double fps, double sampleRate);
+     int openglESVersion = 2;
+     bool skipDuplicateFrames = false;
+     bool immersiveModeEnabled = false;
+@@ -177,6 +210,7 @@ private:
+     bool dirtyVideo = false;
+ 
+     std::mutex coreLock;
++    std::mutex audioWriteLock;
+ 
+     std::unique_ptr<Core> core;
+     std::unique_ptr<Audio> audio;
+diff --git a/libretrodroid/src/main/cpp/libretrodroidjni.cpp b/libretrodroid/src/main/cpp/libretrodroidjni.cpp
+index 2ec15cf..66beabd 100644
+--- a/libretrodroid/src/main/cpp/libretrodroidjni.cpp
++++ b/libretrodroid/src/main/cpp/libretrodroidjni.cpp
+@@ -197,9 +197,11 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
+ ) {
+     try {
+         auto [data, size] = LibretroDroid::getInstance().serializeState();
++        std::unique_ptr<int8_t[]> buffer(data);
+ 
+         jbyteArray result = env->NewByteArray(size);
+-        env->SetByteArrayRegion(result, 0, size, data);
++        if (result == nullptr) return nullptr;
++        if (size > 0) env->SetByteArrayRegion(result, 0, size, buffer.get());
+ 
+         return result;
+ 
+@@ -245,13 +247,16 @@ JNIEXPORT jboolean JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_unseri
+     jbyteArray sram
+ ) {
+     try {
++        if (sram == nullptr) return JNI_FALSE;
+         jboolean isCopy = JNI_FALSE;
+         jbyte* data = env->GetByteArrayElements(sram, &isCopy);
++        if (!data) return JNI_FALSE;
+         jsize size = env->GetArrayLength(sram);
+ 
+-        LibretroDroid::getInstance().unserializeSRAM(data, size);
++        const jboolean loaded = LibretroDroid::getInstance().unserializeSRAM(data, size);
+ 
+         env->ReleaseByteArrayElements(sram, data, JNI_ABORT);
++        return loaded;
+ 
+     } catch (std::exception &exception) {
+         LOGE("Error in unserializeSRAM: %s", exception.what());
+@@ -259,7 +264,6 @@ JNIEXPORT jboolean JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_unseri
+         return JNI_FALSE;
+     }
+ 
+-    return JNI_TRUE;
+ }
+ 
+ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_serializeSRAM(
+@@ -268,9 +272,11 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
+ ) {
+     try {
+         auto [data, size] = LibretroDroid::getInstance().serializeSRAM();
++        std::unique_ptr<int8_t[]> buffer(data);
+ 
+         jbyteArray result = env->NewByteArray(size);
+-        env->SetByteArrayRegion(result, 0, size, (jbyte *) data);
++        if (result == nullptr) return nullptr;
++        if (buffer && size > 0) env->SetByteArrayRegion(result, 0, size, buffer.get());
+ 
+         return result;
+ 
+@@ -282,6 +288,56 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
+     return nullptr;
+ }
+ 
++JNIEXPORT jboolean JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_unserializeRTC(
++    JNIEnv* env,
++    jclass obj,
++    jbyteArray rtc
++) {
++    try {
++        if (rtc == nullptr) return JNI_FALSE;
++        jboolean isCopy = JNI_FALSE;
++        jbyte* data = env->GetByteArrayElements(rtc, &isCopy);
++        if (!data) return JNI_FALSE;
++        jsize size = env->GetArrayLength(rtc);
++
++        const jboolean loaded = LibretroDroid::getInstance().unserializeRTC(data, size);
++
++        env->ReleaseByteArrayElements(rtc, data, JNI_ABORT);
++        return loaded;
++
++    } catch (std::exception &exception) {
++        LOGE("Error in unserializeRTC: %s", exception.what());
++        JavaUtils::throwRetroException(env, ERROR_SERIALIZATION);
++        return JNI_FALSE;
++    }
++
++}
++
++JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_serializeRTC(
++    JNIEnv* env,
++    jclass obj
++) {
++    try {
++        auto [buffer, size] = LibretroDroid::getInstance().serializeRTC();
++        if (size > INT32_MAX) {
++            JavaUtils::throwRetroException(env, ERROR_SERIALIZATION);
++            return nullptr;
++        }
++
++        jbyteArray result = env->NewByteArray(size);
++        if (result == nullptr) return nullptr;
++        if (buffer && size > 0) env->SetByteArrayRegion(result, 0, size, buffer.get());
++
++        return result;
++
++    } catch (std::exception &exception) {
++        LOGE("Error in serializeRTC: %s", exception.what());
++        JavaUtils::throwRetroException(env, ERROR_SERIALIZATION);
++    }
++
++    return nullptr;
++}
++
+ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_reset(
+     JNIEnv* env,
+     jclass obj
+@@ -424,10 +480,11 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_loadGameFr
+     auto gamePath = JniString(env, gameFilePath);
+ 
+     try {
++        Environment::gameLoadError = 0;
+         LibretroDroid::getInstance().loadGameFromPath(gamePath.stdString());
+     } catch (std::exception &exception) {
+         LOGE("Error in loadGameFromPath: %s", exception.what());
+-        JavaUtils::throwRetroException(env, ERROR_LOAD_GAME);
++        JavaUtils::throwRetroException(env, Environment::gameLoadError ? Environment::gameLoadError : ERROR_LOAD_GAME);
+     }
+ }
+ 
+@@ -445,10 +502,11 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_loadGameFr
+             size,
+             reinterpret_cast<int8_t*>(data)
+         );
++        Environment::gameLoadError = 0;
+         LibretroDroid::getInstance().loadGameFromBytes(data, size);
+     } catch (std::exception &exception) {
+         LOGE("Error in loadGameFromBytes: %s", exception.what());
+-        JavaUtils::throwRetroException(env, ERROR_LOAD_GAME);
++        JavaUtils::throwRetroException(env, Environment::gameLoadError ? Environment::gameLoadError : ERROR_LOAD_GAME);
+     }
+ }
+ 
+@@ -482,10 +540,11 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_loadGameFr
+             virtualFiles.emplace_back(VFSFile(virtualFileName.stdString(), fileDescriptor));
+         });
+ 
++        Environment::gameLoadError = 0;
+         LibretroDroid::getInstance().loadGameFromVirtualFiles(std::move(virtualFiles));
+     } catch (std::exception &exception) {
+         LOGE("Error in loadGameFromDescriptors: %s", exception.what());
+-        JavaUtils::throwRetroException(env, ERROR_LOAD_GAME);
++        JavaUtils::throwRetroException(env, Environment::gameLoadError ? Environment::gameLoadError : ERROR_LOAD_GAME);
+     }
+ }
+ 
+@@ -556,6 +615,30 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setRumbleE
+     LibretroDroid::getInstance().setRumbleEnabled(enabled);
+ }
+ 
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setAudioFilter(
++        JNIEnv* env,
++        jclass obj,
++        jint mode
++) {
++    LibretroDroid::getInstance().setAudioFilter(mode);
++}
++
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setFastForwardAudioMode(
++    JNIEnv* env,
++    jclass obj,
++    jint mode
++) {
++    LibretroDroid::getInstance().setFastForwardAudioMode(mode);
++}
++
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setAspectRatioOverride(
++        JNIEnv* env,
++        jclass obj,
++        jfloat ratio
++) {
++    LibretroDroid::getInstance().setAspectRatioOverride(ratio);
++}
++
+ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setFrameSpeed(
+     JNIEnv* env,
+     jclass obj,
+diff --git a/libretrodroid/src/main/cpp/libretrodroidjni.h b/libretrodroid/src/main/cpp/libretrodroidjni.h
+index 02ab0fc..8062c8e 100644
+--- a/libretrodroid/src/main/cpp/libretrodroidjni.h
++++ b/libretrodroid/src/main/cpp/libretrodroidjni.h
+@@ -48,6 +48,11 @@ JNIEXPORT jint JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_availableD
+ JNIEXPORT jint JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_currentDisk(JNIEnv* env, jclass obj);
+ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_changeDisk(JNIEnv* env, jclass obj, jint index);
+ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setRumbleEnabled(JNIEnv* env, jclass obj, jboolean enabled);
++JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_serializeRTC(JNIEnv* env, jclass obj);
++JNIEXPORT jboolean JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_unserializeRTC(JNIEnv* env, jclass obj, jbyteArray data);
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setAudioFilter(JNIEnv* env, jclass obj, jint mode);
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setFastForwardAudioMode(JNIEnv* env, jclass obj, jint mode);
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setAspectRatioOverride(JNIEnv* env, jclass obj, jfloat ratio);
+ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setFrameSpeed(JNIEnv* env, jclass obj, jint speed);
+ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setAudioEnabled(JNIEnv* env, jclass obj, jboolean enabled);
+ 
+diff --git a/libretrodroid/src/main/cpp/renderers/es3/es3utils.cpp b/libretrodroid/src/main/cpp/renderers/es3/es3utils.cpp
+index 04ed947..5419251 100644
+--- a/libretrodroid/src/main/cpp/renderers/es3/es3utils.cpp
++++ b/libretrodroid/src/main/cpp/renderers/es3/es3utils.cpp
+@@ -17,6 +17,9 @@
+ 
+ #include "es3utils.h"
+ 
++#include <cmath>
++#include <stdexcept>
++
+ #include "../../log.h"
+ 
+ namespace libretrodroid {
+@@ -69,7 +72,11 @@ std::unique_ptr<ES3Utils::Framebuffer> ES3Utils::createFramebuffer(
+     }
+ 
+     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+-        LOGE("Error while creating framebuffer. Leaving!");
++        LOGE("Error while creating a %ux%u framebuffer", width, height);
++        glBindTexture(GL_TEXTURE_2D, 0);
++        glBindFramebuffer(GL_FRAMEBUFFER, 0);
++        glBindRenderbuffer(GL_RENDERBUFFER, 0);
++        deleteFramebuffer(std::move(result));
+         throw std::runtime_error("Cannot create framebuffer");
+     }
+ 
+@@ -99,22 +106,28 @@ std::unique_ptr<ES3Utils::Framebuffers> ES3Utils::buildShaderPasses(
+     const libretrodroid::ShaderManager::Chain &shaders
+ ) {
+     auto result = std::make_unique<std::vector<std::unique_ptr<ES3Utils::Framebuffer>>>();
+-    auto passes = shaders.passes;
+-
+-    for (int i = 0; i < passes.size() - 1; ++i) {
+-        auto pass = passes[i];
+-        unsigned int passWidth = std::lround(width * pass.scale);
+-        unsigned int passHeight = std::lround(height * pass.scale);
+-
+-        std::unique_ptr<ES3Utils::Framebuffer> data = ES3Utils::createFramebuffer(
+-            passWidth,
+-            passHeight,
+-            pass.linear,
+-            false,
+-            false,
+-            false
+-        );
+-        result->push_back(std::move(data));
++    const auto &passes = shaders.passes;
++    result->reserve(passes.size());
++
++    try {
++        for (size_t i = 0; i + 1 < passes.size(); ++i) {
++            auto pass = passes[i];
++            unsigned int passWidth = std::lround(width * pass.scale);
++            unsigned int passHeight = std::lround(height * pass.scale);
++
++            std::unique_ptr<ES3Utils::Framebuffer> data = ES3Utils::createFramebuffer(
++                passWidth,
++                passHeight,
++                pass.linear,
++                false,
++                false,
++                false
++            );
++            result->push_back(std::move(data));
++        }
++    } catch (...) {
++        for (auto &pass : *result) deleteFramebuffer(std::move(pass));
++        throw;
+     }
+ 
+     return result;
+diff --git a/libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.cpp b/libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.cpp
+index 67d009c..8f62fc4 100644
+--- a/libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.cpp
++++ b/libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.cpp
+@@ -19,6 +19,8 @@
+ #include "es3utils.h"
+ #include "../../log.h"
+ 
++#include <stdexcept>
++
+ namespace libretrodroid {
+ 
+ FramebufferRenderer::FramebufferRenderer(
+@@ -35,29 +37,46 @@ FramebufferRenderer::FramebufferRenderer(
+     this->shaders = std::move(shaders);
+ 
+     initializeBuffers();
++    lastFrameSize = std::make_pair(builtWidth, builtHeight);
+ }
+ 
+ void FramebufferRenderer::onNewFrame(const void *data, unsigned width, unsigned height, size_t pitch) {
+-    Renderer::onNewFrame(data, width, height, pitch);
++    // The framebuffer starts at the game's base size, but a core may draw its frames at another size (SwanStation
++    // draws at its display resolution) and says so here. Sized differently, the picture was clipped or only part of
++    // it filled the screen; from the next frame on, the framebuffer matches what the core reports.
++    updateRenderedResolution(width, height);
+ 
+-    if (isDirty) {
+-        initializeBuffers();
+-        isDirty = false;
+-    }
++    lastFrameSize = std::make_pair(builtWidth, builtHeight);
+ }
+ 
+ void FramebufferRenderer::initializeBuffers() {
+-    framebuffers = ES3Utils::buildShaderPasses(width, height, shaders);
++    std::unique_ptr<ES3Utils::Framebuffers> newPasses;
++    std::unique_ptr<ES3Utils::Framebuffer> newFramebuffer;
++    try {
++        newPasses = ES3Utils::buildShaderPasses(width, height, shaders);
++        newFramebuffer = ES3Utils::createFramebuffer(width, height, shaders.linearTexture, false, depth, stencil);
++    } catch (const std::exception &error) {
++        // A frame bigger than the GPU can draw into (a high resolution scale on a 640-wide screen) closed the
++        // game. With a working size from before, keep it: the picture may be cropped, but the game goes on and
++        // this size is not tried again.
++        if (newPasses) {
++            for (auto &pass : *newPasses) ES3Utils::deleteFramebuffer(std::move(pass));
++        }
++        if (builtWidth == 0 || builtHeight == 0) throw;
++        LOGE("Keeping %ux%u framebuffer after %ux%u failed: %s", builtWidth, builtHeight, width, height, error.what());
++        refusedWidth = width;
++        refusedHeight = height;
++        width = builtWidth;
++        height = builtHeight;
++        return;
++    }
+ 
++    for (auto &pass : *framebuffers) ES3Utils::deleteFramebuffer(std::move(pass));
++    framebuffers = std::move(newPasses);
+     ES3Utils::deleteFramebuffer(std::move(framebuffer));
+-    framebuffer = ES3Utils::createFramebuffer(
+-        width,
+-        height,
+-        shaders.linearTexture,
+-        false,
+-        depth,
+-        stencil
+-    );
++    framebuffer = std::move(newFramebuffer);
++    builtWidth = width;
++    builtHeight = height;
+ }
+ 
+ uintptr_t FramebufferRenderer::getTexture() {
+@@ -65,6 +84,11 @@ uintptr_t FramebufferRenderer::getTexture() {
+ }
+ 
+ uintptr_t FramebufferRenderer::getFramebuffer() {
++    // Present the frame at the size it was drawn. Switch targets before the next core draw.
++    if (isDirty) {
++        initializeBuffers();
++        isDirty = false;
++    }
+     return framebuffer->framebuffer;
+ }
+ 
+@@ -73,6 +97,7 @@ void FramebufferRenderer::setPixelFormat(int pixelFormat) {
+ }
+ 
+ void FramebufferRenderer::updateRenderedResolution(unsigned int width, unsigned int height) {
++    if (!width || !height || (width == refusedWidth && height == refusedHeight)) return;
+     if (this->width != width || this->height != height) {
+         this->width = width;
+         this->height = height;
+diff --git a/libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.h b/libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.h
+index 612a992..bf864f5 100644
+--- a/libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.h
++++ b/libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.h
+@@ -53,6 +53,12 @@ private:
+     unsigned int width;
+     unsigned int height;
+ 
++    // The last size that worked, and a size the GPU refused (so it is not tried on every frame).
++    unsigned int builtWidth = 0;
++    unsigned int builtHeight = 0;
++    unsigned int refusedWidth = 0;
++    unsigned int refusedHeight = 0;
++
+     bool isDirty = false;
+ 
+     std::unique_ptr<ES3Utils::Framebuffer> framebuffer = std::make_unique<ES3Utils::Framebuffer>();
+diff --git a/libretrodroid/src/main/cpp/resamplers/streamresampler.cpp b/libretrodroid/src/main/cpp/resamplers/streamresampler.cpp
+new file mode 100644
+index 0000000..cfd5334
+--- /dev/null
++++ b/libretrodroid/src/main/cpp/resamplers/streamresampler.cpp
+@@ -0,0 +1,139 @@
++/*
++ *     This program is free software: you can redistribute it and/or modify
++ *     it under the terms of the GNU General Public License as published by
++ *     the Free Software Foundation, either version 3 of the License, or
++ *     (at your option) any later version.
++ *
++ *     This program is distributed in the hope that it will be useful,
++ *     but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *     GNU General Public License for more details.
++ *
++ *     You should have received a copy of the GNU General Public License
++ *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "streamresampler.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++namespace libretrodroid {
++
++namespace {
++constexpr double PI = 3.14159265358979323846;
++// Just under the lower of the two Nyquist frequencies, so nothing folds back down as a buzz.
++constexpr double CUTOFF = 0.94;
++
++double blackmanHarris(double x, double width) {
++    // x in [-width / 2, width / 2]
++    double n = (x / width) + 0.5;
++    if (n < 0.0 || n > 1.0) return 0.0;
++    return 0.35875 - 0.48829 * std::cos(2 * PI * n) + 0.14128 * std::cos(4 * PI * n) - 0.01168 * std::cos(6 * PI * n);
++}
++
++double sinc(double x) {
++    if (std::abs(x) < 1e-9) return 1.0;
++    return std::sin(PI * x) / (PI * x);
++}
++} // namespace
++
++StreamResampler::StreamResampler() : table((PHASES + 1) * TAPS) {
++    // Enough for the largest chunk the audio callback hands over, so the audio thread never allocates.
++    buffer.reserve(static_cast<size_t>(KEEP + 65536) * 2);
++    configure(1.0);
++}
++
++// [ratio] is input rate / output rate. Going down in rate (GBA 65.8 kHz to a 48 kHz speaker) the filter must cut at
++// the output's limit, or the treble above it folds back down as a buzz; going up, it cuts just under the input's.
++void StreamResampler::configure(double ratio) {
++    const double cutoff = CUTOFF * std::min(1.0, 1.0 / std::max(ratio, 1e-6));
++    for (int32_t phase = 0; phase <= PHASES; phase++) {
++        double fraction = static_cast<double>(phase) / PHASES;
++        double sum = 0.0;
++        for (int32_t tap = 0; tap < TAPS; tap++) {
++            // Taps sit at input offsets -HALF_TAPS + 1 .. HALF_TAPS around the position's floor.
++            double distance = (tap - HALF_TAPS + 1) - fraction;
++            double value = cutoff * sinc(cutoff * distance) * blackmanHarris(distance, TAPS);
++            table[phase * TAPS + tap] = static_cast<float>(value);
++            sum += value;
++        }
++        // Unity gain at every position, so the volume never ripples.
++        for (int32_t tap = 0; tap < TAPS; tap++) {
++            table[phase * TAPS + tap] = static_cast<float>(table[phase * TAPS + tap] / sum);
++        }
++    }
++    reset();
++}
++
++void StreamResampler::reset() {
++    historyFrames = KEEP;
++    buffer.assign(static_cast<size_t>(historyFrames) * 2, 0.0f);
++    readPosition = KEEP - LAG;
++}
++
++void StreamResampler::resample(const int16_t* source, int32_t inputFrames, int16_t* sink, int32_t sinkFrames) {
++    resample(source, inputFrames, sink, sinkFrames, -1.0);
++}
++
++void StreamResampler::resample(
++    const int16_t* source,
++    int32_t inputFrames,
++    int16_t* sink,
++    int32_t sinkFrames,
++    double step
++) {
++    if (sinkFrames <= 0) return;
++    if (inputFrames < 0) return;
++
++    buffer.resize(static_cast<size_t>(historyFrames + inputFrames) * 2);
++    for (int32_t i = 0; i < inputFrames * 2; i++) {
++        buffer[historyFrames * 2 + i] = static_cast<float>(source[i]);
++    }
++    const int32_t total = historyFrames + inputFrames;
++
++    // Reading stays LAG frames behind the newest input, so the filter can look ahead. With the exact step the read
++    // position wanders by a fraction of a frame around that (the caller hands over whole frames); if it is not given,
++    // or the input no longer matches it, this chunk is stretched to land back on it.
++    const double target = static_cast<double>(total - LAG);
++    if (step <= 0.0 || std::abs(readPosition + sinkFrames * step - target) > MAX_DRIFT) {
++        step = std::max(0.0, (target - readPosition) / sinkFrames);
++    }
++    const float* frames = buffer.data();
++
++    for (int32_t k = 0; k < sinkFrames; k++) {
++        double position = readPosition + k * step;
++        auto base = static_cast<int32_t>(std::floor(position));
++        double fraction = position - base;
++        if (base < HALF_TAPS - 1) {
++            base = HALF_TAPS - 1;
++            fraction = 0.0;
++        } else if (base > total - HALF_TAPS - 1) {
++            base = total - HALF_TAPS - 1;
++            fraction = 0.0;
++        }
++        auto phase = static_cast<int32_t>(std::lround(fraction * PHASES));
++        const float* coefficients = &table[phase * TAPS];
++        const float* first = frames + static_cast<size_t>(base - HALF_TAPS + 1) * 2;
++
++        float left = 0.0f;
++        float right = 0.0f;
++        for (int32_t tap = 0; tap < TAPS; tap++) {
++            left += first[tap * 2] * coefficients[tap];
++            right += first[tap * 2 + 1] * coefficients[tap];
++        }
++        sink[k * 2] = static_cast<int16_t>(std::clamp<int32_t>(std::lrintf(left), -32768, 32767));
++        sink[k * 2 + 1] = static_cast<int16_t>(std::clamp<int32_t>(std::lrintf(right), -32768, 32767));
++    }
++    readPosition += sinkFrames * step;
++
++    // Keep the last KEEP frames for the next chunk.
++    const int32_t dropped = total - KEEP;
++    std::memmove(buffer.data(), buffer.data() + static_cast<size_t>(dropped) * 2, KEEP * 2 * sizeof(float));
++    historyFrames = KEEP;
++    buffer.resize(static_cast<size_t>(historyFrames) * 2);
++    readPosition -= dropped;
++}
++
++} // namespace libretrodroid
+diff --git a/libretrodroid/src/main/cpp/resamplers/streamresampler.h b/libretrodroid/src/main/cpp/resamplers/streamresampler.h
+new file mode 100644
+index 0000000..e134cc8
+--- /dev/null
++++ b/libretrodroid/src/main/cpp/resamplers/streamresampler.h
+@@ -0,0 +1,76 @@
++/*
++ *     This program is free software: you can redistribute it and/or modify
++ *     it under the terms of the GNU General Public License as published by
++ *     the Free Software Foundation, either version 3 of the License, or
++ *     (at your option) any later version.
++ *
++ *     This program is distributed in the hope that it will be useful,
++ *     but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *     GNU General Public License for more details.
++ *
++ *     You should have received a copy of the GNU General Public License
++ *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef LIBRETRODROID_STREAMRESAMPLER_H
++#define LIBRETRODROID_STREAMRESAMPLER_H
++
++#include <cstdint>
++#include <vector>
++
++#include "resampler.h"
++
++namespace libretrodroid {
++
++/**
++ * A windowed-sinc resampler for a continuous stream that is handed over in chunks.
++ *
++ * The audio is played at the core's own rate, so this only has to apply the small speed correction that keeps the
++ * buffer half full (a fraction of a percent). Straight-line interpolation did that by blurring the treble by a
++ * different amount on every sample, which swept the sound between clear and dull tens of times a second: on the
++ * square waves of the Game Boy and GBA that was heard as a rough, crackly edge. This keeps the treble intact.
++ *
++ * It keeps the last input frames of each chunk, so the filter runs across chunk boundaries without a seam; the price
++ * is a fixed delay of [LAG] input frames.
++ *
++ * Given the exact rate, it keeps its read position, fractions included, from one chunk to the next. Fitting each
++ * chunk onto its callback instead (a whole number of input frames onto the frames Android asked for) changed the
++ * speed with every callback, by about 0.1% on a normal one and up to 10% on the tiny ones Android asks for now and
++ * then: held notes wobbled ten times more than in Pizza Boy, heard as a rough, crackly sound.
++ */
++class StreamResampler : public Resampler {
++public:
++    StreamResampler();
++    // Sets up the filter for converting at [ratio] = input rate / output rate. Not for the audio thread.
++    void configure(double ratio);
++    ~StreamResampler() override = default;
++
++    void resample(const int16_t* source, int32_t inputFrames, int16_t* sink, int32_t sinkFrames) override;
++    // [step] is the exact number of input frames per output frame. With a step of 0 or less, or when the input handed
++    // over has drifted more than MAX_DRIFT frames from what that step uses, the chunk is fitted onto the output.
++    void resample(const int16_t* source, int32_t inputFrames, int16_t* sink, int32_t sinkFrames, double step);
++    void reset();
++
++    static constexpr int32_t HALF_TAPS = 32;
++
++private:
++    static constexpr int32_t TAPS = HALF_TAPS * 2;
++    static constexpr int32_t PHASES = 512;
++    // Input frames kept between chunks, how far behind the newest frame reading stays, and how far it may wander.
++    static constexpr int32_t KEEP = TAPS + 8;
++    static constexpr int32_t LAG = HALF_TAPS + 4;
++    static constexpr double MAX_DRIFT = 3.0;
++
++    // [PHASES + 1][TAPS] filter coefficients for fractional positions 0 .. 1.
++    std::vector<float> table;
++    // Stereo frames: the history kept from the previous chunk, then the current chunk.
++    std::vector<float> buffer;
++    int32_t historyFrames = 0;
++    // Where the next output frame is read, in frames of [buffer].
++    double readPosition = 0.0;
++};
++
++} // namespace libretrodroid
++
++#endif // LIBRETRODROID_STREAMRESAMPLER_H
+diff --git a/libretrodroid/src/main/cpp/resamplers/wsolastretcher.cpp b/libretrodroid/src/main/cpp/resamplers/wsolastretcher.cpp
+new file mode 100644
+index 0000000..873e417
+--- /dev/null
++++ b/libretrodroid/src/main/cpp/resamplers/wsolastretcher.cpp
+@@ -0,0 +1,491 @@
++/*
++ *     Copyright (C) 2026  Arcadune Contributors
++ *
++ *     This program is free software: you can redistribute it and/or modify
++ *     it under the terms of the GNU General Public License as published by
++ *     the Free Software Foundation, either version 3 of the License, or
++ *     (at your option) any later version.
++ *
++ *     This program is distributed in the hope that it will be useful,
++ *     but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *     GNU General Public License for more details.
++ *
++ *     You should have received a copy of the GNU General Public License
++ *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "wsolastretcher.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++namespace libretrodroid {
++
++namespace {
++constexpr double kPi = 3.14159265358979323846;
++
++inline int16_t clampI16(float v) {
++    int32_t rounded = static_cast<int32_t>(std::lrintf(v));
++    return static_cast<int16_t>(std::clamp<int32_t>(rounded, -32768, 32767));
++}
++} // namespace
++
++void WsolaStretcher::configure(int32_t streamSampleRate) {
++    sampleRate = std::max<int32_t>(streamSampleRate, 8000);
++
++    // 16 ms raised-cosine crossfade + +-14 ms (28 ms total) harmonic seek window.
++    overlapFrames = std::clamp<int32_t>(((sampleRate * 16) / 1000 / 4) * 4, 128, 2048);
++    seekRadiusFrames = std::clamp<int32_t>((sampleRate * 14) / 1000, 128, 2048);
++    primeThresholdFrames = std::max<int32_t>(overlapFrames * 5, (sampleRate * 90) / 1000);
++    targetBufferFrames = std::max<int32_t>(primeThresholdFrames + overlapFrames, (sampleRate * 115) / 1000);
++
++    crossfadeRise.resize(overlapFrames);
++    crossfadeFall.resize(overlapFrames);
++    for (int32_t k = 0; k < overlapFrames; ++k) {
++        double phase = (kPi * (static_cast<double>(k) + 0.5)) / static_cast<double>(overlapFrames);
++        float rise = static_cast<float>(0.5 * (1.0 - std::cos(phase)));
++        crossfadeRise[k] = rise;
++        crossfadeFall[k] = 1.0f - rise;
++    }
++
++    inputRing.assign(kInputRingCapacityFrames * 2, 0);
++    outputFifo.assign(kOutputFifoCapacityFrames * 2, 0);
++    overlapRef.assign(overlapFrames * 2, 0.0f);
++
++    reset();
++}
++
++void WsolaStretcher::reset() {
++    inputHead = 0;
++    inputCount = 0;
++    outputHead = 0;
++    outputCount = 0;
++    primed = false;
++    nextCenterPos = 0;
++    advanceRemainder = 0.0;
++    emaSpeed = 1.5;
++    speedInitialized = false;
++    accumInputFrames = 0;
++    accumOutputFrames = 0;
++    std::fill(overlapRef.begin(), overlapRef.end(), 0.0f);
++}
++
++void WsolaStretcher::pushInput(const int16_t* stereo, int32_t frames) {
++    if (frames <= 0 || stereo == nullptr) {
++        return;
++    }
++
++    if (frames >= kInputRingCapacityFrames) {
++        stereo += (frames - kInputRingCapacityFrames) * 2;
++        frames = kInputRingCapacityFrames;
++        inputHead = 0;
++        inputCount = 0;
++    } else if (inputCount + frames > kInputRingCapacityFrames) {
++        int32_t overflow = (inputCount + frames) - kInputRingCapacityFrames;
++        popInput(overflow);
++        nextCenterPos = std::max<int32_t>(0, nextCenterPos - overflow);
++    }
++
++    int32_t writePos = (inputHead + inputCount) % kInputRingCapacityFrames;
++    int32_t firstChunk = std::min<int32_t>(frames, kInputRingCapacityFrames - writePos);
++    std::memcpy(
++        &inputRing[writePos * 2],
++        stereo,
++        static_cast<size_t>(firstChunk * 2) * sizeof(int16_t)
++    );
++    int32_t secondChunk = frames - firstChunk;
++    if (secondChunk > 0) {
++        std::memcpy(
++            &inputRing[0],
++            stereo + firstChunk * 2,
++            static_cast<size_t>(secondChunk * 2) * sizeof(int16_t)
++        );
++    }
++    inputCount += frames;
++}
++
++void WsolaStretcher::popInput(int32_t frames) {
++    int32_t actual = std::clamp<int32_t>(frames, 0, inputCount);
++    inputHead = (inputHead + actual) % kInputRingCapacityFrames;
++    inputCount -= actual;
++}
++
++void WsolaStretcher::pushOutputSample(int16_t left, int16_t right) {
++    if (outputCount >= kOutputFifoCapacityFrames) {
++        outputHead = (outputHead + 1) % kOutputFifoCapacityFrames;
++        outputCount--;
++    }
++    int32_t writePos = (outputHead + outputCount) % kOutputFifoCapacityFrames;
++    outputFifo[writePos * 2] = left;
++    outputFifo[writePos * 2 + 1] = right;
++    outputCount++;
++}
++
++int32_t WsolaStretcher::popOutput(int16_t* destStereo, int32_t maxFrames) {
++    int32_t toRead = std::clamp<int32_t>(maxFrames, 0, outputCount);
++    if (toRead <= 0) {
++        return 0;
++    }
++
++    int32_t firstChunk = std::min<int32_t>(toRead, kOutputFifoCapacityFrames - outputHead);
++    std::memcpy(
++        destStereo,
++        &outputFifo[outputHead * 2],
++        static_cast<size_t>(firstChunk * 2) * sizeof(int16_t)
++    );
++    int32_t secondChunk = toRead - firstChunk;
++    if (secondChunk > 0) {
++        std::memcpy(
++            destStereo + firstChunk * 2,
++            &outputFifo[0],
++            static_cast<size_t>(secondChunk * 2) * sizeof(int16_t)
++        );
++    }
++    outputHead = (outputHead + toRead) % kOutputFifoCapacityFrames;
++    outputCount -= toRead;
++    return toRead;
++}
++
++int32_t WsolaStretcher::computeBodyFrames(double ratio) const {
++    // Musical TDHS sequence scaling (SoundTouch-style):
++    // ~54ms pure body (70ms sequence) at 2x up to ~104ms pure body (120ms sequence) at 6x-8x
++    // so full chiptune/PCM notes and arpeggios stay intact and unmodulated.
++    double clamped = std::clamp(ratio, 1.0, 8.0);
++    double bodyMs = 44.0 + 10.0 * (clamped - 1.0);
++    bodyMs = std::clamp(bodyMs, 44.0, 104.0);
++    return std::max<int32_t>(overlapFrames, static_cast<int32_t>((sampleRate * bodyMs) / 1000.0));
++}
++
++int32_t WsolaStretcher::findBestGrainOffset(
++    int32_t minPos,
++    int32_t maxPos,
++    int32_t centerPos
++) const {
++    if (maxPos <= minPos) {
++        return minPos;
++    }
++
++    float refEnergyCoarse = 0.0f;
++    float refEnergyFull = 0.0f;
++    for (int32_t k = 0; k < overlapFrames; ++k) {
++        float rL = overlapRef[k * 2];
++        float rR = overlapRef[k * 2 + 1];
++        float e = rL * rL + rR * rR;
++        refEnergyFull += e;
++        if ((k & 1) == 0) {
++            refEnergyCoarse += e;
++        }
++    }
++
++    // Near silence: keep exact nominal cadence without jitter.
++    if (refEnergyFull < static_cast<float>(overlapFrames) * 8.0f) {
++        return std::clamp<int32_t>(centerPos, minPos, maxPos);
++    }
++
++    const float invRadius = 1.0f / static_cast<float>(std::max<int32_t>(1, seekRadiusFrames));
++
++    auto scoreCoarse = [&](int32_t pos) -> float {
++        float dot = 0.0f;
++        float candEnergy = 0.0f;
++        int32_t ringIdx = (inputHead + pos) % kInputRingCapacityFrames;
++        for (int32_t k = 0; k < overlapFrames; k += 2) {
++            float cL = static_cast<float>(inputRing[ringIdx * 2]);
++            float cR = static_cast<float>(inputRing[ringIdx * 2 + 1]);
++            dot += overlapRef[k * 2] * cL + overlapRef[k * 2 + 1] * cR;
++            candEnergy += cL * cL + cR * cR;
++            ringIdx += 2;
++            if (ringIdx >= kInputRingCapacityFrames) {
++                ringIdx -= kInputRingCapacityFrames;
++            }
++        }
++        if (candEnergy < static_cast<float>(overlapFrames) * 4.0f) {
++            return -2.0f;
++        }
++        float normCorr = dot / std::sqrt(refEnergyCoarse * candEnergy);
++        float distPenalty = 0.01f * static_cast<float>(std::abs(pos - centerPos)) * invRadius;
++        return normCorr - distPenalty;
++    };
++
++    auto scoreFull = [&](int32_t pos) -> float {
++        float dot = 0.0f;
++        float candEnergy = 0.0f;
++        int32_t ringIdx = (inputHead + pos) % kInputRingCapacityFrames;
++        for (int32_t k = 0; k < overlapFrames; ++k) {
++            float cL = static_cast<float>(inputRing[ringIdx * 2]);
++            float cR = static_cast<float>(inputRing[ringIdx * 2 + 1]);
++            dot += overlapRef[k * 2] * cL + overlapRef[k * 2 + 1] * cR;
++            candEnergy += cL * cL + cR * cR;
++            ringIdx++;
++            if (ringIdx >= kInputRingCapacityFrames) {
++                ringIdx = 0;
++            }
++        }
++        if (candEnergy < static_cast<float>(overlapFrames) * 8.0f) {
++            return -2.0f;
++        }
++        float normCorr = dot / std::sqrt(refEnergyFull * candEnergy);
++        float distPenalty = 0.01f * static_cast<float>(std::abs(pos - centerPos)) * invRadius;
++        return normCorr - distPenalty;
++    };
++
++    // Stage 1: coarse 4-sample stride scan across the full 28ms harmonic window.
++    int32_t bestCoarsePos = std::clamp<int32_t>(centerPos, minPos, maxPos);
++    float bestCoarseScore = scoreCoarse(bestCoarsePos);
++    for (int32_t pos = minPos; pos <= maxPos; pos += 4) {
++        float s = scoreCoarse(pos);
++        if (s > bestCoarseScore) {
++            bestCoarseScore = s;
++            bestCoarsePos = pos;
++        }
++    }
++
++    // Stage 2: 1-sample full-resolution stereo refinement around bestCoarsePos.
++    const int32_t fineMin = std::max<int32_t>(minPos, bestCoarsePos - 5);
++    const int32_t fineMax = std::min<int32_t>(maxPos, bestCoarsePos + 5);
++    int32_t bestPos = bestCoarsePos;
++    float bestScore = scoreFull(bestPos);
++    for (int32_t pos = fineMin; pos <= fineMax; ++pos) {
++        if (pos == bestCoarsePos) continue;
++        float s = scoreFull(pos);
++        if (s > bestScore) {
++            bestScore = s;
++            bestPos = pos;
++        }
++    }
++
++    return bestPos;
++}
++
++bool WsolaStretcher::synthesizeOneGrain(double effectiveRatio) {
++    if (!primed) {
++        if (inputCount < primeThresholdFrames) {
++            return false;
++        }
++
++        if (!speedInitialized && accumOutputFrames > 0) {
++            double initialMeasured =
++                static_cast<double>(accumInputFrames) / static_cast<double>(accumOutputFrames);
++            emaSpeed = std::clamp(initialMeasured, 1.05, 8.0);
++            speedInitialized = true;
++        }
++
++        const int32_t initBody = std::min<int32_t>(
++            computeBodyFrames(emaSpeed),
++            std::max<int32_t>(0, inputCount - 2 * overlapFrames)
++        );
++        const int32_t initHopOut = overlapFrames + initBody;
++        const int32_t fadeInFrames = std::min<int32_t>(initHopOut, overlapFrames);
++
++        for (int32_t k = 0; k < initHopOut; ++k) {
++            int32_t ringIdx = (inputHead + k) % kInputRingCapacityFrames;
++            float gain = 1.0f;
++            if (k < fadeInFrames) {
++                gain = crossfadeRise[(k * overlapFrames) / fadeInFrames];
++            }
++            pushOutputSample(
++                clampI16(static_cast<float>(inputRing[ringIdx * 2]) * gain),
++                clampI16(static_cast<float>(inputRing[ringIdx * 2 + 1]) * gain)
++            );
++        }
++
++        for (int32_t k = 0; k < overlapFrames; ++k) {
++            int32_t ringIdx = (inputHead + initHopOut + k) % kInputRingCapacityFrames;
++            overlapRef[k * 2] = static_cast<float>(inputRing[ringIdx * 2]);
++            overlapRef[k * 2 + 1] = static_cast<float>(inputRing[ringIdx * 2 + 1]);
++        }
++
++        const double exactAdvance = initHopOut * effectiveRatio + advanceRemainder;
++        const int32_t stepAdvance = std::max<int32_t>(1, static_cast<int32_t>(std::lround(exactAdvance)));
++        advanceRemainder = exactAdvance - stepAdvance;
++
++        const int32_t discard = std::clamp<int32_t>(stepAdvance - seekRadiusFrames, 0, inputCount);
++        popInput(discard);
++        nextCenterPos = std::max<int32_t>(0, stepAdvance - discard);
++        primed = true;
++        return true;
++    }
++
++    // Never drop out during CPU dips: shrink bodyFrames if needed down to minimum 2 * overlapFrames.
++    const int32_t minRequiredFrames = 2 * overlapFrames;
++    if (inputCount < minRequiredFrames) {
++        return false;
++    }
++
++    int32_t bodyFrames = computeBodyFrames(effectiveRatio);
++    if (inputCount < bodyFrames + 2 * overlapFrames) {
++        bodyFrames = std::max<int32_t>(0, inputCount - 2 * overlapFrames);
++    }
++
++    const int32_t hopOut = overlapFrames + bodyFrames;
++    const int32_t requiredFrames = hopOut + overlapFrames;
++    const int32_t maxValidStart = inputCount - requiredFrames;
++    const int32_t centerPos = std::clamp<int32_t>(nextCenterPos, 0, maxValidStart);
++    const int32_t minPos = std::max<int32_t>(0, centerPos - seekRadiusFrames);
++    const int32_t maxPos = std::min<int32_t>(maxValidStart, centerPos + seekRadiusFrames);
++
++    const int32_t bestPos = findBestGrainOffset(minPos, maxPos, centerPos);
++
++    // 1. Crossfade 16ms from previous grain's natural continuation into new phase-aligned grain.
++    int32_t ringIdx = (inputHead + bestPos) % kInputRingCapacityFrames;
++    for (int32_t k = 0; k < overlapFrames; ++k) {
++        const float gL = static_cast<float>(inputRing[ringIdx * 2]);
++        const float gR = static_cast<float>(inputRing[ringIdx * 2 + 1]);
++        const float outL = crossfadeFall[k] * overlapRef[k * 2] + crossfadeRise[k] * gL;
++        const float outR = crossfadeFall[k] * overlapRef[k * 2 + 1] + crossfadeRise[k] * gR;
++        pushOutputSample(clampI16(outL), clampI16(outR));
++        ringIdx++;
++        if (ringIdx >= kInputRingCapacityFrames) {
++            ringIdx = 0;
++        }
++    }
++
++    // 2. Output 100% pure, untouched 1.0x stereo audio for the entire body of the grain.
++    for (int32_t m = 0; m < bodyFrames; ++m) {
++        pushOutputSample(inputRing[ringIdx * 2], inputRing[ringIdx * 2 + 1]);
++        ringIdx++;
++        if (ringIdx >= kInputRingCapacityFrames) {
++            ringIdx = 0;
++        }
++    }
++
++    // 3. Save natural continuation following hopOut for the next grain's crossfade.
++    for (int32_t k = 0; k < overlapFrames; ++k) {
++        overlapRef[k * 2] = static_cast<float>(inputRing[ringIdx * 2]);
++        overlapRef[k * 2 + 1] = static_cast<float>(inputRing[ringIdx * 2 + 1]);
++        ringIdx++;
++        if (ringIdx >= kInputRingCapacityFrames) {
++            ringIdx = 0;
++        }
++    }
++
++    const double exactAdvance = hopOut * effectiveRatio + advanceRemainder;
++    const int32_t stepAdvance = std::max<int32_t>(1, static_cast<int32_t>(std::lround(exactAdvance)));
++    advanceRemainder = exactAdvance - stepAdvance;
++
++    const int32_t nextCenterInCurrentRing = bestPos + stepAdvance;
++    const int32_t discard = std::clamp<int32_t>(nextCenterInCurrentRing - seekRadiusFrames, 0, inputCount);
++    popInput(discard);
++    nextCenterPos = std::max<int32_t>(0, nextCenterInCurrentRing - discard);
++
++    return true;
++}
++
++int32_t WsolaStretcher::drainSmoothToNormal(int16_t* outputStereo, int32_t maxFrames) {
++    if (maxFrames <= 0 || outputStereo == nullptr) {
++        return 0;
++    }
++    int32_t written = popOutput(outputStereo, maxFrames);
++    if (written < maxFrames && primed) {
++        int32_t remain = std::min<int32_t>(maxFrames - written, overlapFrames);
++        for (int32_t k = 0; k < remain; ++k) {
++            float fade = crossfadeFall[k];
++            outputStereo[(written + k) * 2] = clampI16(overlapRef[k * 2] * fade);
++            outputStereo[(written + k) * 2 + 1] = clampI16(overlapRef[k * 2 + 1] * fade);
++        }
++        written += remain;
++        primed = false;
++    }
++    return written;
++}
++
++void WsolaStretcher::process(
++    const int16_t* inputStereo,
++    int32_t inputFrames,
++    int16_t* outputStereo,
++    int32_t outputFrames,
++    double nominalSpeed
++) {
++    if (outputFrames <= 0 || outputStereo == nullptr) {
++        return;
++    }
++    if (crossfadeRise.empty()) {
++        configure(48000);
++    }
++
++    const double clampedNominal = std::clamp(nominalSpeed, 1.0, 8.0);
++    if (!speedInitialized) {
++        // Start conservatively until real CPU throughput is measured so mid-range SoCs
++        // never over-drain their input cushion on startup.
++        emaSpeed = std::min(clampedNominal, 2.0);
++    }
++
++    pushInput(inputStereo, inputFrames);
++
++    accumInputFrames += std::max<int32_t>(0, inputFrames);
++    accumOutputFrames += outputFrames;
++
++    // Measure actual emulated audio rate over ~250ms (~15 VSYNCs) to eliminate 60Hz burst ripple.
++    const int32_t measurementWindow = std::max<int32_t>(overlapFrames * 8, sampleRate / 4);
++    if (accumOutputFrames >= measurementWindow) {
++        const double measured = std::clamp(
++            static_cast<double>(accumInputFrames) / static_cast<double>(accumOutputFrames),
++            0.9,
++            9.0
++        );
++        if (!speedInitialized) {
++            emaSpeed = measured;
++            speedInitialized = true;
++        } else {
++            emaSpeed += 0.22 * (measured - emaSpeed);
++        }
++        accumInputFrames = 0;
++        accumOutputFrames = 0;
++    }
++
++    // If user explicitly lowered nominal speed (e.g. 6x -> 2x), cap emaSpeed promptly.
++    if (emaSpeed > clampedNominal + 0.35 && inputCount < targetBufferFrames * 2) {
++        emaSpeed = clampedNominal + 0.35;
++    }
++
++    while (outputCount < outputFrames) {
++        const double dynamicTarget = std::max<double>(
++            targetBufferFrames,
++            sampleRate * 0.055 * std::clamp(emaSpeed, 1.2, 4.0)
++        );
++        const double levelError =
++            (static_cast<double>(inputCount) - dynamicTarget) / static_cast<double>(sampleRate * 0.10);
++
++        double effectiveRatio = std::clamp(emaSpeed + 0.30 * levelError, 0.96, 8.8);
++
++        // Low-water guard: if CPU speed dips below emaSpeed, smoothly throttle consumption down
++        // toward 1.0x so inputRing never starves or clicks.
++        const int32_t lowWaterFrames = overlapFrames * 4;
++        if (inputCount < lowWaterFrames) {
++            double fill = std::clamp(
++                static_cast<double>(inputCount - 2 * overlapFrames) /
++                    static_cast<double>(std::max<int32_t>(1, 2 * overlapFrames)),
++                0.0,
++                1.0
++            );
++            effectiveRatio = 0.96 + (effectiveRatio - 0.96) * fill;
++        }
++
++        if (!synthesizeOneGrain(effectiveRatio)) {
++            break;
++        }
++    }
++
++    int32_t written = popOutput(outputStereo, outputFrames);
++    if (written < outputFrames) {
++        if (primed) {
++            // Extreme OS thread stall (>120ms): smoothly fade out overlapRef over 16ms instead of clicking!
++            for (int32_t k = 0; k < overlapFrames; ++k) {
++                float fade = crossfadeFall[k];
++                pushOutputSample(
++                    clampI16(overlapRef[k * 2] * fade),
++                    clampI16(overlapRef[k * 2 + 1] * fade)
++                );
++            }
++            std::fill(overlapRef.begin(), overlapRef.end(), 0.0f);
++            primed = false;
++            written += popOutput(outputStereo + written * 2, outputFrames - written);
++        }
++        if (written < outputFrames) {
++            std::fill_n(outputStereo + written * 2, (outputFrames - written) * 2, int16_t{0});
++        }
++    }
++}
++
++} // namespace libretrodroid
+diff --git a/libretrodroid/src/main/cpp/resamplers/wsolastretcher.h b/libretrodroid/src/main/cpp/resamplers/wsolastretcher.h
+new file mode 100644
+index 0000000..84d30dd
+--- /dev/null
++++ b/libretrodroid/src/main/cpp/resamplers/wsolastretcher.h
+@@ -0,0 +1,97 @@
++/*
++ *     Copyright (C) 2026  Arcadune Contributors
++ *
++ *     This program is free software: you can redistribute it and/or modify
++ *     it under the terms of the GNU General Public License as published by
++ *     the Free Software Foundation, either version 3 of the License, or
++ *     (at your option) any later version.
++ *
++ *     This program is distributed in the hope that it will be useful,
++ *     but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *     GNU General Public License for more details.
++ *
++ *     You should have received a copy of the GNU General Public License
++ *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef LIBRETRODROID_WSOLASTRETCHER_H
++#define LIBRETRODROID_WSOLASTRETCHER_H
++
++#include <cstdint>
++#include <vector>
++
++namespace libretrodroid {
++
++/**
++ * Musical Time-Domain Harmonic Scaling / WSOLA stereo time-stretcher.
++ *
++ * Uses SoundTouch-grade musical parameters (64ms-116ms pure unmodulated 1.0x
++ * waveform segments joined by 16ms raised-cosine crossfades over a 28ms stereo
++ * phase-locked seek window) so chiptune/PCM melodies keep their exact natural
++ * pitch, stereo imaging, and crisp timbre without buzzing or dropouts during
++ * fast-forward.
++ */
++class WsolaStretcher {
++public:
++    WsolaStretcher() = default;
++    ~WsolaStretcher() = default;
++
++    void configure(int32_t streamSampleRate);
++    void reset();
++
++    void process(
++        const int16_t* inputStereo,
++        int32_t inputFrames,
++        int16_t* outputStereo,
++        int32_t outputFrames,
++        double nominalSpeed
++    );
++
++    int32_t bufferedOutputFrames() const { return outputCount + (primed ? overlapFrames : 0); }
++    int32_t drainSmoothToNormal(int16_t* outputStereo, int32_t maxFrames);
++
++private:
++    void pushInput(const int16_t* stereo, int32_t frames);
++    void popInput(int32_t frames);
++    void pushOutputSample(int16_t left, int16_t right);
++    int32_t popOutput(int16_t* destStereo, int32_t maxFrames);
++    int32_t computeBodyFrames(double ratio) const;
++    bool synthesizeOneGrain(double effectiveRatio);
++    int32_t findBestGrainOffset(int32_t minPos, int32_t maxPos, int32_t centerPos) const;
++
++private:
++    static constexpr int32_t kInputRingCapacityFrames = 65536;
++    static constexpr int32_t kOutputFifoCapacityFrames = 16384;
++
++    int32_t sampleRate = 48000;
++    int32_t overlapFrames = 768;      // ~16 ms crossfade window
++    int32_t seekRadiusFrames = 672;   // +-14 ms (28 ms total seek window, covers down to 36 Hz bass)
++    int32_t primeThresholdFrames = 4320; // ~90 ms cushion before starting output
++    int32_t targetBufferFrames = 5280;   // ~110 ms steady-state cushion across 60Hz VSYNC bursts
++
++    std::vector<float> crossfadeRise;
++    std::vector<float> crossfadeFall;
++    std::vector<int16_t> inputRing;
++    std::vector<int16_t> outputFifo;
++    std::vector<float> overlapRef;    // Stereo natural continuation [overlapFrames * 2]
++
++    int32_t inputHead = 0;
++    int32_t inputCount = 0;
++
++    int32_t outputHead = 0;
++    int32_t outputCount = 0;
++
++    bool primed = false;
++    int32_t nextCenterPos = 0;
++    double advanceRemainder = 0.0;
++
++    double emaSpeed = 1.5;
++    bool speedInitialized = false;
++    int64_t accumInputFrames = 0;
++    int64_t accumOutputFrames = 0;
++};
++
++} // namespace libretrodroid
++
++#endif // LIBRETRODROID_WSOLASTRETCHER_H
+diff --git a/libretrodroid/src/main/cpp/rumble.h b/libretrodroid/src/main/cpp/rumble.h
+index 354ec2f..0192dbd 100644
+--- a/libretrodroid/src/main/cpp/rumble.h
++++ b/libretrodroid/src/main/cpp/rumble.h
+@@ -19,6 +19,7 @@
+ #define LIBRETRODROID_RUMBLE_H
+ 
+ #include <array>
++#include <functional>
+ 
+ #include "rumblestate.h"
+ 
+diff --git a/libretrodroid/src/main/cpp/utils/javautils.h b/libretrodroid/src/main/cpp/utils/javautils.h
+index 3ff492a..b47a327 100644
+--- a/libretrodroid/src/main/cpp/utils/javautils.h
++++ b/libretrodroid/src/main/cpp/utils/javautils.h
+@@ -21,6 +21,7 @@
+ #include "unordered_map"
+ #include "string"
+ 
++#include <functional>
+ #include <jni.h>
+ #include "../environment.h"
+ #include "../shadermanager.h"
+diff --git a/libretrodroid/src/main/cpp/video.cpp b/libretrodroid/src/main/cpp/video.cpp
+index a75dbaf..82b4b96 100644
+--- a/libretrodroid/src/main/cpp/video.cpp
++++ b/libretrodroid/src/main/cpp/video.cpp
+@@ -15,7 +15,7 @@
+  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
+-#include <GLES2/gl2.h>
++#include <GLES3/gl3.h>
+ #include <EGL/egl.h>
+ #include <cstdlib>
+ #include <string>
+@@ -137,10 +137,31 @@ void Video::updateProgram() {
+     renderer->setShaders(shaders);
+ }
+ 
+-void Video::renderFrame() {
+-    if (skipDuplicateFrames && !isDirty) return;
++static void resetStateLeftByCore() {
++    glBindVertexArray(0);
++    glBindBuffer(GL_ARRAY_BUFFER, 0);
++    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
++    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    glDisable(GL_SCISSOR_TEST);
++    glDisable(GL_BLEND);
++    glDisable(GL_STENCIL_TEST);
++    glDisable(GL_CULL_FACE);
++    glDisable(GL_POLYGON_OFFSET_FILL);
++    glDisable(GL_RASTERIZER_DISCARD);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    glDepthMask(GL_TRUE);
++    for (GLuint unit = 0; unit < 2; unit++) {
++        glBindSampler(unit, 0);
++    }
++    glActiveTexture(GL_TEXTURE0);
++}
++
++void Video::renderFrame(bool force) {
++    if (!force && skipDuplicateFrames && !isDirty) return;
+     isDirty = false;
+ 
++    if (rendersInVideoCallback()) resetStateLeftByCore();
+     glDisable(GL_DEPTH_TEST);
+ 
+     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+@@ -249,6 +270,11 @@ void Video::updateRendererSize(unsigned int width, unsigned int height) {
+     renderer->updateRenderedResolution(width, height);
+ }
+ 
++void Video::updateStretch(bool stretch) {
++    videoLayout.updateStretch(stretch);
++    isDirty = true;
++}
++
+ void Video::updateRotation(float rotation) {
+     videoLayout.updateRotation(rotation);
+ }
+diff --git a/libretrodroid/src/main/cpp/video.h b/libretrodroid/src/main/cpp/video.h
+index 05bd6b6..8eb49c1 100644
+--- a/libretrodroid/src/main/cpp/video.h
++++ b/libretrodroid/src/main/cpp/video.h
+@@ -67,6 +67,7 @@ public:
+ 
+     VideoLayout& getLayout() { return videoLayout; }
+ 
++    void updateStretch(bool stretch);
+     void updateAspectRatio(float aspectRatio);
+     void updateScreenSize(unsigned screenWidth, unsigned screenHeight);
+     void updateViewportSize(Rect viewportRect);
+@@ -75,7 +76,7 @@ public:
+     void updateRotation(float rotation);
+     void updateShaderType(ShaderManager::Config shaderConfig);
+ 
+-    void renderFrame();
++    void renderFrame(bool force = false);
+ 
+     void onNewFrame(const void *data, unsigned width, unsigned height, size_t pitch);
+ 
+diff --git a/libretrodroid/src/main/cpp/videolayout.cpp b/libretrodroid/src/main/cpp/videolayout.cpp
+index 8b89326..5b3a3b3 100644
+--- a/libretrodroid/src/main/cpp/videolayout.cpp
++++ b/libretrodroid/src/main/cpp/videolayout.cpp
+@@ -50,7 +50,7 @@ void VideoLayout::updateForegroundVertices() {
+     float screenW = screenWidth * viewportRect.getWidth();
+     float screenH = screenHeight * viewportRect.getHeight();
+     float screenAspect = screenW / screenH;
+-    float contentAspect = aspectRatio;
++    float contentAspect = stretch ? screenAspect : aspectRatio;
+ 
+     float scaleX = viewportRect.getWidth();
+     float scaleY = viewportRect.getHeight();
+@@ -197,6 +197,12 @@ void VideoLayout::updateViewportAlignment(unsigned int viewportAlignment) {
+     updateBuffers();
+ }
+ 
++void VideoLayout::updateStretch(bool stretch) {
++    if (this->stretch == stretch) return;
++    this->stretch = stretch;
++    updateBuffers();
++}
++
+ void VideoLayout::updateRotation(float rotation) {
+     LOGD("Updated rotation to : %f", rotation);
+ 
+diff --git a/libretrodroid/src/main/cpp/videolayout.h b/libretrodroid/src/main/cpp/videolayout.h
+index e567388..f8360b6 100644
+--- a/libretrodroid/src/main/cpp/videolayout.h
++++ b/libretrodroid/src/main/cpp/videolayout.h
+@@ -32,6 +32,7 @@ class VideoLayout {
+ public:
+     VideoLayout(bool bottomLeftOrigin, float rotation, Rect viewportRect, unsigned int viewportAlignment);
+ 
++    void updateStretch(bool stretch);
+     void updateAspectRatio(float aspectRatio);
+ 
+     void updateScreenSize(unsigned screenWidth, unsigned screenHeight);
+@@ -152,6 +153,7 @@ private:
+     };
+ 
+     bool bottomLeftOrigin = false;
++    bool stretch = false;
+     float rotation = 0.0F;
+     float aspectRatio = 1;
+     Rect viewportRect = Rect(0.0F, 0.0F, 1.0F, 1.0F);
+diff --git a/libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt b/libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt
+index 7eb8602..ac336fa 100644
+--- a/libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt
++++ b/libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt
+@@ -57,6 +57,18 @@ class GLRetroView(
+         LibretroDroid.setFrameSpeed(value)
+     }
+ 
++    var fastForwardAudioMode: Int by Delegates.observable(FAST_FORWARD_AUDIO_CLASSIC) { _, _, value ->
++        LibretroDroid.setFastForwardAudioMode(value)
++    }
++
++    var audioFilter: Int by Delegates.observable(AUDIO_FILTER_NONE) { _, _, value ->
++        LibretroDroid.setAudioFilter(value)
++    }
++
++    var aspectRatioOverride: Float by Delegates.observable(-1f) { _, _, value ->
++        queueEvent { LibretroDroid.setAspectRatioOverride(value) }
++    }
++
+     var shader: ShaderConfig by Delegates.observable(data.shader) { _, _, value ->
+         LibretroDroid.setShaderConfig(buildShader(value))
+     }
+@@ -110,6 +122,9 @@ class GLRetroView(
+             data.immersiveMode,
+             getDeviceLanguage()
+         )
++        LibretroDroid.setAudioFilter(audioFilter)
++        LibretroDroid.setFastForwardAudioMode(fastForwardAudioMode)
++        queueEvent { LibretroDroid.setAspectRatioOverride(aspectRatioOverride) }
+         LibretroDroid.setRumbleEnabled(data.rumbleEventsEnabled)
+         LibretroDroid.setViewportAlignment(data.viewportAlignment.value)
+     }
+@@ -140,7 +155,7 @@ class GLRetroView(
+                 normalizeTouchCoordinates(event.x, event.y)
+             }
+ 
+-            MotionEvent.ACTION_UP -> {
++            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                 TOUCH_EVENT_OUTSIDE
+             }
+ 
+@@ -148,7 +163,7 @@ class GLRetroView(
+         }
+ 
+         if (position != null) {
+-            LibretroDroid.onTouchEvent(position.x, position.y)
++            queueEvent { LibretroDroid.onTouchEvent(position.x, position.y) }
+         }
+ 
+         return true
+@@ -192,6 +207,18 @@ class GLRetroView(
+         }
+     }
+ 
++    fun serializeRTC(useEmulationThread: Boolean = true): ByteArray {
++        return runOnEmulationThread(useEmulationThread) {
++            LibretroDroid.serializeRTC()
++        }
++    }
++
++    fun unserializeRTC(bytes: ByteArray, useEmulationThread: Boolean = true): Boolean {
++        return runOnEmulationThread(useEmulationThread) {
++            LibretroDroid.unserializeRTC(bytes)
++        }
++    }
++
+     fun reset(useEmulationThread: Boolean = true) = runOnEmulationThread(useEmulationThread) {
+         LibretroDroid.reset()
+     }
+@@ -504,6 +531,14 @@ class GLRetroView(
+     }
+ 
+     companion object {
++        const val AUDIO_FILTER_NONE = LibretroDroid.AUDIO_FILTER_NONE
++        const val AUDIO_FILTER_SMOOTH = LibretroDroid.AUDIO_FILTER_SMOOTH
++        const val AUDIO_FILTER_GAME_BOY = LibretroDroid.AUDIO_FILTER_GAME_BOY
++        const val AUDIO_FILTER_GAME_BOY_COLOR = LibretroDroid.AUDIO_FILTER_GAME_BOY_COLOR
++        const val FAST_FORWARD_AUDIO_KEEP_PITCH = LibretroDroid.FAST_FORWARD_AUDIO_KEEP_PITCH
++        const val FAST_FORWARD_AUDIO_CLASSIC = LibretroDroid.FAST_FORWARD_AUDIO_CLASSIC
++        const val FAST_FORWARD_AUDIO_MUTE = LibretroDroid.FAST_FORWARD_AUDIO_MUTE
++
+         private val TAG_LOG = GLRetroView::class.java.simpleName
+ 
+         const val MOTION_SOURCE_DPAD = LibretroDroid.MOTION_SOURCE_DPAD
+diff --git a/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java b/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
+index 50eafa1..0fd271c 100644
+--- a/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
++++ b/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
+@@ -111,6 +111,19 @@ public class LibretroDroid {
+ 
+     public static native void setRumbleEnabled(boolean enabled);
+     public static native void setFrameSpeed(int speed);
++    public static final int FAST_FORWARD_AUDIO_KEEP_PITCH = 0;
++    public static final int FAST_FORWARD_AUDIO_CLASSIC = 1;
++    public static final int FAST_FORWARD_AUDIO_MUTE = 2;
++    public static native void setFastForwardAudioMode(int mode);
++    public static native void setAspectRatioOverride(float ratio);
++    public static native void setAudioFilter(int mode);
++    public static final int AUDIO_FILTER_NONE = 0;
++    public static final int AUDIO_FILTER_SMOOTH = 1;
++    public static final int AUDIO_FILTER_GAME_BOY = 2;
++    public static final int AUDIO_FILTER_GAME_BOY_COLOR = 3;
++    public static native byte[] serializeRTC();
++    public static native boolean unserializeRTC(byte[] bytes);
++
+     public static native void setAudioEnabled(boolean enabled);
+     public static native void setShaderConfig(GLRetroShader shader);
+     public static native void setViewport(float x, float y, float width, float height);

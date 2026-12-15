@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_startup_prompt">Comment veux-tu démarrer ? A confirme ; B annule.</string>
+    <string name="player_startup_resume">Reprendre la dernière sauvegarde</string>
+    <string name="player_startup_fresh">Repartir de zéro (garder les sauvegardes du jeu)</string>
+    <string name="player_startup_fresh_desc">Démarre sans restaurer d\'état. La batterie / les sauvegardes du jeu (SRAM) et tous les emplacements manuels sont conservés. Rien n\'est supprimé.</string>
+    <string name="player_startup_empty">Aucun état ni sauvegarde de jeu disponible pour reprendre.</string>
+    <string name="player_startup_restore_failed">Impossible de restaurer la progression enregistrée. Le jeu est arrêté et les points de récupération / sauvegardes du jeu ne seront pas écrasés. Réessaie, repars de zéro ou annule. Si les sauvegardes du jeu sont illisibles, réessaie ou annule.</string>
+    <string name="player_startup_retry">Réessayer la progression enregistrée</string>
+    <string name="player_gamepad_edit">Disposition de la manette</string>
+    <string name="player_gamepad_reset_swaps">Réinitialiser les changements</string>
+    <string name="player_gamepad_instant_save_hint">Les changements sont enregistrés automatiquement pour ce jeu.</string>
+    <string name="player_gamepad_swap_ab">Inverser A ↔ B</string>
+    <string name="player_gamepad_swap_xy">Inverser X ↔ Y</string>
+    <string name="player_gamepad_swap_l1r1">Inverser L1 ↔ R1</string>
+    <string name="player_gamepad_swap_l2r2">Inverser L2 ↔ R2</string>
+    <string name="player_gamepad_swap_dpad_ranalog">Inverser D-pad ↔ stick droit</string>
+    <string name="player_gamepad_turbo">Turbo (Tir automatique)</string>
+    <string name="player_gamepad_save">Enregistrer les boutons</string>
+    <string name="player_gamepad_apply_console">Enregistrer pour la console %1$s</string>
+    <string name="player_gamepad_save_failed">Impossible d\'enregistrer les réglages de la manette. Réessaie ou ferme l\'écran.</string>
+</resources>

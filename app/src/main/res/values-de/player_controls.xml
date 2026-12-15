@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_startup_prompt">Wie möchtest du starten? A bestätigt; B bricht ab.</string>
+    <string name="player_startup_resume">Letzten Spielstand fortsetzen</string>
+    <string name="player_startup_fresh">Neu beginnen (Spielstände im Spiel behalten)</string>
+    <string name="player_startup_fresh_desc">Startet ohne einen Spielzustand wiederherzustellen. Batterie- / Spielstände im Spiel (SRAM) und alle manuellen Speicherplätze bleiben erhalten. Es wird nichts gelöscht.</string>
+    <string name="player_startup_empty">Es gibt keinen gespeicherten Spielzustand und keinen Spielstand im Spiel zum Fortsetzen.</string>
+    <string name="player_startup_restore_failed">Der gespeicherte Fortschritt konnte nicht wiederhergestellt werden. Das Spiel wurde beendet; Wiederherstellungs- und Spielstände im Spiel werden nicht überschrieben. Versuche es erneut, starte neu oder brich ab. Lassen sich Spielstände im Spiel nicht lesen, versuche es erneut oder brich ab.</string>
+    <string name="player_startup_retry">Gespeicherten Fortschritt erneut versuchen</string>
+    <string name="player_gamepad_edit">Controller-Belegung</string>
+    <string name="player_gamepad_reset_swaps">Änderungen zurücksetzen</string>
+    <string name="player_gamepad_instant_save_hint">Änderungen werden für dieses Spiel automatisch gespeichert.</string>
+    <string name="player_gamepad_swap_ab">A ↔ B tauschen</string>
+    <string name="player_gamepad_swap_xy">X ↔ Y tauschen</string>
+    <string name="player_gamepad_swap_l1r1">L1 ↔ R1 tauschen</string>
+    <string name="player_gamepad_swap_l2r2">L2 ↔ R2 tauschen</string>
+    <string name="player_gamepad_swap_dpad_ranalog">D-Pad ↔ rechten Analogstick tauschen</string>
+    <string name="player_gamepad_turbo">Turbo (Dauerfeuer)</string>
+    <string name="player_gamepad_save">Tasten speichern</string>
+    <string name="player_gamepad_apply_console">Für %1$s-Konsole speichern</string>
+    <string name="player_gamepad_save_failed">Controllereinstellungen konnten nicht gespeichert werden. Versuche es erneut oder schließe.</string>
+</resources>

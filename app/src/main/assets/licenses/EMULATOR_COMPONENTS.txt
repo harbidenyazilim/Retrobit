@@ -1,6 +1,6 @@
 Retrobit emulator components
 
-Retrobit distributes the following third-party emulator components. ROMs, BIOS files, firmware, game artwork, and commercial game content are not included.
+Retrobit bundles the third-party emulator components listed below. Retrobit does not supply commercial games for the imported game library.
 
 Runtime / frontend bridge
 - LibretroDroid 0.14.0
@@ -9,93 +9,296 @@ Runtime / frontend bridge
   Upstream: https://github.com/Swordfish90/LibretroDroid
   Source tag: 0.14.0
   Tag commit: 8835c3098514390a271e36983957f7bb5f40abf1
+  Retrobit modifications: release JNI serialization buffers after copying; reject failed state serialization; include required C++ functional headers; report the core path and dynamic-loader error when dlopen fails.
+  - Negotiate low-latency Oboe streams (Exclusive with Shared fallback), resample with a 64-tap windowed-sinc filter, and adapt the buffer after underruns. Add 59.7275 Hz handheld clock pacing, a GB/GBC audio filter, fast-forward audio modes, and RETRO_DEVICE_LIGHTGUN support.
+  - Limit Geolith audio starvation on constrained devices and propagate specific BIOS startup failures to the frontend.
+  Corresponding patch: native-patches/libretrodroid-serialization.patch
+  Rebuild script: tools/build-libretrodroid.ps1 (Android NDK 28.0.13004108, CMake 3.22.1, static C++ runtime). The intermediate AAR also builds x86. Android packages ship three ABIs (arm64-v8a, armeabi-v7a, x86_64).
+  classes.jar and all non-bridge AAR entries are retained from upstream 0.14.0.
 
 Bundled libretro cores
-- FCEUmm — GPL-2.0 — https://github.com/libretro/libretro-fceumm
 - bsnes-mercury Performance — GPL-3.0 — https://github.com/libretro/bsnes-mercury
+  SPC700 boot ROM replacement — GPL-3.0-or-later — Copyright (c) 2026 StackBlender LLC — https://github.com/StackBlender/snes-spc700-boot-rom
+- FCEUmm — GPL-2.0 — https://github.com/libretro/libretro-fceumm
 - Mupen64Plus-Next — GPL-2.0 — https://github.com/libretro/mupen64plus-libretro-nx
 - Gambatte — GPL-2.0 — https://github.com/libretro/gambatte-libretro
 - mGBA — MPL-2.0 — https://github.com/mgba-emu/mgba
-- melonDS — GPL-3.0 — https://github.com/libretro/melonDS
-- PicoDrive — GPL-2.0 — https://github.com/libretro/picodrive
+- PPSSPP — GPL-2.0 with PSPSDK BSD-style notice — https://github.com/hrydgard/ppsspp
+- BlastEm — GPL-3.0-or-later — https://github.com/libretro/blastem
 - Gearsystem — GPL-3.0 — https://github.com/drhelius/Gearsystem
 - PCSX-ReARMed — GPL-2.0 — https://github.com/libretro/pcsx_rearmed
-- PPSSPP — GPL-2.0 — https://github.com/hrydgard/ppsspp
-- Stella — GPL-2.0 — https://github.com/stella-emu/stella
+- Geolith (Neo Geo AES / MVS) — BSD-3-Clause — https://github.com/libretro/geolith-libretro
 
-Corresponding license texts are included as GPL-2.0.txt, GPL-3.0.txt, and MPL-2.0.txt.
+License texts are included as GPL-2.0.txt, GPL-3.0.txt, MPL-2.0.txt, LGPL-2.1.txt, and LGPL-3.0.txt. Component-specific notices are included under licenses/ppsspp/. For questions about the corresponding source for the exact Retrobit build you received, contact harbidenyazilim@gmail.com and include the displayed version and build number.
+
+PPSSPP — bundled PSP core
+Upstream: https://github.com/hrydgard/ppsspp
+Pinned revision: 1cd06ff11dd7010123e0b5ada244f76597c42ea5
+License: GNU GPL-2.0 with the PSPSDK BSD-style notice; see
+licenses/ppsspp/PPSSPP-LICENSE.TXT.
+Retrobit modifications: Android ARMv7 Release/ThinLTO/PGO build support, a
+public-test PGO harness, and libretro profile output support. The modification
+notice and date are in licenses/ppsspp/ADDITIONAL-NOTICES.txt.
+Corresponding patch: native-patches/ppsspp-armv7-pgo-lto.patch.
+Rebuild: native-sources/ppsspp/Tools/build_retrobit_armv7.sh with the sequence
+release, generate, train RUN_NAME, merge, use; then other for the remaining ABIs.
+The ARMv7 core uses Android NDK 28.0.13004108 Clang 19, -O3, Cortex-A7/NEON
+tuning, ThinLTO, and Clang instrumentation PGO trained on 18 public pspautotests
+PRX files. -fno-strict-aliasing and -fno-math-errno are retained for correctness.
+The profile target manifest pins ABI, NDK, source, platform, STL, compiler, and
+source fingerprint. FFmpeg is disabled; no libavcodec, libavformat, libavutil,
+libswscale, or libswresample dependency is permitted. No PSP .pgf font is bundled.
+The three bundled libc++_shared.so runtimes come from NDK 28.0.13004108 and are
+stripped with llvm-strip --strip-unneeded; their Apache-2.0 WITH LLVM-exception
+notice is in licenses/LLVM-LIBCXX-LICENSE.txt.
+Component notices are included under licenses/ppsspp/, including snappy,
+cpu_features, libchdr, zlib, gason, udis86, cityhash, libdeflate, rcheevos,
+naett, armips, glslang, SPIRV-Cross, aemu_postoffice, zstd, LZMA SDK, libzip,
+libpng, Basis Universal, pugixml, Vulkan Memory Allocator, xxHash, Lua, AT3
+Standalone, and libadrenotools/linkernsbypass. ADDITIONAL-NOTICES.txt also covers SFMT, libkirk, xBRZ/HqMAME,
+tinyalloc, FFmpeg-derived AT3 authors, and Retrobit's changes. Static-link inputs
+are an audit superset; the shipped stripped ELF is the final retained-code check.
+Final stripped PPSSPP artifacts:
+- arm64-v8a: 16381120 bytes; SHA-256 896479e3aac859428726e2b2a7a2cab82d199ba0e51c7a48038bfebdba51304f
+- armeabi-v7a: 12273736 bytes; SHA-256 c2366d40299c9f657205c2122983ccf960573e0ee315254b3c32f9b66967fa15
+- x86_64: 19208792 bytes; SHA-256 4d5390e947dff933df1652454e6bcb8689ae4baae3ada80bfe47b0dcd3931a90
+Final stripped NDK r28 libc++_shared runtimes:
+- arm64-v8a: 1253544 bytes; SHA-256 b17919df195f29b0a238468c04171b93cedcdffbe0d30cdc634327cf7f7889bc
+- armeabi-v7a: 850380 bytes; SHA-256 4c8188135d5927f49a2eb5fff96714c5c5ea12e1f09ebbabe3d04aab25b0bd6a
+- x86_64: 1229808 bytes; SHA-256 d6bceb7915ddb75ec4f96f97837efd80cf6084b00ad38e2666728f6cc24a9f68
+
+Native dependencies
+- libchdr (BlastEm, PCSX-ReARMed, and PPSSPP): libchdr and the MAME CHD code carry separate BSD-style notices, reproduced below and in licenses/ppsspp/libchdr.txt.
+- libretro-common VFS implementation (LibretroDroid and PCSX-ReARMed): MIT notice for vfs_implementation.c, reproduced below.
+- Lightrec (PCSX-ReARMed on x86_64): Copyright (C) 2014-2021 Paul Cercueil <paul@crapouillou.net>. LGPL-2.1-or-later; see LGPL-2.1.txt.
+- GNU lightning (PCSX-ReARMed on x86_64): Copyright (C) 2012-2023 Free Software Foundation, Inc. LGPL-3.0-or-later; see LGPL-3.0.txt and GPL-3.0.txt.
+- TLSF 3.1 (PCSX-ReARMed on x86_64): BSD-style notice reproduced below.
+- Zstandard 1.5.7 and its adapted xxHash 0.8.2 (PCSX-ReARMed CHD decoder): upstream offers the BSD-style license reproduced below or GPLv2 (see GPL-2.0.txt). The bundled xxHash attribution is Copyright (c) Yann Collet - Meta Platforms, Inc.
+- LZMA SDK 26.02 (PCSX-ReARMed CHD decoder): upstream public-domain notice reproduced below.
+
+libchdr
+Copyright Romain Tisserand
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the <organization> nor the
+      names of its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL <COPYRIGHT HOLDER> BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+MAME Compressed Hunks of Data file format
+Copyright Aaron Giles
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+    * Neither the name 'MAME' nor the names of its contributors may be
+      used to endorse or promote products derived from this software
+      without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY AARON GILES ''AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL AARON GILES BE LIABLE FOR ANY DIRECT,
+INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+libretro-common VFS implementation
+Copyright  (C) 2010-2020 The RetroArch team
+
+The following license statement only applies to this file (vfs_implementation.c).
+
+Permission is hereby granted, free of charge,
+to any person obtaining a copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software,
+and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+TLSF 3.1
+Copyright (c) 2006-2016, Matthew Conte
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the copyright holder nor the
+      names of its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL MATTHEW CONTE BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+LZMA SDK 26.02
+LZMA SDK is placed in the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or distribute the original LZMA SDK code, either in source code form or as a compiled binary, for any purpose, commercial or non-commercial, and by any means.
 
 Binary provenance
-All bundled cores were built locally for arm64-v8a, armeabi-v7a, x86, and x86_64 with Android NDK 28.0.13004108 from the exact revisions below. Recursive submodules at those revisions form part of the corresponding source.
+The following cores were built locally for the packaged ABIs (arm64-v8a, armeabi-v7a, and x86_64) with Android NDK 28.0.13004108 from the exact revisions below. Recursive submodules at those revisions form part of the corresponding source.
 
-- PicoDrive — 1890c2932234c9d30f4cd3851d02228baae8f09e
-  arm64-v8a d523f816659169941cd25bce4344c83f2cd58b5bad45e5fb3e278e7eef764082
-  armeabi-v7a 074b481b5c3a3890a3b817bfb28508c7c98011f714890067f70e52edcddae1ce
-  x86 240c19dc9c7d363838fd00eee70985e52764a6696c7f7f6186555848b8732210
-  x86_64 5f05e85c78a30dd9c369d545b254a4170bc89faac069cbf09369ba735c2e5116
+- bsnes-mercury — 79d7f9de218b6ffa65a80bbdc5828532bc239232; SPC700 replacement — 6f3f92686b6477654fdc76289516281e91e8d509
+  arm64-v8a a0b62ad2518d81601b76f1c7c2a4ff520aabff7e376d824a6462e14eda3c2aa7
+  armeabi-v7a c5eab7a642c307ca947107c2e19af1315c9b6dae8ff12d45212a9a3663231b75
+  x86_64 718016147176c428ed3dace7115ce80802e09783d21849c85d821feac3c63ecb
+- BlastEm — 1935a96634f89ff43ee43bcdbeb1d7257c70afdb
+  arm64-v8a 3b60cfd465574648c84063874f0f5371a7844edf64c2134d541fcbefc361218d
+  armeabi-v7a 4ed9a406083ca993228559c46b1b6e313d205a2f52c51f0be55a2422c151b7c7
+  x86_64 7b64dd2eb27606ee2b4296631bf418164fa3ceaa2eb0541780e989866613317f
+  Build: Makefile.libretro target core; Android NDK 28.0.13004108; NEW_CORE=1 NOLTO=1; one object directory per packaged ABI.
+  Retained patch: native-patches/blastem-android.patch (GNU Make escaping for generated embedded-data C files; exclude x86-only generator fields from NEW_CORE builds).
+  Strip: llvm-strip --strip-unneeded after linking each shared library.
 
 - FCEUmm — 8997c2bf9503f6d50585b11a1fd7207af53a2426
   arm64-v8a 7dd0bce9d3e6a25b9356484266a2d52521d5990880b90649518a7ba7a22552f9
   armeabi-v7a 80b3312543fed317820a5a8cada6a104d1bec22aaa722f9f497d0a41f67ebd5c
-  x86 4cf95a6956c630de677aa1e5330f1397967909a7fdaea1cc238954ae4418e1fa
   x86_64 f538ec8dbbf903f7f432bffbe589a1770cb3eff711a83ca5e2b88507511d6060
-
-- bsnes-mercury Performance — 79d7f9de218b6ffa65a80bbdc5828532bc239232
-  arm64-v8a 54131794be5f366c729d44fa2f025831029f1b26d3e623d8d4029eef4e04ff22
-  armeabi-v7a 6bd377dbc25116ed1b111a36386c9c5614f99bd3a084d0b0d0b986ffe8c7d7cc
-  x86 0f0412d0f22998c3e50c69538b8c1b3d9c024c289328e47521e273bb8e40289a
-  x86_64 9faa0a363cf7708ff166457025bd3755b57b58958fdb95dc378322c45d25d1eb
 
 - Mupen64Plus-Next — 15bada85906593376e8fd697f1b0b3af3a20f512
   arm64-v8a 5cfa10486ba6342bb1662818a19bac6c73e1ad114adb51b042fac569fc0ef0c9
   armeabi-v7a f1d238f38f4ec4204ba23ed9294039095b4b73b9d581c120994a300888ae453e
-  x86 97ffbf27b6c9684c237679e304b02f1beca79f2cdac006c47a6152b6a85ec0de
   x86_64 2fdacf962861b57e131b630a5ea2e50baf2ceb5abaae564dad9934b75a0e0522
 
 - Gambatte — 77f2567d718b8973d02caa2daa8dce4953faf811
   arm64-v8a 1dea63dd7a5ca8bb2abb930d13b308d43bf31cec75c3c0783ef4567d798463ae
   armeabi-v7a aee9036db0405a2a1aa8fc8fbd1017d434d3d158b2f1dbde87f0c89148f4d0c0
-  x86 7d6af4c9450a4ec15c34ad8ccce6a73ea05aa908ba688057641a69079c2368cd
   x86_64 b559a80d13d593b00d0688d907ac9256dfdaead729a42b99b15f9a1a5195e3e4
 
 - mGBA — 6c062d1407aa4bfec3235cebb12d229abf781779
   arm64-v8a 39cdf246ea47446cba647b4d5c454df5af1635fcdae7a94219bc02d677af963f
   armeabi-v7a 94656d09f85288360bde1b9c4477b912392abf0b258c897aed82f48e038fd433
-  x86 6ed7913d4d785154988009770059561aa1353113d80070ff17dbb33ce29faecf
   x86_64 63324ade5b5fab1fae27ec25f7df0b213f564a2d6917b9badbf9f05d0a9db4bf
-
-- melonDS — 4081e8358e66f1ea11879560be6b813dfeaab75a
-  arm64-v8a 04888db9133ccd6b2524362a4c0ba5e9d69dd6bdd8bb7bdf7a3092df553cbbaf
-  armeabi-v7a 55a6a890ee049c1bfbc697b25aaf692cb87fb8774a1d92eae8e55965ca7d1eac
-  x86 faf16a7720b724f30dbaa1232d33a3d12db4452db02750316b3a5b11a08ff029
-  x86_64 b161b4f78f6c81e010de89895606c7bc503a0594633bfe078bfeaff7375c711a
 
 - Gearsystem — f61994f36f443d338f8660b6ff210ad1ea84054a
   arm64-v8a 91822078753e0c04d3bd7dacfef10b5b26bd9615dc18d78248595c0ff508c509
   armeabi-v7a 4ca56df0d4d76df307d52670727e8e44de4119d6c2ca19300ae68919b3aa84ba
-  x86 d0c959d59b628de0254ae94b94026d3b23e83720063a11c53ae8f934a1bbcbca
   x86_64 4582e2b84a42353ce2ca23df4d67212715fa05b04f68cc0e4240074de7aa447d
 
 - PCSX-ReARMed — 7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e
   arm64-v8a 6d82374b40d33c03857e8bf9b61db6cf35ad67db84f36a7a77e61047dcbadc04
   armeabi-v7a da3b210844d7f1c369c4dec0e984299480c0848057438b13157924eee70026a1
-  x86 71d276a2a047fef4a9382779bcfd0f677cd4f3beab30af4dbb9a0f45e673bc60
   x86_64 5faaa0302cc15e2b1315c45241b6ae5f4ab999579633b58770f1af80ae4a8d17
 
-- PPSSPP — 65181eea1deb7361beb3be6062ea98e8427f2786
-  arm64-v8a c0d076eaeebe1d73f285ec1ff544286489e42f1cfba53e7c024334ea57d27a11
-  armeabi-v7a 1014427a800a7c171b56d934418d98d9e2dcefc4b835b2a2b4ed893208aeabac
-  x86 6a0f4dc574cdac857a5c421dbbcf8c1f76d0edab813b6154b6f1643ad4280a82
-  x86_64 4bf38c72ebd812b4d0a87a6b174bbc3997fab44639c0d30aa55cba21d5f1e98f
+Geolith — Neo Geo AES / MVS
+Upstream: https://gitlab.com/jgemu/geolith
+Libretro port: https://github.com/libretro/geolith-libretro
+Binary source: Libretro Buildbot (Android). The source revision for these prebuilts is unverified.
+License: BSD-3-Clause
+Packaged libgeolith_libretro_android.so SHA-256:
+  arm64-v8a 1cbd695173e690eb8dcbc3d342ce25041f898a0e5ae8bc6471d7e0ae687d296d
+  armeabi-v7a 5f1b1b1314fb34fff470e4f95fc1c3b6afaf2a2832cbc21b6eac63623d17fd0f
+  x86_64 8707027295155b6c9e6b6e3a99cbb9980f722f3f0467fbec84236ffabb4a076e
 
-- Stella — da5a002c318843bea1d233932508b9439798de0d
-  arm64-v8a 47fd4d3220143203722ec336a22a18e5f6b14310e5b2ab97eef1b46a24f02bb0
-  armeabi-v7a c3e51217d83228131da717aa763bc531293a258fe2a68cad07581db2b7f55cbc
-  x86 5076e413b3cf058e9d8479b231cbe20acc8907b6812e0d70ee15a74b9ed256f5
-  x86_64 30817e2b0e2c20d7ce2044fcb91a5369d64b0b938639e2a0b02031be80b841ba
+Copyright (c) 2022-2024 Rupert Carmichael
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Build adjustments retained in the corresponding source:
-- melonDS: treat an empty JIT_ARCH value as disabled.
-- PPSSPP: compile the libpng ARM NEON initialization and filter sources for ARM64; build with RTTI and exceptions enabled.
-- Stella: use strtof/strtod with full-input and errno checks because the selected NDK libc++ does not provide floating-point from_chars.
+- BlastEm: preserve GNU Make escaping for generated embedded-data C files; exclude x86-only generator fields from NEW_CORE builds; use the supported NOLTO=1 release build.
+- PPSSPP: add ARMv7 -O3/Cortex-A7/NEON tuning, ThinLTO, Clang PGO generate/use support, the public-test harness, and libretro profile output; retain strict-aliasing and math-errno correctness flags.
 - Mupen64Plus-Next: generate ABI-specific assembler offset headers from each NDK-built asm_defines object before assembling the dynarec sources.
+

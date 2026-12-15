@@ -29,7 +29,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
 
-private const val USER_AGENT = "Retrobit/1.0 (Android retrospective game library; contact: support@retrobit.app)"
+private const val USER_AGENT = "Retrobit/1.0 (Android retro game library; +https://harbidenyazilim.github.io/Retrobit/; contact: harbidenyazilim@gmail.com)"
 
 private suspend fun httpGet(
     client: OkHttpClient,
@@ -208,6 +208,13 @@ data class GameMetadata(
 ) {
     val hasDetails: Boolean get() = year != null || !genre.isNullOrBlank() ||
         !developer.isNullOrBlank() || !players.isNullOrBlank()
+
+    fun maxPlayersCount(): Int? {
+        val raw = players?.trim() ?: return null
+        return Regex("\\d+").findAll(raw).mapNotNull { it.value.toIntOrNull() }.maxOrNull()
+    }
+
+    val isMultiplayer: Boolean get() = (maxPlayersCount() ?: 1) >= 2
 }
 
 @Serializable
@@ -239,12 +246,38 @@ class GameMetadataRepository(
     fun localFor(game: LibraryGame): GameMetadata? {
         val candidates = localIndex[key(game)].orEmpty().distinctBy { it.id }
         // An importer's old fuzzy catalogId is not sufficient evidence on its own.
-        val catalog = candidates.singleOrNull() ?: return null
-        return games.explicitMetadata(catalog.id)
+        val catalog = candidates.singleOrNull()
+        if (catalog != null) return games.explicitMetadata(catalog.id)
+        return knownMultiplayerHint(game)
     }
 
+    suspend fun preloadLocalAndCached(list: List<LibraryGame>): Map<String, GameMetadata> {
+        if (list.isEmpty()) return emptyMap()
+        loadCache()
+        return buildMap {
+            for (game in list) {
+                val localCandidates = localIndex[key(game)].orEmpty().distinctBy { it.id }.singleOrNull()
+                val explicit = localCandidates?.let { games.explicitMetadata(it.id) }
+                if (explicit != null) {
+                    put(game.id, explicit)
+                    continue
+                }
+                val cachedEntry = cached(key(game))
+                if (cachedEntry != null) {
+                    put(game.id, cachedEntry)
+                    continue
+                }
+                knownMultiplayerHint(game)?.let { put(game.id, it) }
+            }
+        }
+    }
+
+    private fun knownMultiplayerHint(game: LibraryGame): GameMetadata? =
+        multiplayerHintForTitle(game.title)
+
     suspend fun metadataForLibrary(game: LibraryGame): GameMetadata? {
-        localFor(game)?.let { return it }
+        val local = localFor(game)?.takeIf { it.source != SOURCE_HINT }
+        if (local != null) return local
         loadCache()
         val key = key(game)
         cached(key)?.let { return it }
@@ -336,6 +369,40 @@ class GameMetadataRepository(
         private const val MAX_CACHE = 512
         private const val SUCCESS_TTL = 30L * 24 * 60 * 60 * 1000
         private const val MISS_TTL = 10L * 60 * 1000
+        internal const val SOURCE_HINT = "catalog_hint"
+
+        internal fun multiplayerHintForTitle(title: String): GameMetadata? {
+            val norm = MetadataIdentity.name(title).lowercase(Locale.ROOT)
+            if (norm.isBlank()) return null
+            if (FOUR_PLAYER_CLASSICS.any { it in norm }) return GameMetadata(players = "1-4", source = SOURCE_HINT)
+            if (MULTIPLAYER_CLASSICS.any { it in norm }) return GameMetadata(players = "1-2", source = SOURCE_HINT)
+            return null
+        }
+
+        private val FOUR_PLAYER_CLASSICS = listOf(
+            "mario kart", "mario party", "smash bros", "super smash", "goldeneye", "perfect dark",
+            "diddy kong racing", "crash team racing", "crash bash", "bomberman", "nba jam",
+            "nfl blitz", "gauntlet", "micro machines", "f zero x", "power stone",
+            "wwf", "wcw", "twisted metal", "turtles in time", "tmnt"
+        )
+
+        private val MULTIPLAYER_CLASSICS = listOf(
+            "street fighter", "mortal kombat", "tekken", "king of fighters", "fatal fury",
+            "samurai shodown", "darkstalkers", "marvel vs", "x men vs", "capcom vs",
+            "contra", "super c", "double dragon", "streets of rage", "bare knuckle",
+            "golden axe", "final fight", "river city", "battletoads", "sunset riders",
+            "metal slug", "bubble bobble", "snow bros", "chip n dale", "balloon fight",
+            "ice climber", "mario bros", "super mario bros", "super mario world",
+            "mario tennis", "mario golf", "dr mario", "tetris", "puyo", "magical drop",
+            "sonic 2", "sonic the hedgehog 2", "sonic 3", "sonic and knuckles",
+            "gunstar heroes", "toe jam", "toejam", "advance wars", "vigilante 8",
+            "kirby super star", "secret of mana", "donkey kong country", "goof troop",
+            "winning eleven", "pro evolution", "international superstar soccer", "fifa",
+            "nba live", "nhl", "madden", "windjammers", "jackal", "life force",
+            "salamander", "gradius gaiden", "rampage", "joust", "spy vs spy", "worms",
+            "world cup", "nekketsu", "kunio", "goal 3", "ice hockey", "blades of steel",
+            "tecmo"
+        )
     }
 }
 
@@ -360,8 +427,8 @@ private object MetadataIdentity {
         "nes" to setOf("Nintendo Entertainment System", "Famicom"),
         "snes" to setOf("Super Nintendo Entertainment System", "Super Famicom"),
         "n64" to setOf("Nintendo 64"),
-        "gb" to setOf("Game Boy"), "gbc" to setOf("Game Boy Color"),
-        "gba" to setOf("Game Boy Advance"), "nds" to setOf("Nintendo DS"),
+        "gb" to setOf("Game Boy", "Game Boy Color"),
+        "gba" to setOf("Game Boy Advance"),
         "genesis" to setOf(
             "Sega Genesis", "Sega Mega Drive", "Mega Drive", "Sega Genesis/Mega Drive",
             "Master System", "Sega Master System", "Game Gear", "Sega Game Gear"
@@ -379,7 +446,7 @@ private object MetadataIdentity {
         .replace(Regex("\\([^)]*\\)|\\[[^]]*]")) { match ->
         val tag = match.value.substring(1, match.value.length - 1).trim()
         val wikiDisambiguation = Regex(
-            "(?:(?:\\d{4}|Game Boy|Nintendo DS|arcade|NES|SNES|PlayStation) )?(?:video game|arcade game)|NES|SNES",
+            "(?:(?:\\d{4}|Game Boy|arcade|NES|SNES|PlayStation) )?(?:video game|arcade game)|NES|SNES",
             RegexOption.IGNORE_CASE
         ).matches(tag)
         val romDecoration = tag.split(',', '+').all { token ->

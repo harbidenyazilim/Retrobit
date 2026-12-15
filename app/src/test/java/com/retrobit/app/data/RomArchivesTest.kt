@@ -21,6 +21,20 @@ class RomArchivesTest {
     val temp = TemporaryFolder()
 
     @Test
+    fun seekableChannelsReadAndExtractZipAndSevenZWithoutReopeningPath() {
+        withArchives(mapOf("folder/game.cue" to "FILE game.bin BINARY".toByteArray(),
+            "folder/game.bin" to byteArrayOf(1, 2, 3))) { source ->
+            val open = { source.inputStream().channel }
+            assertEquals(2, RomArchives.entriesDirect(open, 20).size)
+            assertEquals("FILE game.bin BINARY", RomArchives.readEntryTextDirect(open, "folder/game.cue"))
+            val target = File(temp.newFolder(), "game.bin")
+            assertEquals(setOf("folder/game.bin"), RomArchives.extractEntriesDirect(open,
+                listOf("folder/game.bin" to target), 100, null))
+            assertArrayEquals(byteArrayOf(1, 2, 3), target.readBytes())
+        }
+    }
+
+    @Test
     fun kindOfDetectsRealContainersRegardlessOfExtension() {
         val members = mapOf("game.bin" to byteArrayOf(1, 2, 3))
         val zip = archive(RomArchives.Kind.Zip, members, "zip-content.7z")
@@ -153,7 +167,7 @@ class RomArchivesTest {
     @Test
     fun extractEntriesEmptyTargetsReturnEmptyEvenForMissingSource() {
         assertTrue(
-            RomArchives.extractEntries(File(temp.root, "missing.zip"), emptyList()).isEmpty()
+            RomArchives.extractEntries(File(temp.root, "missing.zip"), emptyList()).orEmpty().isEmpty()
         )
         assertTrue(temp.root.listFiles()!!.isEmpty())
     }
@@ -164,7 +178,7 @@ class RomArchivesTest {
             val target = File(temp.root, "${source.name}-invalid-batch/game.bin")
             assertTrue(
                 source.name,
-                RomArchives.extractEntries(source, listOf("game.bin" to target)).isEmpty()
+                RomArchives.extractEntries(source, listOf("game.bin" to target)).orEmpty().isEmpty()
             )
             assertFalse(target.exists())
         }

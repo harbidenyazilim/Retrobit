@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="game_genre_action_adventure">Action-aventure</string>
+    <string name="game_genre_jrpg">J-RPG</string>
+    <string name="game_genre_shoot_em_up">Tir à défilement</string>
+</resources>

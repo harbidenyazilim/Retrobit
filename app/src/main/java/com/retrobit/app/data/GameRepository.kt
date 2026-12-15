@@ -14,21 +14,45 @@ class GameRepository(context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val catalogText = runCatching {
-        context.assets.open("games.json").bufferedReader().use { it.readText() }
-    }.getOrDefault("[]")
+    private data class CatalogData(
+        val games: List<CatalogGame>,
+        val sourceFields: Map<String, JsonObject>,
+        val byId: Map<String, CatalogGame>
+    )
 
-    val games: List<CatalogGame> = runCatching {
-        json.decodeFromString<List<CatalogGame>>(catalogText)
-    }.getOrElse { emptyList() }
+    private val appAssets = context.applicationContext.assets
+
+    // Parse games.json once lazily instead of eagerly double-parsing on Application.onCreate main thread.
+    private val catalogData: CatalogData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val catalogText = runCatching {
+            appAssets.open("games.json").bufferedReader().use { it.readText() }
+        }.getOrDefault("[]")
+        val parsed = runCatching { json.parseToJsonElement(catalogText).jsonArray }.getOrNull()
+        if (parsed == null) {
+            CatalogData(emptyList(), emptyMap(), emptyMap())
+        } else {
+            val loadedGames = ArrayList<CatalogGame>(parsed.size)
+            val fieldsMap = HashMap<String, JsonObject>(parsed.size)
+            val idMap = HashMap<String, CatalogGame>(parsed.size)
+            for (element in parsed) {
+                val obj = element.jsonObject
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull
+                if (id != null) fieldsMap[id] = obj
+                runCatching { json.decodeFromJsonElement(CatalogGame.serializer(), obj) }.getOrNull()?.let { game ->
+                    loadedGames += game
+                    idMap[game.id] = game
+                }
+            }
+            CatalogData(loadedGames, fieldsMap, idMap)
+        }
+    }
+
+    val games: List<CatalogGame>
+        get() = catalogData.games
 
     // Keep source fields, not CatalogGame's legacy default action/1/4.5 values, for metadata UI.
-    private val sourceFields: Map<String, JsonObject> = runCatching {
-        json.parseToJsonElement(catalogText).jsonArray.associate { element ->
-            val fields = element.jsonObject
-            fields.getValue("id").jsonPrimitive.content to fields
-        }
-    }.getOrDefault(emptyMap())
+    private val sourceFields: Map<String, JsonObject>
+        get() = catalogData.sourceFields
 
     fun explicitMetadata(id: String): GameMetadata? {
         val fields = sourceFields[id] ?: return null
@@ -43,7 +67,8 @@ class GameRepository(context: Context) {
         ).takeIf { it.hasDetails }
     }
 
-    private val byId = games.associateBy { it.id }
+    private val byId: Map<String, CatalogGame>
+        get() = catalogData.byId
 
     fun findById(id: String?): CatalogGame? = id?.let { byId[it] }
 
@@ -64,7 +89,7 @@ class GameRepository(context: Context) {
     }
 
     companion object {
-        private val SEQUEL_START = Regex("^(\\d+|ii|iii|iv|v|vi|vii|viii|ix|x)\\b")
+        internal val SEQUEL_START = Regex("^(\\d+|ii|iii|iv|v|vi|vii|viii|ix|x)\\b")
 
         fun normalize(value: String): String {
             val stripped = value

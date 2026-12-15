@@ -4,4 +4,5 @@
     <files-path name="covers" path="covers/" />
     <external-files-path name="external_roms" path="roms/" />
     <cache-path name="showcase" path="showcase/" />
+    <cache-path name="phonepad_qr" path="phonepad_qr/" />
 </paths>

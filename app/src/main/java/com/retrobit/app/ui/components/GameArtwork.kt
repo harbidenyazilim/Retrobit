@@ -63,8 +63,51 @@ fun PreviewWithCover(
     maxBlockHeight: Dp = Dp.Infinity,
     coverAtStart: Boolean = false,
     shareCover: Boolean = true,
+    overlayCoverBottomLeft: Boolean = false,
     beside: (@Composable () -> Unit)? = null
 ) {
+    if (overlayCoverBottomLeft && beside == null) {
+        BoxWithConstraints(modifier) {
+            val ratio = coverAspectRatio(console)
+            val isLandscapeBox = ratio > 1.15f
+            val cap = listOf(maxHeight, maxBlockHeight).filter { it.value.isFinite() }.minOrNull() ?: Dp.Infinity
+            val maxCoverW = (maxWidth * if (isLandscapeBox) 0.34f else 0.28f).coerceAtMost(156.dp)
+            val rawSnapH = (maxWidth * 9f / 16f).coerceAtMost(cap)
+            val maxCoverH = minOf(coverHeight, rawSnapH * if (isLandscapeBox) 0.48f else 0.58f).coerceAtLeast(48.dp)
+            val coverH = minOf(maxCoverH, maxCoverW / ratio).coerceAtLeast(46.dp)
+            val coverW = coverH * ratio
+            val hangStart = (coverW * 0.22f).coerceIn(10.dp, 20.dp)
+            val hangBottom = (coverH * 0.28f).coerceIn(10.dp, 22.dp)
+            val snapW = (maxWidth - hangStart).coerceAtLeast(120.dp)
+            val block = (snapW * 9f / 16f + hangBottom).coerceAtMost(cap)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(block)
+                    .align(Alignment.TopCenter)
+            ) {
+                CrtSnap(
+                    snapUrl = snapUrl,
+                    console = console,
+                    scanlines = scanlines,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = hangStart, bottom = hangBottom)
+                )
+                DetailCover(
+                    url = coverUrl,
+                    title = title,
+                    console = console,
+                    framed = framed,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .then(if (shareCover) Modifier.sharedCover(gameId) else Modifier)
+                        .size(coverW, coverH)
+                )
+            }
+        }
+        return
+    }
     BoxWithConstraints(modifier) {
         // The screenshot defines the block height so a column can top-align it. Short screens
         // shrink screenshot and cover together so the cover never outgrows the screenshot.
@@ -127,86 +170,50 @@ private fun DetailCover(
     modifier: Modifier = Modifier
 ) {
     val accent = consoleColor(console)
-    val shape = RoundedCornerShape(8.dp)
-    Box(modifier, contentAlignment = Alignment.Center) {
-        // Console-tinted halo bleeds out behind the cover so it reads as a lit object on the shelf.
+    val shape = RoundedCornerShape(7.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(Color(0xFF0E1016))
+            .padding(1.5.dp),
+        contentAlignment = Alignment.Center
+    ) {
         Box(
             Modifier
-                .matchParentSize()
-                .graphicsLayer { scaleX = 1.32f; scaleY = 1.26f }
-                .drawBehind {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.30f), Color.Transparent),
-                            radius = size.minDimension * 0.72f
-                        )
-                    )
-                }
-        )
-        Box(
-            Modifier
-                .matchParentSize()
-                .shadow(10.dp, shape, ambientColor = accent.copy(alpha = 0.55f), spotColor = accent.copy(alpha = 0.65f))
-                .clip(shape)
+                .fillMaxSize()
+                .clip(RoundedCornerShape(6.dp))
                 .background(
                     Brush.linearGradient(
-                        listOf(accent.copy(alpha = 0.85f), Color(0xFF23232B), accent.copy(alpha = 0.45f))
+                        listOf(accent.copy(alpha = 0.72f), Color(0xFF1F222C), accent.copy(alpha = 0.42f))
                     )
                 )
-                .padding(2.dp)
+                .padding(1.5.dp)
         ) {
             GameCover(
                 url = url,
                 title = title,
                 console = console,
                 modifier = Modifier.fillMaxSize(),
-                corner = 6.dp,
+                corner = 5.dp,
                 framed = framed
-            )
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(
-                        Brush.linearGradient(
-                            0f to Color.White.copy(alpha = 0.22f),
-                            0.38f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.18f)
-                        )
-                    )
             )
         }
     }
 }
 
-private val PerformanceConsoles = setOf("n64", "ps1", "nds", "psp")
+private val PerformanceConsoles = setOf("n64", "ps1", "psp")
 
 @Composable
 fun PerformanceNote(consoleId: String, modifier: Modifier = Modifier.padding(top = 10.dp)) {
     if (consoleId !in PerformanceConsoles) return
-    val isTv = LocalIsTv.current
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.Top) {
-            Icon(Icons.Rounded.Info, null, tint = HintBlue, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(7.dp))
-            Text(
-                stringResource(R.string.performance_note),
-                style = MaterialTheme.typography.labelSmall,
-                color = retroOnSurface(0.75f)
-            )
-        }
-        if (consoleId == "nds" && isTv) {
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(Icons.Rounded.Info, null, tint = HintYellow, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    stringResource(R.string.performance_note_nds_tv),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = retroOnSurface(0.75f)
-                )
-            }
-        }
+    Row(modifier, verticalAlignment = Alignment.Top) {
+        Icon(Icons.Rounded.Info, null, tint = HintBlue, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(
+            stringResource(R.string.performance_note),
+            style = MaterialTheme.typography.labelSmall,
+            color = retroOnSurface(0.75f)
+        )
     }
 }
 

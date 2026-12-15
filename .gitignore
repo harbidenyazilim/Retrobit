@@ -16,3 +16,9 @@ captures/
 *.pem
 .env
 .env.*
+docs/tester list.txt
+build-logs/
+logs/
+compliance/
+__pycache__/
+*.pyc

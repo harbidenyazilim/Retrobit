@@ -1,0 +1,7 @@
+<resources>
+    <string name="archive_mode_title">Choisis comment ajouter des jeux</string>
+    <string name="archive_mode_description">Importer normalement (Recommandé · Le plus stable) : Extra tous les jeux vers le stockage de l\'application. Si tu supprimes ensuite le ZIP d\'origine, l\'espace occupé est le même qu\'avec Économiser de l\'espace — avec des lancements plus rapides et aucun problème d\'autorisation.\n\nÉconomiser de l\'espace : Conserve l\'archive liée et décompresse chaque jeu temporairement au lancement. Évite un espace temporaire supplémentaire pendant l\'importation, mais les gros jeux PS1/PSP démarrent plus lentement, un accès permanent au fournisseur est requis et les jeux en dossier à plusieurs fichiers sont ignorés.</string>
+    <string name="crt_game_loading">Chargement en cours, patiente.</string>
+    <string name="archive_mode_saving">Économiser de l\'espace</string>
+    <string name="archive_mode_import">Importer normalement</string>
+</resources>

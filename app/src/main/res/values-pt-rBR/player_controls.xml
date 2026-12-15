@@ -1,0 +1,21 @@
+<resources>
+    <string name="player_startup_prompt">Como você quer começar? A confirma; B cancela.</string>
+    <string name="player_startup_resume">Continuar do último salvamento</string>
+    <string name="player_startup_fresh">Começar do zero (manter os salvamentos do jogo)</string>
+    <string name="player_startup_fresh_desc">Inicia sem restaurar nenhum estado. A bateria e os salvamentos internos do jogo (SRAM), além de todos os espaços de salvamento manual, são mantidos. Nada é apagado.</string>
+    <string name="player_startup_empty">Não há estado nem salvamento do jogo disponível para continuar.</string>
+    <string name="player_startup_restore_failed">Não foi possível restaurar o progresso salvo. O jogo foi parado e os pontos de recuperação e salvamentos do jogo não serão sobrescritos. Tente de novo, comece do zero ou cancele. Se os salvamentos do jogo não puderem ser lidos, tente de novo ou cancele.</string>
+    <string name="player_startup_retry">Tentar o progresso salvo de novo</string>
+    <string name="player_gamepad_edit">Layout do controle</string>
+    <string name="player_gamepad_reset_swaps">Desfazer as alterações</string>
+    <string name="player_gamepad_instant_save_hint">As alterações são salvas automaticamente neste jogo.</string>
+    <string name="player_gamepad_swap_ab">Trocar A ↔ B</string>
+    <string name="player_gamepad_swap_xy">Trocar X ↔ Y</string>
+    <string name="player_gamepad_swap_l1r1">Trocar L1 ↔ R1</string>
+    <string name="player_gamepad_swap_l2r2">Trocar L2 ↔ R2</string>
+    <string name="player_gamepad_swap_dpad_ranalog">Trocar D-pad ↔ Analógico direito</string>
+    <string name="player_gamepad_turbo">Turbo (Tiro automático)</string>
+    <string name="player_gamepad_save">Salvar botões</string>
+    <string name="player_gamepad_apply_console">Salvar para o console %1$s</string>
+    <string name="player_gamepad_save_failed">Não foi possível salvar as configurações do controle. Tente de novo ou feche.</string>
+</resources>

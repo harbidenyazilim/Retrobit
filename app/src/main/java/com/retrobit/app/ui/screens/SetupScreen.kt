@@ -1,9 +1,14 @@
 package com.retrobit.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -44,6 +52,7 @@ import com.retrobit.app.AppViewModel
 import com.retrobit.app.R
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.ui.components.LocalIsTv
+import com.retrobit.app.ui.components.deviceLayout
 import com.retrobit.app.ui.components.LocalSafeArea
 import com.retrobit.app.ui.components.RequestFocusOnWindowFocus
 import com.retrobit.app.ui.components.RomZipImportCard
@@ -52,11 +61,12 @@ import com.retrobit.app.ui.components.rememberRomZipLauncher
 import com.retrobit.app.ui.components.tvFocus
 
 @Composable
-fun SetupScreen(vm: AppViewModel, isTr: Boolean) {
+fun SetupScreen(vm: AppViewModel, onCustomCatalog: () -> Unit) {
     val isTv = LocalIsTv.current
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val pickZip = rememberRomZipLauncher(vm)
-    val pickFiles = rememberImportLauncher(vm) { vm.completeOnboarding() }
+    val pickFiles = rememberImportLauncher(vm)
     val zipFocusRequester = remember { FocusRequester() }
     RequestFocusOnWindowFocus(zipFocusRequester)
 
@@ -82,18 +92,19 @@ fun SetupScreen(vm: AppViewModel, isTr: Boolean) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
-                        modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                        modifier = Modifier.weight(0.42f).fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(
                             if (compact) 12.dp else 20.dp,
                             Alignment.CenterVertically
                         )
                     ) {
                         SetupIntroduction(landscape = true, compact = compact, isTv = isTv)
-                        SetupPreferences(vm = vm, isTr = isTr, landscape = true)
+                        SetupPreferences(vm = vm, landscape = true)
                     }
                     SetupImportActions(
                         pickZip = pickZip,
                         pickFiles = pickFiles,
+                        onCustomCatalog = onCustomCatalog,
                         onSkip = { vm.completeOnboarding() },
                         importing = importing,
                         zipFocusRequester = zipFocusRequester,
@@ -122,11 +133,12 @@ fun SetupScreen(vm: AppViewModel, isTr: Boolean) {
                         SetupImportActions(
                             pickZip = pickZip,
                             pickFiles = pickFiles,
+                            onCustomCatalog = onCustomCatalog,
                             onSkip = { vm.completeOnboarding() },
                             importing = importing,
                             zipFocusRequester = zipFocusRequester
                         )
-                        SetupPreferences(vm = vm, isTr = isTr, landscape = false)
+                        SetupPreferences(vm = vm, landscape = false)
                     }
                 }
             }
@@ -158,7 +170,7 @@ private fun SetupIntroduction(landscape: Boolean, compact: Boolean, isTv: Boolea
                     modifier = Modifier.size(logoSize)
                 )
                 Text(
-                    text = stringResource(R.string.app_name).uppercase(),
+                    text = stringResource(R.string.app_name).uppercase(java.util.Locale.ROOT),
                     style = brandStyle,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 3.sp,
@@ -172,7 +184,7 @@ private fun SetupIntroduction(landscape: Boolean, compact: Boolean, isTv: Boolea
                 modifier = Modifier.size(logoSize)
             )
             Text(
-                text = stringResource(R.string.app_name).uppercase(),
+                text = stringResource(R.string.app_name).uppercase(java.util.Locale.ROOT),
                 style = brandStyle,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 3.sp,
@@ -194,8 +206,10 @@ private fun SetupIntroduction(landscape: Boolean, compact: Boolean, isTv: Boolea
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SetupPreferences(vm: AppViewModel, isTr: Boolean, landscape: Boolean) {
+private fun SetupPreferences(vm: AppViewModel, landscape: Boolean) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (landscape) Alignment.Start else Alignment.CenterHorizontally,
@@ -220,19 +234,120 @@ private fun SetupPreferences(vm: AppViewModel, isTr: Boolean, landscape: Boolean
                 modifier = Modifier.weight(1f)
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             FilterChip(
-                selected = isTr,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_TR) },
+                selected = settings.language == SettingsData.LANGUAGE_SYSTEM,
+                onClick = { vm.setLanguage(SettingsData.LANGUAGE_SYSTEM) },
                 modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text(stringResource(R.string.language_tr)) }
+                label = { Text("AUTO", maxLines = 1, softWrap = false) }
             )
             FilterChip(
-                selected = !isTr,
+                selected = settings.language == SettingsData.LANGUAGE_EN,
                 onClick = { vm.setLanguage(SettingsData.LANGUAGE_EN) },
                 modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text(stringResource(R.string.language_en)) }
+                label = { Text("EN", maxLines = 1, softWrap = false) }
             )
+            FilterChip(
+                selected = settings.language == SettingsData.LANGUAGE_TR,
+                onClick = { vm.setLanguage(SettingsData.LANGUAGE_TR) },
+                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
+                label = { Text("TR", maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = settings.language == SettingsData.LANGUAGE_ES,
+                onClick = { vm.setLanguage(SettingsData.LANGUAGE_ES) },
+                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
+                label = { Text("ES", maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = settings.language == SettingsData.LANGUAGE_PT_BR,
+                onClick = { vm.setLanguage(SettingsData.LANGUAGE_PT_BR) },
+                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
+                label = { Text("PT-BR", maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = settings.language == SettingsData.LANGUAGE_DE,
+                onClick = { vm.setLanguage(SettingsData.LANGUAGE_DE) },
+                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
+                label = { Text("DE", maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = settings.language == SettingsData.LANGUAGE_FR,
+                onClick = { vm.setLanguage(SettingsData.LANGUAGE_FR) },
+                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
+                label = { Text("FR", maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = settings.language == SettingsData.LANGUAGE_JA,
+                onClick = { vm.setLanguage(SettingsData.LANGUAGE_JA) },
+                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
+                label = { Text("日本語", maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = settings.language == SettingsData.LANGUAGE_IT,
+                onClick = { vm.setLanguage(SettingsData.LANGUAGE_IT) },
+                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
+                label = { Text("IT", maxLines = 1, softWrap = false) }
+            )
+        }
+        PhonePadPromo(settings.layoutMode)
+    }
+}
+
+@Composable
+private fun PhonePadPromo(layoutMode: String) {
+    val context = LocalContext.current
+    val phone = context.deviceLayout(layoutMode) == SettingsData.LAYOUT_PHONE
+    val shape = RoundedCornerShape(16.dp)
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = { context.openPhonepad(layoutMode) },
+        shape = shape,
+        color = colors.surface,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth().tvFocus(shape)
+    ) {
+        Box(
+            modifier = Modifier.background(
+                Brush.horizontalGradient(
+                    listOf(colors.primary.copy(alpha = 0.26f), colors.primary.copy(alpha = 0.10f), colors.surface)
+                )
+            )
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(52.dp).background(colors.primary, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_phone_pad),
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp),
+                        colorFilter = ColorFilter.tint(colors.onPrimary)
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = stringResource(R.string.pad_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = stringResource(if (phone) R.string.pad_hub_desc_phone else R.string.pad_setup_desc_short),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }
@@ -241,6 +356,7 @@ private fun SetupPreferences(vm: AppViewModel, isTr: Boolean, landscape: Boolean
 private fun SetupImportActions(
     pickZip: () -> Unit,
     pickFiles: () -> Unit,
+    onCustomCatalog: () -> Unit,
     onSkip: () -> Unit,
     importing: Boolean,
     zipFocusRequester: FocusRequester,
@@ -272,6 +388,17 @@ private fun SetupImportActions(
                 modifier = Modifier.weight(1f)
             )
         }
+        Text(
+            text = stringResource(R.string.setup_pick_files_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+        )
+        OutlinedButton(
+            onClick = onCustomCatalog,
+            shape = buttonShape,
+            modifier = Modifier.fillMaxWidth().tvFocus(buttonShape)
+        ) { Text(stringResource(R.string.catalog_source), textAlign = TextAlign.Center) }
         OutlinedButton(
             onClick = onSkip,
             enabled = !importing,

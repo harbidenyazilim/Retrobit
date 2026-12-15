@@ -103,3 +103,9 @@ val RetroTypography = Typography(
     labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
     labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = 0.4.sp)
 )
+
+/** Hints and secondary labels at 10-12 sp do not read from a couch; lift only those two styles. */
+val RetroTypographyTv = RetroTypography.copy(
+    labelSmall = RetroTypography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+    labelMedium = RetroTypography.labelMedium.copy(fontSize = 13.sp, lineHeight = 17.sp)
+)

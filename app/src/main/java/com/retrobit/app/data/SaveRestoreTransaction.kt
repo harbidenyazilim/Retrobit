@@ -17,9 +17,21 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
+/** Why a restore stopped; the caller turns this into an actionable message. */
+internal sealed interface RestoreOutcome {
+    data class Restored(val count: Int) : RestoreOutcome
+    data object Empty : RestoreOutcome
+    data object Corrupt : RestoreOutcome
+    data object StorageFull : RestoreOutcome
+    data object AccessDenied : RestoreOutcome
+    data object Failed : RestoreOutcome
+}
+
 internal object SaveRestoreTransaction {
     private const val WORK_PREFIX = ".saves-restore-"
     private const val MANIFEST = "manifest.txt"
+
+    private class CorruptBackup(cause: Throwable) : Exception(cause)
 
     fun isSaveFile(name: String): Boolean =
         name.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf(
@@ -34,7 +46,17 @@ internal object SaveRestoreTransaction {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             Unit
         }
-    ): Int = synchronized(AtomicFiles) {
+    ): Int = (restoreOutcome(savesDir, input, moveTree) as? RestoreOutcome.Restored)?.count ?: 0
+
+    fun restoreOutcome(
+        savesDir: File,
+        input: InputStream,
+        moveTree: (File, File) -> Unit = { source, target ->
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            Unit
+        },
+        extractArchive: (File, File) -> Int = ::extract
+    ): RestoreOutcome = synchronized(AtomicFiles) {
         var workspace: File? = null
         var committed = false
         return try {
@@ -57,22 +79,41 @@ internal object SaveRestoreTransaction {
             val work = checkNotNull(workspace)
             val staged = File(work, "staged")
             check(staged.mkdir()) { "Cannot create staged saves" }
-            val count = extract(File(work, "input.zip"), staged.canonicalFile)
-            if (count == 0) return 0
+            val count = try {
+                extractArchive(File(work, "input.zip"), staged.canonicalFile)
+            } catch (failure: Throwable) {
+                throw CorruptBackup(failure)
+            }
+            if (count == 0) return RestoreOutcome.Empty
             if (live.exists()) copyMissing(live, staged, live.canonicalFile)
             writeManifest(work, live.name, "committing")
             commit(live, staged, File(work, "previous"), File(work, "failed"), moveTree)
             writeManifest(work, live.name, "committed")
             committed = true
-            count
-        } catch (_: Throwable) {
-            0
+            RestoreOutcome.Restored(count)
+        } catch (failure: Throwable) {
+            classify(failure)
         } finally {
             workspace?.let { work ->
                 // A failed rollback must retain the only intact original tree.
                 if (committed || !exists(File(work, "previous"))) discard(work)
             }
         }
+    }
+
+    private fun classify(failure: Throwable): RestoreOutcome {
+        val chain = generateSequence(failure) { it.cause }.toList()
+        return when {
+            chain.any { it is SecurityException } -> RestoreOutcome.AccessDenied
+            chain.any { isNoSpace(it) } -> RestoreOutcome.StorageFull
+            chain.any { it is CorruptBackup } -> RestoreOutcome.Corrupt
+            else -> RestoreOutcome.Failed
+        }
+    }
+
+    private fun isNoSpace(failure: Throwable): Boolean {
+        val message = failure.message?.lowercase(Locale.ROOT) ?: return false
+        return "enospc" in message || "no space left" in message
     }
 
     /**

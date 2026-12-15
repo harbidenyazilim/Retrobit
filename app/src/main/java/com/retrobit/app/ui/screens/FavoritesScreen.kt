@@ -30,7 +30,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
+import java.text.Collator
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,9 +47,12 @@ import com.retrobit.app.ui.components.HintGreen
 import com.retrobit.app.ui.components.HintRed
 import com.retrobit.app.ui.components.HintYellow
 import com.retrobit.app.ui.components.LocalSafeArea
+import com.retrobit.app.ui.components.LocalUiSounds
+import com.retrobit.app.ui.components.UiSound
 import com.retrobit.app.ui.components.RetroBackdrop
 import com.retrobit.app.ui.components.RetroChip
 import com.retrobit.app.ui.components.RetroGameCard
+import com.retrobit.app.ui.components.coverAspectRatio
 import com.retrobit.app.ui.components.RetroPanel
 import com.retrobit.app.ui.components.RetroTopBar
 import com.retrobit.app.ui.components.consoleStyle
@@ -84,12 +89,16 @@ fun FavoritesScreen(
     val present = remember(all) {
         ConsoleCatalog.consoles.filter { c -> all.any { it.consoleId == c.id } }
     }
-    val shown = remember(all, consoleFilter, sort) {
+    val appLocale = LocalConfiguration.current.locales[0]
+    val collator = remember(appLocale) {
+        Collator.getInstance(appLocale).apply { strength = Collator.PRIMARY }
+    }
+    val shown = remember(all, consoleFilter, sort, collator) {
         val filtered = all.filter { consoleFilter == null || it.consoleId == consoleFilter }
         when (sort) {
             SORT_RECENT -> filtered.sortedByDescending { it.lastPlayedAt }
             SORT_MOST -> filtered.sortedWith(compareByDescending<LibraryGame> { it.playSeconds }.thenByDescending { it.playCount })
-            else -> filtered.sortedBy { it.title.lowercase() }
+            else -> filtered.sortedWith { a, b -> collator.compare(a.title, b.title) }
         }
     }
     val focusedGame = shown.firstOrNull { it.id == focusedId }
@@ -99,9 +108,11 @@ fun FavoritesScreen(
     val backFocus = remember { FocusRequester() }
     var refocusIndex by remember { mutableStateOf<Int?>(null) }
     val openedAt = remember { android.os.SystemClock.uptimeMillis() }
+    val sounds = LocalUiSounds.current
 
     fun removeFocused() {
         val game = focusedGame ?: return
+        sounds.play(UiSound.Favorite)
         refocusIndex = shown.indexOf(game)
         vm.toggleLibraryFavorite(game)
     }
@@ -183,11 +194,18 @@ fun FavoritesScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = retroOnSurface(0.7f)
                             )
+                            Spacer(Modifier.height(14.dp))
+                            RetroChip(
+                                stringResource(R.string.favorites_empty_action),
+                                selected = false,
+                                accent = accent,
+                                onClick = onBack
+                            )
                         }
                     }
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(118.dp),
+                        columns = GridCells.Adaptive(136.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 16.dp),
@@ -210,29 +228,40 @@ fun FavoritesScreen(
                                 onDetails = { onDetails(game) },
                                 onFocused = { focusedId = game.id },
                                 focusRequester = requester,
-                                entryDelayMs = rememberEntryDelay(openedAt, i)
+                                entryDelayMs = rememberEntryDelay(openedAt, i),
+                                coverSlot = remember(shown) {
+                                    shown.minOf { coverAspectRatio(ConsoleCatalog.get(it.consoleId)) }
+                                }
                             )
                         }
                     }
                 }
             }
             GamepadHintBar(
-                hints = listOf(
-                    GamepadHint("A", stringResource(R.string.play), HintGreen) { focusedGame?.let { vm.playLibrary(it) } },
-                    GamepadHint("B", stringResource(R.string.hint_back), HintRed, onBack),
-                    GamepadHint("X", stringResource(R.string.remove_favorite), HintBlue, ::removeFocused),
-                    GamepadHint("Y", stringResource(R.string.hint_random), HintYellow) {
-                        shown.randomOrNull()?.let { vm.playLibrary(it) }
-                    },
-                    GamepadHint("START", stringResource(R.string.hint_menu), retroOnSurface(), onSettings)
-                ),
+                hints = buildList {
+                    if (shown.isNotEmpty()) {
+                        add(GamepadHint("A", stringResource(R.string.play), HintGreen) {
+                            focusedGame?.let { vm.playLibrary(it) }
+                        })
+                    }
+                    add(GamepadHint("B", stringResource(R.string.hint_back), HintRed, onBack))
+                    if (shown.isNotEmpty()) {
+                        add(GamepadHint("X", stringResource(R.string.remove_favorite), HintBlue, ::removeFocused))
+                        add(GamepadHint("Y", stringResource(R.string.hint_random), HintYellow) {
+                            shown.randomOrNull()?.let { vm.playLibrary(it) }
+                        })
+                    }
+                    add(GamepadHint("START", stringResource(R.string.hint_menu), retroOnSurface(), onSettings))
+                },
                 modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                 trailing = {
-                    Text(
-                        stringResource(R.string.hint_hold_details),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = retroOnSurface(0.55f)
-                    )
+                    if (shown.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.hint_hold_details),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = retroOnSurface(0.55f)
+                        )
+                    }
                 }
             )
         }

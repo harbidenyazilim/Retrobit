@@ -164,6 +164,21 @@ class ImportTitleTest {
         assertTrue(ImportTitle.claim("psx", "Final Fantasy VII (Disc 2).cue", seen))
     }
 
+    @Test
+    fun deduplicatesMergedNamesRomanNumeralsAndMinorTypos() {
+        val seen = mutableSetOf<String>()
+        assertTrue(ImportTitle.claim("nes", "All-Pro Basketball (USA).nes", seen))
+        assertFalse(ImportTitle.claim("nes", "AllProBasketball.nes", seen))
+        assertFalse(ImportTitle.claim("nes", "allprobasketball (U).zip", seen))
+
+        assertTrue(ImportTitle.claim("nes", "Adventure Island 2 (USA).nes", seen))
+        assertFalse(ImportTitle.claim("nes", "Adventure Island II (USA).nes", seen))
+        assertFalse(ImportTitle.claim("nes", "Adventura Island II.nes", seen))
+        // Sequel number must still remain distinct!
+        assertTrue(ImportTitle.claim("nes", "Adventure Island 3 (USA).nes", seen))
+        assertTrue(ImportTitle.claim("nes", "Adventure Island (USA).nes", seen))
+    }
+
     private fun game(id: String, fileName: String, title: String, consoleId: String = "genesis") =
         LibraryGame(id = id, title = title, consoleId = consoleId, filePath = "/roms/$consoleId/$fileName", fileName = fileName)
 }

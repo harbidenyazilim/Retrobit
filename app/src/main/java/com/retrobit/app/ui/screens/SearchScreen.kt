@@ -1,5 +1,7 @@
 package com.retrobit.app.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -45,6 +48,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,9 +57,12 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -73,9 +81,14 @@ import com.retrobit.app.ui.components.HintYellow
 import com.retrobit.app.ui.components.LocalIsTv
 import com.retrobit.app.ui.components.LocalRetroTheme
 import com.retrobit.app.ui.components.LocalSafeArea
+import com.retrobit.app.ui.components.LocalUiSounds
+import com.retrobit.app.ui.components.OrionPill
+import com.retrobit.app.ui.components.UiSound
+import com.retrobit.app.ui.components.orionTonalPair
 import com.retrobit.app.ui.components.RetroBackdrop
 import com.retrobit.app.ui.components.RetroChip
 import com.retrobit.app.ui.components.RetroGameCard
+import com.retrobit.app.ui.components.coverAspectRatio
 import com.retrobit.app.ui.components.RetroInk
 import com.retrobit.app.ui.components.RetroPanel
 import com.retrobit.app.ui.components.RetroTopBar
@@ -84,11 +97,23 @@ import com.retrobit.app.ui.components.retroOnSurface
 import com.retrobit.app.ui.components.retroShortcuts
 import com.retrobit.app.ui.theme.PixelFont
 import kotlinx.coroutines.delay
+import java.text.Collator
+import java.util.Locale
+
+private val kofQuery = Regex("""\bkof\s*(?=\d|\b)""")
+private val fighterQuery = Regex("""\bking of fighters?\b""")
+
+internal fun searchTitleKey(title: String): String =
+    GameRepository.normalize(title)
+        .replace(kofQuery, "king of fighters ")
+        .replace(fighterQuery, "king of fighters").trim()
 
 private const val NON_LETTER = '#'
 
-private fun initialOf(title: String): Char =
-    title.firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' } ?: NON_LETTER
+private fun initialOf(title: String, locale: Locale): Char {
+    val ch = title.trimStart().firstOrNull() ?: return NON_LETTER
+    return if (ch.isLetter()) ch.toString().uppercase(locale).firstOrNull() ?: NON_LETTER else NON_LETTER
+}
 
 @Composable
 fun SearchScreen(
@@ -110,41 +135,93 @@ fun SearchScreen(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val safe = LocalSafeArea.current
     val isTv = LocalIsTv.current
+    val configuration = LocalConfiguration.current
+    val narrow = configuration.screenWidthDp < 600
+    val appLocale = configuration.locales[0]
+    val collator = remember(appLocale) {
+        Collator.getInstance(appLocale).apply { strength = Collator.PRIMARY }
+    }
     val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    BackHandler(enabled = isTv) {
+        keyboard?.hide()
+        onBack()
+    }
     val fieldFocus = remember { FocusRequester() }
     val letterFocus = remember { FocusRequester() }
 
     val present = remember(library) {
-        ConsoleCatalog.consoles.filter { c -> library.any { it.consoleId == c.id } }
+        val presentIds = library.mapTo(HashSet()) { it.consoleId }
+        ConsoleCatalog.consoles.filter { it.id in presentIds }
     }
-    val letters = remember(library, consoleFilter) {
-        library.asSequence()
-            .filter { consoleFilter == null || it.consoleId == consoleFilter }
-            .map { initialOf(it.title) }
-            .toSortedSet(compareBy { if (it == NON_LETTER) ' ' else it })
-            .toList()
+    // Precompute normalized titles and CollationKeys off the main thread so opening Search with
+    // 3,700+ games never freezes the UI thread.
+    var normalizedTitles by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(library) {
+        normalizedTitles = withContext(Dispatchers.Default) {
+            library.associate { it.id to searchTitleKey(it.title) }
+        }
     }
-    // Normalising every title on each keystroke is wasted work; rebuild only when the library does.
-    val normalizedTitles = remember(library) {
-        library.associate { it.id to GameRepository.normalize(it.title) }
+    var letters by remember { mutableStateOf<List<Char>>(emptyList()) }
+    LaunchedEffect(library, consoleFilter, appLocale, collator) {
+        letters = withContext(Dispatchers.Default) {
+            library.asSequence()
+                .filter { consoleFilter == null || it.consoleId == consoleFilter }
+                .map { initialOf(it.title, appLocale) }
+                .distinct()
+                .sortedWith { a, b ->
+                    when {
+                        a == b -> 0
+                        a == NON_LETTER -> -1
+                        b == NON_LETTER -> 1
+                        else -> collator.compare(a.toString(), b.toString())
+                    }
+                }
+                .toList()
+        }
     }
-    val results = remember(query, consoleFilter, letter, library, normalizedTitles) {
-        val wanted = GameRepository.normalize(query)
-        // A lone character is read as "titles starting with", like the letter strip; normalising
-        // would drop it entirely when it is an article such as "a".
-        val single = query.trim().singleOrNull()
-        library.asSequence()
-            .filter { consoleFilter == null || it.consoleId == consoleFilter }
-            .filter { letter == null || initialOf(it.title) == letter }
-            .filter {
+    var suggestions by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<LibraryGame>>(emptyList()) }
+    LaunchedEffect(query, consoleFilter, letter, library, normalizedTitles, appLocale, collator) {
+        if (query.isNotEmpty()) delay(50)
+        val text = query
+        val system = consoleFilter
+        val initial = letter
+        val keysById = normalizedTitles
+        val (matches, approximate) = withContext(Dispatchers.Default) {
+            val wanted = searchTitleKey(text)
+            val single = text.trim().singleOrNull()
+            val candidates = library.asSequence()
+                .filter { system == null || it.consoleId == system }
+                .filter { initial == null || initialOf(it.title, appLocale) == initial }
+            fun key(game: LibraryGame) = keysById[game.id] ?: searchTitleKey(game.title)
+            val filtered = candidates.filter {
                 when {
                     single != null -> it.title.trimStart().startsWith(single, ignoreCase = true)
-                    wanted.isBlank() -> true
-                    else -> normalizedTitles[it.id]?.contains(wanted) == true
+                    wanted.isBlank() -> text.isBlank() || it.title.contains(text.trim(), ignoreCase = true)
+                    else -> key(it).contains(wanted) || it.title.contains(text.trim(), ignoreCase = true)
                 }
+            }.toList()
+            if (filtered.isEmpty() && wanted.length in 4..80) {
+                val limit = if (wanted.length >= 9) 2 else 1
+                val numbers = wanted.filter(Char::isDigit)
+                val near = candidates.mapNotNull { game ->
+                    val title = key(game)
+                    if (numbers != title.filter(Char::isDigit)) return@mapNotNull null
+                    val distance = com.retrobit.app.data.CoverRepository.damerauLevenshteinBounded(wanted, title, limit)
+                    if (distance in 1..limit) distance to game else null
+                }.sortedBy { it.first }.take(6).map { it.second }.toList()
+                return@withContext near to near.isNotEmpty()
             }
-            .sortedBy { it.title.lowercase() }
-            .toList()
+            val keys = filtered.associate { it.id to collator.getCollationKey(it.title) }
+            filtered.sortedWith { a, b ->
+                val ka = keys[a.id]
+                val kb = keys[b.id]
+                if (ka != null && kb != null) ka.compareTo(kb) else a.title.compareTo(b.title, ignoreCase = true)
+            } to false
+        }
+        results = matches
+        suggestions = approximate
     }
     val focusedGame = results.firstOrNull { it.id == focusedId }
     val backdrop = focusedGame?.consoleId ?: consoleFilter
@@ -173,43 +250,73 @@ fun SearchScreen(
             )
     ) {
         RetroBackdrop(backdrop, scanlines = settings.uiScanlines, dim = 0.35f)
+        val sounds = LocalUiSounds.current
         Column(Modifier.fillMaxSize().padding(safe).imePadding()) {
-            RetroTopBar(
-                title = stringResource(R.string.search),
-                subtitle = pluralStringResource(R.plurals.games_plural, results.size, results.size),
-                accent = accent,
-                onBack = onBack
-            ) {
+            val searchField: @Composable (Modifier) -> Unit = { fieldModifier ->
+                val cs = MaterialTheme.colorScheme
+                val retro = LocalRetroTheme.current
+                val (searchBg, searchFg) = orionTonalPair(if (retro) accent else cs.primary)
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text(stringResource(R.string.search_hint), color = retroOnSurface(0.5f)) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = accent) },
+                    onValueChange = { text ->
+                        if (text != query) {
+                            letter = null
+                            consoleFilter = null
+                            focusedId = null
+                        }
+                        query = text
+                    },
+                    placeholder = { Text(stringResource(R.string.search_hint), color = retroOnSurface(0.55f)) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = if (retro) accent else cs.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
                     trailingIcon = {
                         if (query.isNotBlank()) {
-                            IconButton(onClick = { query = "" }) {
+                            IconButton(onClick = {
+                                sounds.play(UiSound.Confirm)
+                                query = ""
+                            }) {
                                 Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel), tint = retroOnSurface())
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = OrionPill,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focusManager.moveFocus(FocusDirection.Down) }),
+                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.moveFocus(FocusDirection.Down) }),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = retroOnSurface(),
                         unfocusedTextColor = retroOnSurface(),
-                        focusedContainerColor = if (LocalRetroTheme.current) Color.Black.copy(alpha = 0.6f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        unfocusedContainerColor = if (LocalRetroTheme.current) Color.Black.copy(alpha = 0.45f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        focusedBorderColor = accent,
-                        unfocusedBorderColor = if (LocalRetroTheme.current) Color.White.copy(alpha = 0.2f)
-                        else MaterialTheme.colorScheme.outlineVariant,
-                        cursorColor = accent
+                        focusedContainerColor = if (retro) cs.surfaceContainerHigh.copy(alpha = 0.85f)
+                        else cs.surfaceContainerHigh,
+                        unfocusedContainerColor = if (retro) cs.surfaceContainer.copy(alpha = 0.72f)
+                        else cs.surfaceContainerHigh.copy(alpha = 0.86f),
+                        focusedBorderColor = if (retro) accent else cs.primary,
+                        unfocusedBorderColor = if (retro) Color.White.copy(alpha = 0.18f)
+                        else cs.outlineVariant.copy(alpha = 0.55f),
+                        cursorColor = if (retro) accent else cs.primary
                     ),
-                    modifier = Modifier.width(420.dp).focusRequester(fieldFocus)
+                    modifier = fieldModifier.focusRequester(fieldFocus)
                 )
+            }
+            val filtersActive = query.isNotBlank() || consoleFilter != null || letter != null
+            RetroTopBar(
+                title = stringResource(R.string.search),
+                subtitle = if (suggestions) stringResource(R.string.search_close_titles) else if (filtersActive && results.size < library.size) {
+                    "${results.size} / ${library.size}"
+                } else pluralStringResource(R.plurals.games_plural, results.size, results.size),
+                accent = accent,
+                onBack = onBack
+            ) {
+                if (!narrow) searchField(Modifier.widthIn(max = 420.dp))
+            }
+            if (narrow) {
+                searchField(Modifier.fillMaxWidth().padding(bottom = 8.dp))
             }
             if (present.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
@@ -261,11 +368,27 @@ fun SearchScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = retroOnSurface(0.7f)
                             )
+                            if (filtersActive) {
+                                Spacer(Modifier.height(14.dp))
+                                RetroChip(
+                                    stringResource(R.string.search_empty_action),
+                                    selected = false,
+                                    accent = accent,
+                                    onClick = {
+                                        query = ""
+                                        consoleFilter = null
+                                        letter = null
+                                    }
+                                )
+                            }
                         }
                     }
                 } else {
+                    val coverSlot = remember(results) {
+                        results.minOf { coverAspectRatio(ConsoleCatalog.get(it.consoleId)) }
+                    }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(112.dp),
+                        columns = GridCells.Adaptive(132.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 16.dp),
@@ -287,28 +410,37 @@ fun SearchScreen(
                                 onPlay = { vm.playLibrary(game) },
                                 onDetails = { onDetails(game) },
                                 onFocused = { focusedId = game.id },
-                                focusRequester = requester
+                                focusRequester = requester,
+                                coverSlot = coverSlot
                             )
                         }
                     }
                 }
             }
             GamepadHintBar(
-                hints = listOf(
-                    GamepadHint("A", stringResource(R.string.play), HintGreen) { focusedGame?.let { vm.playLibrary(it) } },
-                    GamepadHint("B", stringResource(R.string.hint_back), HintRed, onBack),
-                    GamepadHint("Y", stringResource(R.string.hint_random), HintYellow) {
-                        results.randomOrNull()?.let { vm.playLibrary(it) }
-                    },
-                    GamepadHint("START", stringResource(R.string.hint_menu), retroOnSurface(), onSettings)
-                ),
+                hints = buildList {
+                    if (results.isNotEmpty()) {
+                        add(GamepadHint("A", stringResource(R.string.play), HintGreen) {
+                            focusedGame?.let { vm.playLibrary(it) }
+                        })
+                    }
+                    add(GamepadHint("B", stringResource(R.string.hint_back), HintRed, onBack))
+                    if (results.isNotEmpty()) {
+                        add(GamepadHint("Y", stringResource(R.string.hint_random), HintYellow) {
+                            results.randomOrNull()?.let { vm.playLibrary(it) }
+                        })
+                    }
+                    add(GamepadHint("START", stringResource(R.string.hint_menu), retroOnSurface(), onSettings))
+                },
                 modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                 trailing = {
-                    Text(
-                        stringResource(R.string.hint_hold_details),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = retroOnSurface(0.55f)
-                    )
+                    if (results.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.hint_hold_details),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = retroOnSurface(0.55f)
+                        )
+                    }
                 }
             )
         }
@@ -330,6 +462,7 @@ private fun LetterKey(
     Box(
         modifier
             .size(32.dp)
+            .semantics { this.selected = selected }
             .clip(shape)
             .background(
                 when {

@@ -1,0 +1,7 @@
+<resources>
+    <string name="archive_mode_title">Choose how to add games</string>
+    <string name="archive_mode_description">Import normally (Recommended · Most stable): Extracts all games into app storage. Once you delete the original ZIP afterward, storage usage is the same as Save space — with faster launches and no permission issues.\n\nSave space: Keeps the archive linked and unpacks each game temporarily on launch. Avoids temporary extra space during import, but big PS1/PSP games start slower, permanent provider access is required, and multi-file folder games are skipped.</string>
+    <string name="crt_game_loading">Loading, please wait.</string>
+    <string name="archive_mode_saving">Save space</string>
+    <string name="archive_mode_import">Import normally</string>
+</resources>

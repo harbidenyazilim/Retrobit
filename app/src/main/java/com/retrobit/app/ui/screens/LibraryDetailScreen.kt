@@ -32,7 +32,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +67,7 @@ import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.ui.components.RetroPanel
 import androidx.compose.ui.res.pluralStringResource
 import com.retrobit.app.data.SettingsData
+import com.retrobit.app.data.snapUrlFor
 import com.retrobit.app.ui.components.ConsoleStyle
 import com.retrobit.app.ui.components.ConsoleWordmark
 import com.retrobit.app.ui.components.GamepadHint
@@ -73,7 +76,10 @@ import com.retrobit.app.ui.components.HintBlue
 import com.retrobit.app.ui.components.HintGreen
 import com.retrobit.app.ui.components.HintRed
 import com.retrobit.app.ui.components.LocalSafeArea
+import com.retrobit.app.ui.components.LocalUiSounds
 import com.retrobit.app.ui.components.MetaCell
+import com.retrobit.app.ui.components.UiSound
+import com.retrobit.app.ui.components.orionSpringPress
 import com.retrobit.app.ui.components.PerformanceNote
 import com.retrobit.app.ui.components.PreviewWithCover
 import com.retrobit.app.ui.components.TurkishFlag
@@ -90,7 +96,6 @@ import com.retrobit.app.ui.components.playTimeLabel
 import com.retrobit.app.ui.components.retroOnSurface
 import com.retrobit.app.ui.components.retroShortcuts
 import com.retrobit.app.ui.components.rememberLocalSnap
-import com.retrobit.app.ui.components.snapUrlFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -128,15 +133,28 @@ fun LibraryDetailScreen(
     }
 
     var confirmRemove by remember { mutableStateOf(false) }
+    var webCover by remember { mutableStateOf(false) }
     val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.setCustomCover(game.id, uri)
     }
     val playFocus = remember { FocusRequester() }
     val console = ConsoleCatalog.get(game.consoleId)
     val style = consoleStyle(console)
-    var fileSize by remember { mutableStateOf(-2L) }
+    var fileSize by remember { mutableLongStateOf(-2L) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isIndexedArchive = game.filePath.startsWith("content://")
     LaunchedEffect(game.filePath) {
-        fileSize = withContext(Dispatchers.IO) { com.retrobit.app.data.romSizeOnDisk(game.filePath) }
+        fileSize = withContext(Dispatchers.IO) {
+            if (isIndexedArchive) {
+                val uriText = game.filePath.substringBefore('#')
+                val accessible = runCatching {
+                    context.contentResolver.openFileDescriptor(android.net.Uri.parse(uriText), "r")?.use { true } ?: false
+                }.getOrDefault(false)
+                if (accessible) -2L else -1L
+            } else {
+                com.retrobit.app.data.romSizeOnDisk(game.filePath)
+            }
+        }
     }
     val exists = fileSize != -1L
     val favorite = game.isFavorite(favorites)
@@ -202,6 +220,7 @@ fun LibraryDetailScreen(
                             dateFormat = dateFormat,
                             playFocus = playFocus,
                             onPickCover = { runCatching { pickCover.launch("image/*") } },
+                            onSearchWeb = { webCover = true },
                             onRequestRemove = { confirmRemove = true },
                             modifier = Modifier.weight(0.54f).fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
@@ -242,6 +261,7 @@ fun LibraryDetailScreen(
                             dateFormat = dateFormat,
                             playFocus = playFocus,
                             onPickCover = { runCatching { pickCover.launch("image/*") } },
+                            onSearchWeb = { webCover = true },
                             onRequestRemove = { confirmRemove = true },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -263,7 +283,10 @@ fun LibraryDetailScreen(
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
-            title = { Text(stringResource(R.string.remove_from_library)) },
+            title = {
+                BindPhonePadDialog { confirmRemove = false }
+                Text(stringResource(R.string.remove_from_library))
+            },
             text = { Text(stringResource(R.string.remove_confirm)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -278,6 +301,10 @@ fun LibraryDetailScreen(
                 }
             }
         )
+    }
+
+    if (webCover) {
+        CoverWebSearchDialog(vm = vm, game = game, onDismiss = { webCover = false })
     }
 }
 
@@ -299,10 +326,14 @@ private fun DetailBody(
     dateFormat: DateFormat,
     playFocus: FocusRequester,
     onPickCover: () -> Unit,
+    onSearchWeb: () -> Unit,
     onRequestRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uriHandler = LocalUriHandler.current
+    val sounds = LocalUiSounds.current
+    val needsExternalPlayer = settings.playerMode == SettingsData.PLAYER_INTERNAL && console?.cores?.isEmpty() == true
+    val canPlay = exists && !needsExternalPlayer
     Column(modifier) {
         ConsoleWordmark(console, size = 22.sp, showStrip = true)
         Spacer(Modifier.height(10.dp))
@@ -324,6 +355,7 @@ private fun DetailBody(
             when {
                 fileSize == -1L -> stringResource(R.string.file_missing)
                 settings.playerMode != SettingsData.PLAYER_INTERNAL -> null
+                needsExternalPlayer -> stringResource(R.string.external_player_required)
                 game.consoleId in installedCores -> stringResource(R.string.rom_ready)
                 else -> stringResource(R.string.rom_core_pending)
             },
@@ -342,16 +374,19 @@ private fun DetailBody(
             PlayButton(
                 label = stringResource(R.string.play),
                 accent = style.accent,
-                enabled = exists,
+                enabled = canPlay,
                 onClick = { vm.playLibrary(game) },
-                modifier = Modifier.focusRequester(playFocus)
+                modifier = if (canPlay) Modifier.focusRequester(playFocus) else Modifier
             )
             RetroNavButton(
                 if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 stringResource(if (favorite) R.string.remove_favorite else R.string.add_favorite),
                 style.accent,
-                { vm.toggleLibraryFavorite(game) },
-                modifier = Modifier.height(48.dp)
+                {
+                    sounds.play(UiSound.Favorite)
+                    vm.toggleLibraryFavorite(game)
+                },
+                modifier = (if (canPlay) Modifier else Modifier.focusRequester(playFocus)).height(48.dp)
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -415,26 +450,53 @@ private fun DetailBody(
                 Modifier.weight(1f)
             )
         }
+        val exportSave = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument(com.retrobit.app.data.SaveBackupManager.SAVE_EXPORT_MIME)
+        ) { uri -> uri?.let { vm.exportGameSave(game.id, it) } }
+        val importSave = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri -> uri?.let { vm.importGameSave(game.id, it) } }
         Spacer(Modifier.height(14.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (settings.supporterUnlocked) {
-                RetroNavButton(
-                    Icons.Rounded.Image,
-                    stringResource(R.string.cover_change),
-                    style.accent,
-                    onPickCover
-                )
-                if (settings.customCovers.containsKey(game.id)) {
-                    RetroNavButton(
-                        Icons.Rounded.Restore,
-                        stringResource(R.string.cover_reset),
-                        style.accent,
-                        { vm.clearCustomCover(game.id) }
-                    )
+            RetroNavButton(
+                Icons.Rounded.Search,
+                stringResource(R.string.cover_web_title),
+                style.accent,
+                onSearchWeb
+            )
+            RetroNavButton(
+                Icons.Rounded.Save,
+                stringResource(R.string.save_export_game),
+                style.accent,
+                onClick = {
+                    val safeName = game.title.replace(Regex("[^A-Za-z0-9._ -]+"), "_").trim().ifBlank { game.id }
+                    runCatching { exportSave.launch("$safeName.srm") }
                 }
+            )
+            RetroNavButton(
+                Icons.Rounded.Save,
+                stringResource(R.string.save_import_game),
+                style.accent,
+                onClick = {
+                    runCatching { importSave.launch(arrayOf("*/*")) }
+                }
+            )
+            RetroNavButton(
+                Icons.Rounded.Image,
+                stringResource(R.string.cover_manager_pick),
+                style.accent,
+                onPickCover
+            )
+            if (settings.customCovers.containsKey(game.id)) {
+                RetroNavButton(
+                    Icons.Rounded.Delete,
+                    stringResource(R.string.cover_manager_remove),
+                    style.accent,
+                    { vm.clearCustomCover(game.id) }
+                )
             }
             RetroNavButton(
                 Icons.Rounded.Delete,
@@ -490,7 +552,7 @@ private fun SystemPanel(
                 color = retroOnSurface()
             )
             Text(
-                console.localizedDescription(isTr),
+                console.localizedDescription(androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language),
                 style = MaterialTheme.typography.bodySmall,
                 color = retroOnSurface(0.72f),
                 maxLines = 3,
@@ -535,16 +597,21 @@ private fun PlayButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(24.dp)
+    val sounds = LocalUiSounds.current
+    val shape = CircleShape
     val fill = if (enabled) accent else retroOnSurface(0.2f)
     Row(
         modifier
-            .height(48.dp)
+            .orionSpringPress(interaction, allowFocusLift = true)
+            .height(50.dp)
             .clip(shape)
             .background(fill)
             .border(if (focused) 3.dp else 0.dp, if (focused) retroOnSurface() else Color.Transparent, shape)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 26.dp),
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
+                sounds.play(UiSound.Confirm)
+                onClick()
+            }
+            .padding(horizontal = 28.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val content = if (enabled) onAccent(accent) else retroOnSurface(0.6f)

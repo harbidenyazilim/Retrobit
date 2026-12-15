@@ -2,6 +2,7 @@ package com.retrobit.app.ui.minigames
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,18 +22,21 @@ import kotlin.math.sin
 
 internal typealias GameSound = com.retrobit.app.ui.components.UiSound
 
-/** One bounded 30 Hz clock per active game; no catch-up after backgrounding or IO stalls. */
+internal val LocalMiniGamePaused = compositionLocalOf { false }
+
+/** One bounded 60 Hz clock per active game; no catch-up after backgrounding or IO stalls. */
 @Composable
 internal fun GameFrames(running: Boolean, frame: (Float) -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val paused = LocalMiniGamePaused.current
     val currentFrame by rememberUpdatedState(frame)
-    LaunchedEffect(lifecycle, running) {
-        if (!running) return@LaunchedEffect
+    LaunchedEffect(lifecycle, running, paused) {
+        if (!running || paused) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var last = withFrameNanos { it }
             while (true) {
                 val now = withFrameNanos { it }
-                if (now - last >= 30_000_000L) {
+                if (now - last >= 15_000_000L) {
                     val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     last = now
                     currentFrame(dt)
