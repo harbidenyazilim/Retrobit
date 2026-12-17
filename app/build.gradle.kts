@@ -31,8 +31,8 @@ if (!hasReleaseSigning && releaseSigningValues.any { !it.isNullOrBlank() }) {
     throw GradleException("Set all RETROBIT_STORE_* and RETROBIT_KEY_* signing variables together.")
 }
 
-val appVersionCode = 102
-val appVersionName = "1.25.7"
+val appVersionCode = 103
+val appVersionName = "1.25.8"
 // 32-bit x86 is gone from Play's device fleets; keep only 64-bit x86_64 for emulator/Chromebook
 // installs. This trims the upload payload without touching what ARM devices receive.
 val packagedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
