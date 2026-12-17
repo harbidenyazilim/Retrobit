@@ -31,6 +31,15 @@ class ImportTitleTest {
     }
 
     @Test
+    fun reconcilesStoredTitlesWithoutReplacingCatalogNamesWithFilenames() {
+        val catalog = game("catalog", "adnd.nes", "Advanced Dungeons &amp;amp; Dragons", "nes")
+        assertEquals("Advanced Dungeons & Dragons", reconciledLibraryTitle(catalog))
+        val legacy = game("legacy", "10-Yard &amp; Fight (USA).nes", "Yard &amp; Fight", "nes")
+        assertEquals("10-Yard & Fight", reconciledLibraryTitle(legacy))
+        assertEquals("Custom title", reconciledLibraryTitle(legacy.copy(title = "Custom title")))
+    }
+
+    @Test
     fun identityIgnoresRegionRevisionContainerAndCase() {
         val seen = mutableSetOf<String>()
         assertTrue(ImportTitle.claim("nes", "01 - Super_Mario_Bros. (USA) (Rev 1) [!].zip", seen))

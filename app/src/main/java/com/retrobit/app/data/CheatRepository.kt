@@ -2,7 +2,9 @@ package com.retrobit.app.data
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -94,10 +96,14 @@ class CheatRepository internal constructor(filesDir: File) {
 
     suspend fun checkCrashAndDisableCheats(gameId: String): Boolean = withContext(Dispatchers.IO) {
         synchronized(AtomicFiles) {
-            val markers = listOf(applyingMarker, sessionMarker).filter { it.isFile && it.readText() == gameId }
+            val markers = listOf(applyingMarker, sessionMarker).filter { marker ->
+                runCatching { marker.isFile && marker.readText() == gameId }.getOrDefault(false)
+            }
             if (markers.isEmpty()) return@synchronized false
             val file = File(packsDir, "$gameId.json")
-            val pack = if (file.isFile) json.decodeFromString<CheatPack>(file.readText()) else null
+            val pack = runCatching {
+                if (file.isFile) json.decodeFromString<CheatPack>(file.readText()) else null
+            }.getOrNull()
             val changed = pack != null && pack.entries.any { it.enabled }
             if (pack != null && changed) {
                 writePack(gameId, pack.copy(entries = pack.entries.map { it.copy(enabled = false) }))
@@ -148,8 +154,11 @@ class CheatRepository internal constructor(filesDir: File) {
 
             // Pass 1: Search indexed cheat databases across primary and fallback systems.
             for (system in systems) {
+                ensureActive()
                 val index = try {
                     indexFor(system).also { anyIndexSucceeded = true }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     Log.w(TAG, "cheat index failed for $system", error)
                     emptyList()
@@ -183,10 +192,10 @@ class CheatRepository internal constructor(filesDir: File) {
             }
             for (system in systems.take(2)) {
                 for (candidate in directBases) {
+                    ensureActive()
                     val downloaded = downloadCht(system, candidate) ?: continue
                     val entries = parse(downloaded.second)
                     if (entries.isNotEmpty()) {
-                        anyIndexSucceeded = true
                         return@withContext Result.Found(CheatPack(downloaded.first, candidate, entries))
                     }
                 }

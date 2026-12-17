@@ -3,6 +3,7 @@ package com.retrobit.app.data
 import android.content.Context
 import android.util.Log
 import com.retrobit.app.data.db.RetrobitDatabase
+import com.retrobit.app.data.external.decodeHtmlEntities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -115,15 +116,12 @@ class LibraryRepository(private val context: Context) {
         return withContext(Dispatchers.IO) { synchronized(mutationLock, block) }
     }
 
-    /** Repairs numeric names cut by the old track-number rule. */
+    /** Repairs legacy import titles and persists the corrected display titles. */
     private fun reconcileTitles(games: List<LibraryGame>): List<LibraryGame> {
         val updates = mutableMapOf<String, String>()
         games.forEach { game ->
-            val base = game.fileName.substringBeforeLast('.')
-            if (game.title == ImportTitle.legacy(base)) {
-                val repaired = ImportTitle.clean(base)
-                if (repaired != game.title) updates[game.id] = repaired
-            }
+            val repaired = reconciledLibraryTitle(game)
+            if (repaired != game.title) updates[game.id] = repaired
         }
         if (updates.isEmpty()) return games
         db.updateTitles(updates)
@@ -198,7 +196,9 @@ class LibraryRepository(private val context: Context) {
     suspend fun addLibraryGames(games: List<LibraryGame>): List<LibraryGame> = mutate {
         if (games.isEmpty()) return@mutate emptyList()
         val uniqueIncoming = ArrayList<LibraryGame>(games.size)
-        for (game in games) {
+        for (incoming in games) {
+            val title = decodeHtmlEntities(incoming.title)
+            val game = if (title == incoming.title) incoming else incoming.copy(title = title)
             val keys = ImportTitle.gameIdentities(game)
             if (ImportTitle.hasDuplicate(keys, identityIndex)) continue
             identityIndex.addAll(keys)
@@ -272,6 +272,16 @@ class LibraryRepository(private val context: Context) {
         }
     }
 
+    /** Atomically repoints a compacted ROM to its compressed archive while preserving id, saves and metadata. */
+    suspend fun updateGameStorage(id: String, filePath: String, pendingEntry: String?) = mutate {
+        db.updateGameStorage(id, filePath, pendingEntry)
+        val updated = _library.value.map {
+            if (it.id == id) it.copy(filePath = filePath, pendingEntry = pendingEntry, unpackedPath = null) else it
+        }
+        _library.value = updated
+        rebuildIdentityIndex(updated)
+    }
+
     fun createLibraryGame(
         title: String,
         consoleId: String,
@@ -311,4 +321,10 @@ class LibraryRepository(private val context: Context) {
     fun favoriteKey(catalogId: String) = "catalog:$catalogId"
 
     // endregion
+}
+
+internal fun reconciledLibraryTitle(game: LibraryGame): String {
+    val base = game.fileName.substringBeforeLast('.')
+    val title = if (game.title == ImportTitle.legacy(base)) ImportTitle.clean(base) else game.title
+    return decodeHtmlEntities(title)
 }

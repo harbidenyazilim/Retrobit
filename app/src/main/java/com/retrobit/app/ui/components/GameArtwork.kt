@@ -21,6 +21,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,19 +38,86 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.retrobit.app.R
 import com.retrobit.app.data.ConsoleInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /** How far the box art rises over the screenshot's lower edge; the two stay visually attached. */
 private val CoverOverlap = 42.dp
+
+/** Use the retail shape for the slot and fit regional artwork inside it without cropping. */
+fun coverAspectRatio(console: ConsoleInfo?): Float = when (console?.id) {
+    "snes", "n64" -> 1.4f
+    "nes", "genesis", "psp", "neogeo" -> 0.72f
+    "gb", "gba", "pce", "ps1", "saturn", "segacd" -> 1f
+    else -> if (console?.glyph == "disc") 1f else 0.74f
+}
+
+@Composable
+internal fun CoverImage(
+    url: String,
+    title: String,
+    modifier: Modifier,
+    crossfade: Boolean,
+    onState: (AsyncImagePainter.State) -> Unit
+) {
+    val context = LocalContext.current
+    val source = url.trim()
+    val request = remember(context, source, crossfade) {
+        ImageRequest.Builder(context)
+            .data(source)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .memoryCacheKey(source)
+            .diskCacheKey(source)
+            .scale(Scale.FIT)
+            .precision(Precision.INEXACT)
+            .crossfade(if (crossfade) 100 else 0)
+            .build()
+    }
+    var attempt by remember(request) { mutableIntStateOf(0) }
+    var retry by remember(request) { mutableStateOf(false) }
+    LaunchedEffect(request, retry) {
+        if (retry && attempt == 0) {
+            delay(500)
+            retry = false
+            attempt++
+        }
+    }
+    // Keep retries local to this visible slot. Leaving composition cancels both work and retry.
+    key(request, attempt) {
+        AsyncImage(
+            model = request,
+            contentDescription = title,
+            modifier = modifier,
+            contentScale = ContentScale.Fit,
+            onState = { state ->
+                onState(state)
+                if (state is AsyncImagePainter.State.Error && state.result.throwable !is CancellationException &&
+                    attempt == 0
+                ) retry = true
+            }
+        )
+    }
+}
 
 /**
  * Screenshot with the box art rising over its lower edge. A start-aligned cover follows the
@@ -71,7 +145,8 @@ fun PreviewWithCover(
             val ratio = coverAspectRatio(console)
             val isLandscapeBox = ratio > 1.15f
             val cap = listOf(maxHeight, maxBlockHeight).filter { it.value.isFinite() }.minOrNull() ?: Dp.Infinity
-            val maxCoverW = (maxWidth * if (isLandscapeBox) 0.34f else 0.28f).coerceAtMost(156.dp)
+            val maxCoverWCap = if (maxWidth >= 500.dp) 240.dp else 156.dp
+            val maxCoverW = (maxWidth * if (isLandscapeBox) 0.36f else 0.30f).coerceAtMost(maxCoverWCap)
             val rawSnapH = (maxWidth * 9f / 16f).coerceAtMost(cap)
             val maxCoverH = minOf(coverHeight, rawSnapH * if (isLandscapeBox) 0.48f else 0.58f).coerceAtLeast(48.dp)
             val coverH = minOf(maxCoverH, maxCoverW / ratio).coerceAtLeast(46.dp)
@@ -86,14 +161,6 @@ fun PreviewWithCover(
                     .height(block)
                     .align(Alignment.TopCenter)
             ) {
-                CrtSnap(
-                    snapUrl = snapUrl,
-                    console = console,
-                    scanlines = scanlines,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = hangStart, bottom = hangBottom)
-                )
                 DetailCover(
                     url = coverUrl,
                     title = title,
@@ -103,6 +170,14 @@ fun PreviewWithCover(
                         .align(Alignment.BottomStart)
                         .then(if (shareCover) Modifier.sharedCover(gameId) else Modifier)
                         .size(coverW, coverH)
+                )
+                CrtSnap(
+                    snapUrl = snapUrl,
+                    console = console,
+                    scanlines = scanlines,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = hangStart, bottom = hangBottom)
                 )
             }
         }
@@ -129,12 +204,6 @@ fun PreviewWithCover(
                 .height(block)
                 .align(Alignment.TopCenter)
         ) {
-            CrtSnap(
-                snapUrl = snapUrl,
-                console = console,
-                scanlines = scanlines,
-                modifier = Modifier.fillMaxSize().padding(bottom = cover - overlap)
-            )
             DetailCover(
                 url = coverUrl,
                 title = title,
@@ -146,6 +215,12 @@ fun PreviewWithCover(
                     .then(if (shareCover) Modifier.sharedCover(gameId) else Modifier)
                     .height(cover)
                     .aspectRatio(coverAspectRatio(console))
+            )
+            CrtSnap(
+                snapUrl = snapUrl,
+                console = console,
+                scanlines = scanlines,
+                modifier = Modifier.fillMaxSize().padding(bottom = cover - overlap)
             )
             if (beside != null) {
                 Box(
@@ -171,8 +246,10 @@ private fun DetailCover(
 ) {
     val accent = consoleColor(console)
     val shape = RoundedCornerShape(7.dp)
+    // Compose the cover's Coil request before the larger snapshot, but draw it above the snapshot.
     Box(
         modifier
+            .zIndex(1f)
             .clip(shape)
             .background(Color(0xFF0E1016))
             .padding(1.5.dp),
@@ -190,7 +267,7 @@ private fun DetailCover(
                 .padding(1.5.dp)
         ) {
             GameCover(
-                url = url,
+                url = url?.trim(),
                 title = title,
                 console = console,
                 modifier = Modifier.fillMaxSize(),

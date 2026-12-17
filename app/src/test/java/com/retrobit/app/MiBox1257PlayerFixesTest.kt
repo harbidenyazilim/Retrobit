@@ -4,6 +4,7 @@ import com.retrobit.app.data.CoreManager
 import com.retrobit.app.data.NeoGeoFirmware
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.ui.player.needsMvsBootMask
+import com.retrobit.app.ui.player.neoGeoBootDuration
 import com.retrobit.app.ui.screens.searchTitleKey
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -18,6 +19,15 @@ import java.nio.file.Files
 import java.util.zip.CRC32
 
 class MiBox1257PlayerFixesTest {
+    @Test
+    fun neoGeoSelfTestMaskRunsLongOnlyOnFirstColdMvsBoot() {
+        assertEquals(2_400L, neoGeoBootDuration(mvs = true, firstPlay = true, restoring = false))
+        for (firstPlay in listOf(true, false)) {
+            assertEquals(950L, neoGeoBootDuration(mvs = true, firstPlay = firstPlay, restoring = true))
+            assertEquals(950L, neoGeoBootDuration(mvs = false, firstPlay = firstPlay, restoring = false))
+        }
+        assertEquals(950L, neoGeoBootDuration(mvs = true, firstPlay = false, restoring = false))
+    }
 
     @Test
     fun metalslug4Canonical4mCromDoesNotSwapAndHalfSwappedDoesSwap() {

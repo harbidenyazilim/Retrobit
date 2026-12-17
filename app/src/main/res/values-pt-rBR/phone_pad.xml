@@ -77,4 +77,5 @@
     <string name="pad_float_on">D-pad flutuante: Ligado</string>
     <string name="pad_float_off">D-pad flutuante: Desligado</string>
     <string name="pad_back_again">Pressione Voltar de novo para sair</string>
+    <string name="pad_disconnect">Desconectar</string>
 </resources>

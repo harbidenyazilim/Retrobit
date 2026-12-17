@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -32,8 +35,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -66,16 +72,25 @@ fun SupporterUpgradeDialog(
     onDismiss: () -> Unit,
     heroContent: (@Composable () -> Unit)? = null
 ) {
-    val locale = LocalConfiguration.current.locales[0]
+    val config = LocalConfiguration.current
+    val locale = config.locales[0]
+    // A 1080p TV dialog is only ~540dp tall, so cap the sheet and let the taller hero, the perks and
+    // the purchase button scroll into view instead of running off the window edge.
+    val sheetMaxHeight = (config.screenHeightDp - 32).dp
+    val buyFocus = remember { FocusRequester() }
+    val closeFocus = remember { FocusRequester() }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BindPhonePadDialog(onDismiss = onDismiss)
+        RequestFocusOnWindowFocus(if (BuildConfig.PLAY_BILLING) buyFocus else closeFocus)
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 620.dp),
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 660.dp)
+                .fillMaxWidth()
+                .heightIn(max = sheetMaxHeight),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(
@@ -91,8 +106,10 @@ fun SupporterUpgradeDialog(
             tonalElevation = 8.dp
         ) {
             Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                Modifier
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -168,8 +185,6 @@ fun SupporterUpgradeDialog(
                     stringResource(R.string.premium_preview_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
                     lineHeight = 16.sp
                 )
 
@@ -244,7 +259,9 @@ fun SupporterUpgradeDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             onClick = onDismiss,
-                            modifier = Modifier.tvFocus(RoundedCornerShape(12.dp), UpgradeViolet)
+                            modifier = Modifier
+                                .focusRequester(closeFocus)
+                                .tvFocus(RoundedCornerShape(12.dp), UpgradeViolet)
                         ) {
                             Text(stringResource(R.string.premium_preview_close))
                         }
@@ -255,7 +272,9 @@ fun SupporterUpgradeDialog(
                                     onBuy()
                                     onDismiss()
                                 },
-                                modifier = Modifier.tvFocus(RoundedCornerShape(14.dp), UpgradeGold),
+                                modifier = Modifier
+                                    .focusRequester(buyFocus)
+                                    .tvFocus(RoundedCornerShape(14.dp), UpgradeGold),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = UpgradeViolet,

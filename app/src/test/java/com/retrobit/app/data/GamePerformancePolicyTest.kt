@@ -8,6 +8,19 @@ import org.junit.Test
 
 class GamePerformancePolicyTest {
     @Test
+    fun autoPersistsOnlySamplesThatChangeTheNextLaunchProfile() {
+        val balanced = GamePerformancePolicy.BALANCED
+        val performance = GamePerformancePolicy.PERFORMANCE
+        assertEquals(true, GamePerformancePolicy.shouldPersistSample(null, balanced, 60f))
+        assertFalse(GamePerformancePolicy.shouldPersistSample(balanced, balanced, 52f))
+        assertFalse(GamePerformancePolicy.shouldPersistSample(performance, performance, 53f))
+        assertFalse(GamePerformancePolicy.shouldPersistSample(balanced, balanced, 42f))
+        assertEquals(true, GamePerformancePolicy.shouldPersistSample(balanced, performance, 42f))
+        assertEquals(true, GamePerformancePolicy.shouldPersistSample(performance, balanced, 56f))
+        assertFalse(GamePerformancePolicy.shouldPersistSample(null, balanced, Float.NaN))
+    }
+
+    @Test
     fun automaticProfileUsesMeasuredPerformanceWithHysteresis() {
         val slow = GamePerformancePolicy.automaticMode(GamePerformancePolicy.BALANCED, 42f)
         assertEquals(GamePerformancePolicy.PERFORMANCE, slow)
@@ -20,6 +33,11 @@ class GamePerformancePolicyTest {
     @Test
     fun constrainedDefaultsRemoveGpuHeavyWorkWithoutSkippingReadbacks() {
         val balanced = GamePerformancePolicy.variables(GamePerformancePolicy.BALANCED, true)
+        assertEquals("Fast", balanced["ppsspp_io_timing_method"])
+        assertEquals("disabled", balanced["ppsspp_software_rendering"])
+        assertEquals("disabled", balanced["ppsspp_skip_buffer_effects"])
+        assertEquals("enabled", balanced["ppsspp_fast_memory"])
+        assertEquals("enabled", balanced["ppsspp_frame_duplication"])
         assertEquals("480x272", balanced["ppsspp_internal_resolution"])
         assertEquals("Disabled", balanced["ppsspp_mulitsample_level"])
         assertEquals("No buffer", balanced["ppsspp_inflight_frames"])

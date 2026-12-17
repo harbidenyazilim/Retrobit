@@ -108,6 +108,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
@@ -131,9 +132,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
-import coil.request.ImageRequest
 import com.retrobit.app.AppViewModel
 import com.retrobit.app.BuildConfig
 import com.retrobit.app.R
@@ -157,14 +156,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
-
-/** Common retail box proportions; regional art is always fitted, never cropped to this slot. */
-fun coverAspectRatio(console: ConsoleInfo?): Float = when (console?.id) {
-    "snes", "n64" -> 1.4f
-    "gb", "gba", "pce", "ps1", "saturn", "segacd" -> 1f
-    "nes", "genesis", "psp", "neogeo" -> 0.72f
-    else -> if (console?.glyph == "disc") 1f else 0.74f
-}
 
 fun consoleColor(console: ConsoleInfo?): Color = Color(console?.color ?: 0xFF5B4BDB)
 
@@ -570,48 +561,211 @@ fun GameCover(
     ) {
         val backdropBmp = backdrop
         if (showMonogram && !imageReady) {
-            if (backdropBmp != null) {
-                Image(
-                    bitmap = backdropBmp,
-                    contentDescription = null,
-                    modifier = Modifier.matchParentSize(),
-                    contentScale = ContentScale.Crop
-                )
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.55f))
-                )
-            }
-            Column(
-                Modifier.align(Alignment.Center).padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ConsoleGlyph(console?.glyph, Modifier.size(30.dp), accent.copy(alpha = 0.65f))
-                Text(
-                    title.take(2).uppercase(Locale.ROOT),
-                    color = accent.copy(alpha = 0.65f),
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
+            ConsoleDefaultCover(
+                console = console,
+                title = title,
+                accent = accent,
+                backdrop = backdropBmp,
+                modifier = Modifier.matchParentSize()
+            )
         }
         if (!url.isNullOrBlank()) {
             val fade = !constrained && !LocalReducedMotion.current
-            val request = remember(context, url, constrained, fade) {
-                ImageRequest.Builder(context)
-                    .data(url)
-                    .apply { if (constrained) size(384, 512) }
-                    .crossfade(if (fade) 100 else 0)
-                    .build()
-            }
-            AsyncImage(
-                model = request,
-                contentDescription = title,
+            CoverImage(
+                url = url,
+                title = title,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit,
+                crossfade = fade,
                 onState = { state -> imageReady = state is AsyncImagePainter.State.Success }
+            )
+        }
+    }
+}
+
+/**
+ * Authentic console-culture default boxart shown when a game has no downloaded cover image.
+ * Mirrors each platform's iconic physical packaging (NES Black-Box, SNES 4-color ribbon,
+ * SEGA Mega Drive grid, PS1 jewel-case spine, PSP UMD header, Neo Geo MVS/AES gold stripe, etc.).
+ */
+@Composable
+private fun ConsoleDefaultCover(
+    console: ConsoleInfo?,
+    title: String,
+    accent: Color,
+    backdrop: ImageBitmap?,
+    modifier: Modifier = Modifier
+) {
+    val cid = console?.id.orEmpty()
+    val shortName = console?.shortName ?: cid.uppercase(Locale.ROOT).ifBlank { "RETRO" }
+    val baseGradient = remember(cid, accent) {
+        when (cid) {
+            "nes" -> listOf(Color(0xFF1A1B20), Color(0xFF0E0F12))
+            "snes" -> listOf(Color(0xFF23222B), Color(0xFF13131A))
+            "n64" -> listOf(Color(0xFF161C2E), Color(0xFF0B0E18))
+            "gb" -> listOf(Color(0xFF333640), Color(0xFF1E2027))
+            "gba" -> listOf(Color(0xFF28214A), Color(0xFF15122B))
+            "genesis" -> listOf(Color(0xFF16171C), Color(0xFF0B0C10))
+            "ps1" -> listOf(Color(0xFF1E222E), Color(0xFF11131B))
+            "psp" -> listOf(Color(0xFF121826), Color(0xFF090C14))
+            "neogeo" -> listOf(Color(0xFF1D170E), Color(0xFF0F0C08))
+            else -> listOf(Color(0xFF1E212B), Color(0xFF11131A))
+        }
+    }
+    Box(
+        modifier
+            .background(Brush.verticalGradient(baseGradient))
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                when (cid) {
+                    "nes" -> {
+                        // Iconic 1985 NES Black-Box: subtle pixel grid + bold red left rail & bottom bar
+                        val step = (w / 10f).coerceAtLeast(10f)
+                        val gridColor = Color.White.copy(alpha = 0.045f)
+                        var x = step
+                        while (x < w) {
+                            drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+                            x += step
+                        }
+                        var y = step
+                        while (y < h) {
+                            drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                            y += step
+                        }
+                        drawRect(Color(0xFFE52521), Offset(0f, 0f), Size(w * 0.07f, h))
+                        drawRect(Color(0xFFE52521).copy(alpha = 0.9f), Offset(w * 0.12f, h * 0.84f), Size(w * 0.76f, h * 0.045f))
+                    }
+                    "snes" -> {
+                        // Super Famicom / SNES 4-color diagonal ribbon
+                        val colors = listOf(Color(0xFFE60012), Color(0xFFFFD100), Color(0xFF00A651), Color(0xFF0052CC))
+                        val stripeW = w * 0.055f
+                        colors.forEachIndexed { idx, c ->
+                            val startX = w * 0.62f + idx * stripeW * 1.15f
+                            val path = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(startX, 0f)
+                                lineTo(startX + stripeW, 0f)
+                                lineTo(startX - h * 0.30f + stripeW, h * 0.42f)
+                                lineTo(startX - h * 0.30f, h * 0.42f)
+                                close()
+                            }
+                            drawPath(path, c.copy(alpha = 0.85f))
+                        }
+                        drawRect(Color(0xFF6B5CE7).copy(alpha = 0.35f), Offset(0f, h * 0.86f), Size(w, h * 0.14f))
+                    }
+                    "n64" -> {
+                        // N64 4-color prism corner stripes + classic gold bottom rule
+                        val stripes = listOf(Color(0xFFE60012), Color(0xFF009E49), Color(0xFF0066CC), Color(0xFFFFC700))
+                        val sw = w * 0.045f
+                        stripes.forEachIndexed { i, c ->
+                            drawRect(c.copy(alpha = 0.9f), Offset(i * sw, 0f), Size(sw, h * 0.14f))
+                        }
+                        drawRect(Color(0xFFFFC700).copy(alpha = 0.85f), Offset(0f, h * 0.89f), Size(w, h * 0.035f))
+                    }
+                    "gb" -> {
+                        // Classic Game Boy cartridge top grip grooves + magenta accent
+                        for (i in 0..3) {
+                            val gy = h * (0.06f + i * 0.035f)
+                            drawRect(Color.White.copy(alpha = 0.10f), Offset(w * 0.08f, gy), Size(w * 0.84f, h * 0.014f))
+                        }
+                        drawRect(Color(0xFF8B1D5E).copy(alpha = 0.85f), Offset(0f, h * 0.84f), Size(w, h * 0.06f))
+                    }
+                    "gba" -> {
+                        // GBA metallic cartridge arch + vibrant indigo/cyan stripe
+                        drawRect(Color(0xFF5B4BDB).copy(alpha = 0.9f), Offset(0f, 0f), Size(w, h * 0.11f))
+                        drawRect(Color(0xFF38BDF8).copy(alpha = 0.85f), Offset(0f, h * 0.11f), Size(w, h * 0.025f))
+                        drawRect(Color.White.copy(alpha = 0.07f), Offset(w * 0.08f, h * 0.18f), Size(w * 0.84f, h * 0.68f))
+                    }
+                    "genesis" -> {
+                        // Iconic SEGA Mega Drive / Genesis black grid + bold crimson stripe
+                        val step = (w / 9f).coerceAtLeast(10f)
+                        val gridColor = Color.White.copy(alpha = 0.065f)
+                        var x = step
+                        while (x < w) {
+                            drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.1f)
+                            x += step
+                        }
+                        var y = step
+                        while (y < h) {
+                            drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.1f)
+                            y += step
+                        }
+                        drawRect(Color(0xFFD91E2A), Offset(0f, 0f), Size(w * 0.11f, h))
+                        drawRect(Color.White.copy(alpha = 0.85f), Offset(w * 0.11f, 0f), Size(w * 0.015f, h))
+                    }
+                    "ps1" -> {
+                        // Authentic PlayStation 1 jewel-case black left spine
+                        val spineW = w * 0.15f
+                        drawRect(Color(0xFF0A0A0D), Offset(0f, 0f), Size(spineW, h))
+                        drawRect(Color(0xFF3B82F6).copy(alpha = 0.85f), Offset(spineW, 0f), Size(w * 0.018f, h))
+                        drawCircle(
+                            Brush.radialGradient(listOf(Color(0xFF60A5FA).copy(alpha = 0.16f), Color.Transparent)),
+                            radius = w * 0.55f,
+                            center = Offset(w * 0.58f, h * 0.45f)
+                        )
+                    }
+                    "psp" -> {
+                        // Glossy PSP UMD top header bar + XMB curved wave
+                        drawRect(Color(0xFFF1F5F9).copy(alpha = 0.92f), Offset(0f, 0f), Size(w, h * 0.12f))
+                        drawRect(Color(0xFF38BDF8).copy(alpha = 0.8f), Offset(0f, h * 0.12f), Size(w, h * 0.018f))
+                        val wave = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(0f, h * 0.68f)
+                            quadraticTo(w * 0.5f, h * 0.50f, w, h * 0.64f)
+                            lineTo(w, h * 0.72f)
+                            quadraticTo(w * 0.5f, h * 0.58f, 0f, h * 0.76f)
+                            close()
+                        }
+                        drawPath(wave, Color(0xFF38BDF8).copy(alpha = 0.16f))
+                    }
+                    "neogeo" -> {
+                        // SNK Neo Geo MVS/AES gold-and-black arcade stripes
+                        drawRect(Color(0xFFEAB308).copy(alpha = 0.92f), Offset(0f, 0f), Size(w, h * 0.08f))
+                        drawRect(Color(0xFFEAB308).copy(alpha = 0.92f), Offset(0f, h * 0.86f), Size(w, h * 0.055f))
+                        drawRect(Color(0xFFCA8A04).copy(alpha = 0.35f), Offset(0f, h * 0.915f), Size(w, h * 0.085f))
+                    }
+                    else -> {
+                        drawRect(accent.copy(alpha = 0.55f), Offset(0f, h * 0.88f), Size(w, h * 0.04f))
+                    }
+                }
+            }
+    ) {
+        if (backdrop != null) {
+            Image(
+                bitmap = backdrop,
+                contentDescription = null,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                alpha = 0.22f
+            )
+        }
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .padding(
+                    start = if (cid == "ps1" || cid == "genesis") 18.dp else 10.dp,
+                    end = 10.dp,
+                    top = if (cid == "psp") 18.dp else 10.dp,
+                    bottom = 12.dp
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ConsoleGlyph(console?.glyph, Modifier.size(28.dp), accent.copy(alpha = 0.9f))
+            Text(
+                title.ifBlank { shortName },
+                color = Color.White.copy(alpha = 0.92f),
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                shortName,
+                color = accent.copy(alpha = 0.85f),
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -871,16 +1025,40 @@ fun rememberRomZipLauncher(vm: AppViewModel): () -> Unit {
             )
         }.onFailure { toast(context, R.string.file_picker_missing) }
     }
-    if (chooseMode) AlertDialog(
-        onDismissRequest = { chooseMode = false },
-        title = {
-            com.retrobit.app.ui.screens.BindPhonePadDialog { chooseMode = false }
-            Text(stringResource(R.string.archive_mode_title))
-        },
-        text = { Text(stringResource(R.string.archive_mode_description)) },
-        confirmButton = { TextButton(onClick = { pick(true) }) { Text(stringResource(R.string.archive_mode_saving)) } },
-        dismissButton = { TextButton(onClick = { pick(false) }) { Text(stringResource(R.string.archive_mode_import)) } }
-    )
+    if (chooseMode) {
+        val saveFocus = remember { FocusRequester() }
+        val padUse = LocalPadUse.current
+        val freeLabel = remember(chooseMode) {
+            val bytes = runCatching { android.os.StatFs(context.filesDir.path).availableBytes }.getOrDefault(0L)
+            android.text.format.Formatter.formatShortFileSize(context, bytes)
+        }
+        AlertDialog(
+            onDismissRequest = { chooseMode = false },
+            title = {
+                com.retrobit.app.ui.screens.BindPhonePadDialog { chooseMode = false }
+                if (padUse) RequestFocusOnWindowFocus(saveFocus)
+                Text(stringResource(R.string.archive_mode_title))
+            },
+            text = { Text(stringResource(R.string.archive_mode_description)) },
+            confirmButton = {
+                TextButton(
+                    onClick = { pick(true) },
+                    modifier = Modifier
+                        .focusRequester(saveFocus)
+                        .then(if (padUse) Modifier.focusProperties { canFocus = true } else Modifier)
+                        .tvFocus(RoundedCornerShape(10.dp))
+                ) { Text(stringResource(R.string.archive_mode_recommended, freeLabel)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pick(false) },
+                    modifier = Modifier
+                        .then(if (padUse) Modifier.focusProperties { canFocus = true } else Modifier)
+                        .tvFocus(RoundedCornerShape(10.dp))
+                ) { Text(stringResource(R.string.archive_mode_import)) }
+            }
+        )
+    }
     return { chooseMode = true }
 }
 
@@ -889,9 +1067,11 @@ fun RomZipImportCard(
     onPick: () -> Unit,
     importing: Boolean = false,
     modifier: Modifier = Modifier,
-    buttonModifier: Modifier = Modifier
+    buttonModifier: Modifier = Modifier,
+    guideDownFocus: FocusRequester? = null
 ) {
     var guideOpen by remember { mutableStateOf(false) }
+    val padUse = LocalPadUse.current
     val pickInteraction = remember { MutableInteractionSource() }
     val pickFocused by pickInteraction.collectIsFocusedAsState()
     Surface(
@@ -930,7 +1110,11 @@ fun RomZipImportCard(
                     if (pickFocused) MaterialTheme.colorScheme.secondary
                     else MaterialTheme.colorScheme.outline
                 ),
-                modifier = buttonModifier.fillMaxWidth().height(46.dp),
+                modifier = buttonModifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .then(if (padUse) Modifier.focusProperties { canFocus = true } else Modifier)
+                    .tvFocus(RoundedCornerShape(12.dp)),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Rounded.FileDownload, null, Modifier.size(17.dp))
@@ -940,7 +1124,13 @@ fun RomZipImportCard(
             Spacer(Modifier.height(4.dp))
             TextButton(
                 onClick = { guideOpen = true },
-                modifier = Modifier.fillMaxWidth().tvFocus(RoundedCornerShape(10.dp)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (padUse) Modifier.focusProperties {
+                        canFocus = true
+                        if (guideDownFocus != null) down = guideDownFocus
+                    } else Modifier)
+                    .tvFocus(RoundedCornerShape(10.dp)),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Text(
@@ -953,10 +1143,12 @@ fun RomZipImportCard(
         }
     }
     if (guideOpen) {
+        val closeFocus = remember { FocusRequester() }
         AlertDialog(
             onDismissRequest = { guideOpen = false },
             title = {
                 com.retrobit.app.ui.screens.BindPhonePadDialog { guideOpen = false }
+                if (padUse) RequestFocusOnWindowFocus(closeFocus)
                 Text(stringResource(R.string.zip_guide_title))
             },
             text = {
@@ -986,7 +1178,13 @@ fun RomZipImportCard(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { guideOpen = false }) {
+                TextButton(
+                    onClick = { guideOpen = false },
+                    modifier = Modifier
+                        .focusRequester(closeFocus)
+                        .then(if (padUse) Modifier.focusProperties { canFocus = true } else Modifier)
+                        .tvFocus(RoundedCornerShape(10.dp))
+                ) {
                     Text(stringResource(R.string.zip_guide_close))
                 }
             }

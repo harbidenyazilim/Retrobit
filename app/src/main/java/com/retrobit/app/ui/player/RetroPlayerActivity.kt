@@ -405,7 +405,7 @@ class RetroPlayerActivity : AppCompatActivity() {
 
     private fun gameplayInputActive(): Boolean =
         controller.view != null && controller.coreLoaded && controller.inputReady &&
-            !controller.menuOpen
+            !controller.menuOpen && !controller.pickerOpen
 
     private fun recordInputLatency(eventTime: Long, receivedAt: Long) {
         val report = inputLatencyProbe.record(eventTime, receivedAt) ?: return
@@ -501,18 +501,23 @@ class RetroPlayerActivity : AppCompatActivity() {
             return true
         }
         // Handle BACK / HOME-MENU before blockedUntilUp so resetInput() can never swallow a BACK key-up.
-        if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE) {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE ||
+            (controller.pickerOpen && event.keyCode == KeyEvent.KEYCODE_ESCAPE)
+        ) {
             uiSounds?.observeKey(event)
             if (down) return true
             if (!event.isCanceled) onBackPressedDispatcher.onBackPressed()
             return true
         }
         if (source in blockedUntilUp) {
-            if (!down) {
-                blockedUntilUp.remove(source)
-                physicalKeysDown.remove(source)
-            }
-            return true
+            // A fresh press in a picker can follow a release lost during a window focus change.
+            val startsPickerPress = controller.pickerOpen && down && event.repeatCount == 0 &&
+                (confirm || physical == KeyEvent.KEYCODE_BUTTON_B ||
+                    physical in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT)
+            if (down && !startsPickerPress) return true
+            blockedUntilUp.remove(source)
+            physicalKeysDown.remove(source)
+            if (!startsPickerPress) return true
         }
         val wasDown = source in physicalKeysDown
         if (down) {
@@ -595,13 +600,14 @@ class RetroPlayerActivity : AppCompatActivity() {
                     menuConfirmDown.add(source)
                 } else if (!menuConfirmDown.remove(source)) return true
             }
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_1 -> {
+            // The focused Compose option owns confirm and directional input in the picker.
+            when (physical) {
+                KeyEvent.KEYCODE_BUTTON_A -> {
                     val mapped = GamepadInput.remap(event, KeyEvent.KEYCODE_DPAD_CENTER)
                     super.dispatchKeyEvent(mapped)
                     return true
                 }
-                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_2 -> {
+                KeyEvent.KEYCODE_BUTTON_B -> {
                     if (!down && wasDown && !event.isCanceled) onBackPressedDispatcher.onBackPressed()
                     return true
                 }
@@ -677,8 +683,7 @@ class RetroPlayerActivity : AppCompatActivity() {
         val right = stick(event, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, isRight = true)
         val leftAllowed = leftStickGate.update(deviceId, left.first != 0f || left.second != 0f, !gameplay)
         val rightAllowed = rightStickGate.update(deviceId, right.first != 0f || right.second != 0f, !gameplay)
-        val navigationHeld = GamepadInput.direction(hatX, hatY) != 0 ||
-            GamepadInput.direction(left.first, left.second) != 0
+        val navigationHeld = GamepadNavigation.directionFor(event) != 0
         val navigationAllowed = navigationGate.update(deviceId, navigationHeld)
         if (!gameplay || view == null) {
             if (!navigationAllowed) {

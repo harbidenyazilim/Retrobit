@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
@@ -46,7 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import com.retrobit.app.data.SettingsData
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -58,6 +63,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +86,7 @@ import com.retrobit.app.data.ConsoleInfo
 import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.data.GameMetadata
 import com.retrobit.app.ui.theme.TechFont
+import java.util.Locale
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -138,12 +146,21 @@ fun rememberLocalSnap(gameId: String, refreshKey: Any?): File? {
     var snap by remember(gameId) { mutableStateOf<File?>(null) }
     LaunchedEffect(gameId, refreshKey, resumeTick) {
         snap = withContext(Dispatchers.IO) {
-            File(context.filesDir, "saves")
-                .listFiles { f ->
-                    f.isFile && (f.name == "${gameId}_auto.png" ||
-                        (f.name.startsWith("${gameId}_slot") && f.name.endsWith(".png")))
+            // Probe only this game's known save slots. Listing the directory used to
+            // allocate a File and stat every save for every settled selection.
+            val dir = File(context.filesDir, "saves")
+            var newest: File? = null
+            var timestamp = 0L
+            for (slot in 0..SettingsData.SUPPORTER_SLOTS) {
+                val suffix = if (slot == 0) "auto" else "slot$slot"
+                val candidate = File(dir, "${gameId}_$suffix.png")
+                val modified = candidate.lastModified()
+                if (modified > timestamp && candidate.isFile) {
+                    newest = candidate
+                    timestamp = modified
                 }
-                ?.maxByOrNull { it.lastModified() }
+            }
+            newest
         }
     }
     return snap
@@ -166,9 +183,12 @@ fun Modifier.entryMotion(delayMs: Int): Modifier {
 
 /** Delay for the item at [index] while its screen is still opening, otherwise -1. */
 @Composable
-fun rememberEntryDelay(screenOpenedAt: Long, index: Int, firstVisible: () -> Int = { 0 }): Int = remember {
-    val slot = index - androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation(firstVisible)
-    if (slot in 0..13 && android.os.SystemClock.uptimeMillis() - screenOpenedAt < 450) slot * 32 else -1
+fun rememberEntryDelay(screenOpenedAt: Long, index: Int, firstVisible: () -> Int = { 0 }): Int {
+    if (LocalConstrained.current || !LocalUiEffects.current.animates(UiEffect.NAVIGATION)) return -1
+    return remember {
+        val slot = index - androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation(firstVisible)
+        if (slot in 0..13 && android.os.SystemClock.uptimeMillis() - screenOpenedAt < 450) slot * 32 else -1
+    }
 }
 
 /** Favourite hearts bounce in with a spring when they appear; instant when motion is off. */
@@ -205,8 +225,94 @@ fun PixelBlink(color: Color, modifier: Modifier = Modifier) {
 
 /** File extension, or the archive entry's when the ROM still sits inside a zip. */
 fun LibraryGame.formatLabel(): String {
-    val name = pendingEntry ?: fileName.ifBlank { filePath }
+    val name = if (isCloudRom) fileName.ifBlank { filePath } else (pendingEntry ?: fileName.ifBlank { filePath })
     return name.substringAfterLast('.', "").uppercase(java.util.Locale.ROOT).take(5).ifBlank { "—" }
+}
+
+private val regionTag = Regex("""\(([^()]+)\)|\[([^\[\]]+)]""")
+
+// ROM language codes and the flags used to represent them in the library.
+private val languageCountries = mapOf(
+    "tr" to "TR", "en" to "GB", "fr" to "FR", "de" to "DE", "es" to "ES",
+    "it" to "IT", "ja" to "JP", "pt" to "PT", "ru" to "RU", "zh" to "CN",
+    "ko" to "KR", "nl" to "NL", "sv" to "SE", "pl" to "PL"
+)
+
+private fun languageTag(tag: String): List<String>? = tag.split(',').map { code ->
+    code.trim().lowercase(Locale.ROOT).takeIf { it in languageCountries } ?: return null
+}
+
+private fun LibraryGame.romMetadataNames(): List<String> {
+    val romEntry = pendingEntry?.takeUnless { isCloudRom }?.substringAfterLast('/')?.substringAfterLast('\\')
+    return listOfNotNull(romEntry, fileName, title)
+}
+
+internal fun LibraryGame.romLanguages(): List<String> = romMetadataNames().flatMap { name ->
+    regionTag.findAll(name).flatMap { languageTag(it.groupValues[1]).orEmpty() }.toList()
+}.distinct()
+
+private fun regionCode(region: String, fromCatalog: Boolean): String? = when (val code = region.trim().uppercase(Locale.ROOT)) {
+    "TR", "TUR", "TURKEY", "TÜRKIYE", "TÜRKİYE" -> "TR"
+    "U", "US", "USA", "UNITED STATES", "UNITED STATES OF AMERICA", "NTSC-U", "NTSC-U/C" -> "USA"
+    "E", "EU", "EUR", "EUROPE", "EUROPEAN UNION", "PAL" -> "EU"
+    "J", "JP", "JPN", "JAPAN", "NTSC-J" -> "JP"
+    "W", "WORLD", "WORLDWIDE", "GLOBAL" -> "WORLD"
+    "UK", "GB", "UNITED KINGDOM" -> "UK"
+    "AU", "AUS", "AUSTRALIA" -> "AU"
+    "CA", "CAN", "CANADA" -> "CA"
+    "BR", "BRA", "BRAZIL", "BRASIL" -> "BR"
+    "KR", "KOR", "KOREA", "SOUTH KOREA" -> "KR"
+    "CN", "CHN", "CHINA" -> "CN"
+    "HK", "HONG KONG" -> "HK"
+    "TW", "TAIWAN" -> "TW"
+    "ASIA" -> "ASIA"
+    "FRANCE" -> "FR"
+    "GERMANY" -> "DE"
+    "SPAIN" -> "ES"
+    "ITALY" -> "IT"
+    "DE", "ES", "FR", "IT" -> code.takeIf { fromCatalog }
+    "RU", "RUS", "RUSSIA" -> "RU"
+    else -> null
+}
+
+private fun normalizeRegion(region: String, fromCatalog: Boolean = false): String? {
+    regionCode(region, fromCatalog)?.let { return it }
+    val codes = region.split(',', '/', '+').map { regionCode(it, fromCatalog) ?: return null }.distinct()
+    return codes.joinToString("/")
+}
+
+fun LibraryGame.regionBadge(catalogRegion: String? = null): String? {
+    catalogRegion?.let { normalizeRegion(it, fromCatalog = true) }?.let { return it }
+    for (name in romMetadataNames()) {
+        var turkishRelease = false
+        for (tag in regionTag.findAll(name)) {
+            val parenthesized = tag.groupValues[1]
+            if (languageTag(parenthesized) != null) {
+                turkishRelease = turkishRelease || parenthesized == "TR"
+                continue
+            }
+            val region = parenthesized.ifEmpty { tag.groupValues[2] }
+            normalizeRegion(region)?.let { return it }
+        }
+        // Older imports use uppercase (TR) as a release marker as well as a language tag.
+        if (turkishRelease) return "TR"
+    }
+    return null
+}
+
+internal fun LibraryGame.filterRegions(catalogRegion: String?): List<String> =
+    regionBadge(catalogRegion)?.split('/').orEmpty().let { regions ->
+        if (isTurkishRelease && "TR" !in regions) regions + "TR" else regions
+    }
+
+internal enum class GameListBadge { FAVORITE, MULTIPLAYER, TURKISH_FLAG, REGION, CLOUD }
+
+internal fun LibraryGame.gameListBadges(favorite: Boolean, multiplayer: Boolean, regionLabel: String?) = buildList {
+    if (favorite) add(GameListBadge.FAVORITE)
+    if (multiplayer) add(GameListBadge.MULTIPLAYER)
+    if (isTurkishRelease) add(GameListBadge.TURKISH_FLAG)
+    else if (!regionLabel.isNullOrBlank()) add(GameListBadge.REGION)
+    if (isCloudRom) add(GameListBadge.CLOUD)
 }
 
 @Composable
@@ -241,46 +347,44 @@ fun GameListRow(
     modifier: Modifier = Modifier,
     entryDelayMs: Int = -1,
     multiplayer: Boolean = false,
-    dimmed: Boolean = false
+    dimmed: Boolean = false,
+    regionLabel: String? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     val accent = style.accent
     val retro = LocalRetroTheme.current
     val cs = MaterialTheme.colorScheme
     val constrained = LocalConstrained.current
-    val rowShape = if (retro) style.shape else RoundedCornerShape(16.dp)
+    val rowShape = if (retro) style.shape else remember { RoundedCornerShape(16.dp) }
     val textColor = when {
         focused -> if (retro) onAccent(accent) else cs.onPrimary
         selected && !retro -> cs.onSecondaryContainer
         else -> retroOnSurface()
     }
-    val caret by animateFloatAsState(
-        if (focused) 1f else 0f,
-        tween(if (LocalUiEffects.current.animates(UiEffect.FOCUS)) 120 else 0),
-        label = "rowCaret"
-    )
+    val caret = if (constrained || !LocalUiEffects.current.animates(UiEffect.FOCUS)) null
+        else animateFloatAsState(if (focused) 1f else 0f, tween(120), label = "rowCaret")
+    val background = remember(constrained, retro, focused, selected, accent, cs) {
+        when {
+            constrained && retro -> SolidColor(when {
+                focused -> accent
+                selected -> accent.copy(alpha = 0.34f)
+                else -> cs.surfaceContainer.copy(alpha = 0.52f)
+            })
+            focused && retro -> Brush.horizontalGradient(listOf(accent, accent.copy(alpha = 0.78f)))
+            focused -> SolidColor(cs.primary)
+            selected && retro -> Brush.horizontalGradient(listOf(accent.copy(alpha = 0.34f), cs.surfaceContainerHigh.copy(alpha = 0.22f)))
+            selected -> SolidColor(cs.secondaryContainer)
+            retro -> Brush.horizontalGradient(listOf(cs.surfaceContainer.copy(alpha = 0.56f), cs.surfaceContainer.copy(alpha = 0.26f)))
+            else -> SolidColor(cs.surfaceContainerHigh.copy(alpha = 0.72f))
+        }
+    }
     Row(
         modifier
             .entryMotion(entryDelayMs)
             .then(if (dimmed) Modifier.graphicsLayer { alpha = if (focused) 0.55f else 0.26f } else Modifier)
             .fillMaxWidth()
             .height(46.dp)
-            .clip(rowShape)
-            .background(
-                when {
-                    constrained && retro -> SolidColor(when {
-                        focused -> accent
-                        selected -> accent.copy(alpha = 0.34f)
-                        else -> cs.surfaceContainer.copy(alpha = 0.52f)
-                    })
-                    focused && retro -> Brush.horizontalGradient(listOf(accent, accent.copy(alpha = 0.78f)))
-                    focused -> SolidColor(cs.primary)
-                    selected && retro -> Brush.horizontalGradient(listOf(accent.copy(alpha = 0.34f), cs.surfaceContainerHigh.copy(alpha = 0.22f)))
-                    selected -> SolidColor(cs.secondaryContainer)
-                    retro -> Brush.horizontalGradient(listOf(cs.surfaceContainer.copy(alpha = 0.56f), cs.surfaceContainer.copy(alpha = 0.26f)))
-                    else -> SolidColor(cs.surfaceContainerHigh.copy(alpha = 0.72f))
-                }
-            )
+            .background(background, rowShape)
             .then(
                 if (focused && retro) Modifier.border(1.2.dp, Color.White.copy(alpha = 0.42f), rowShape)
                 else Modifier
@@ -298,27 +402,27 @@ fun GameListRow(
             .padding(start = 8.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Pixel cursor in the style of ES-DE/XMB selectors; it slides in as the row takes focus.
-        Box(
-            Modifier
-                .width(10.dp)
-                .height(12.dp)
-                .graphicsLayer {
-                    alpha = caret
-                    translationX = (caret - 1f) * 6.dp.toPx()
-                }
-                .drawBehind {
+        val cursor = Modifier.width(10.dp).height(12.dp)
+        if (caret == null && !focused) {
+            Spacer(cursor)
+        } else {
+            Spacer(
+                cursor.then(if (caret == null) Modifier else Modifier.graphicsLayer {
+                    alpha = caret.value
+                    translationX = (caret.value - 1f) * 6.dp.toPx()
+                }).drawWithCache {
                     val path = Path().apply {
                         moveTo(0f, 0f)
                         lineTo(size.width * 0.7f, size.height / 2f)
                         lineTo(0f, size.height)
                         close()
                     }
-                    drawPath(path, textColor)
+                    onDrawBehind { drawPath(path, textColor) }
                 }
-        )
+            )
+        }
         Text(
-            (index + 1).toString().padStart(3, '0'),
+            remember(index) { (index + 1).toString().padStart(3, '0') },
             fontFamily = TechFont,
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp,
@@ -329,44 +433,47 @@ fun GameListRow(
             game.title,
             style = MaterialTheme.typography.titleSmall,
             color = textColor,
-            modifier = Modifier.weight(1f).graphicsLayer { translationX = caret * 4.dp.toPx() }
+            modifier = Modifier.weight(1f).then(if (caret == null) Modifier else Modifier.graphicsLayer { translationX = caret.value * 4.dp.toPx() })
         )
-        if (multiplayer) {
-            Text(
-                stringResource(R.string.game_multiplayer_short),
-                fontFamily = TechFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 9.sp,
-                color = if (focused) textColor else accent,
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .background(
-                        (if (focused) textColor else accent).copy(alpha = 0.16f),
-                        RoundedCornerShape(4.dp)
-                    )
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
-            )
+        val badges = remember(game, favorite, multiplayer, regionLabel) {
+            game.gameListBadges(favorite, multiplayer, regionLabel)
         }
-        Text(
-            game.formatLabel(),
-            fontFamily = TechFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = 9.sp,
-            color = if (focused) textColor.copy(alpha = 0.65f) else retroOnSurface(0.5f),
-            modifier = Modifier.padding(start = 8.dp)
-        )
-        if (game.isTurkishRelease) {
-            TurkishFlag(12.dp, Modifier.padding(start = 8.dp))
-        }
-        if (favorite) {
-            Icon(
-                Icons.Rounded.Favorite,
-                contentDescription = stringResource(R.string.favorites),
-                tint = if (focused) textColor else Color(0xFFFF5CA8),
-                modifier = Modifier.padding(start = 8.dp).size(15.dp).heartPop(favorite)
-            )
+        val badgeColor = if (focused) textColor else accent
+        for (badge in badges) {
+            when (badge) {
+                GameListBadge.FAVORITE -> Icon(
+                    Icons.Rounded.Favorite,
+                    contentDescription = stringResource(R.string.favorites),
+                    tint = if (focused) textColor else Color(0xFFFF5CA8),
+                    modifier = Modifier.padding(start = 8.dp).size(15.dp).heartPop(favorite)
+                )
+                GameListBadge.MULTIPLAYER -> GameRowPill(stringResource(R.string.game_multiplayer_short), badgeColor)
+                GameListBadge.TURKISH_FLAG -> TurkishFlag(12.dp, Modifier.padding(start = 8.dp))
+                GameListBadge.REGION -> GameRowPill(regionLabel.orEmpty(), badgeColor, Modifier.widthIn(max = 80.dp))
+                GameListBadge.CLOUD -> GameRowPill(
+                    stringResource(R.string.cloud_play_badge),
+                    if (focused) textColor else HintBlue
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun GameRowPill(label: String, color: Color, modifier: Modifier = Modifier) {
+    Text(
+        label,
+        fontFamily = TechFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 9.sp,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .padding(start = 8.dp)
+            .background(color.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 2.dp)
+    )
 }
 
 /** Box-art tile themed after its console; used by shelf mode, favourites and search. */
@@ -393,7 +500,8 @@ fun RetroGameCard(
     val style = consoleStyle(console)
     val retro = LocalRetroTheme.current
     val cs = MaterialTheme.colorScheme
-    val coverShape = RoundedCornerShape(if (retro) 10.dp else 16.dp)
+    val constrained = LocalConstrained.current
+    val coverShape = remember(retro) { RoundedCornerShape(if (retro) 10.dp else 16.dp) }
     val coverRatio = coverAspectRatio(console)
     val slot = coverSlot?.takeIf { it < coverRatio }
     var focused by remember { mutableStateOf(false) }
@@ -429,11 +537,14 @@ fun RetroGameCard(
                         when {
                             focused -> Modifier.border(2.5.dp, if (retro) style.accent else cs.primary, coverShape)
                             highlighted -> Modifier.border(1.8.dp, style.accent.copy(alpha = 0.9f), coverShape)
+                            constrained -> Modifier
                             else -> Modifier.border(1.dp, cs.outlineVariant.copy(alpha = 0.35f), coverShape)
                         }
                     )
             ) {
-                GameCover(
+                if (constrained && !coverUrl.isNullOrBlank()) {
+                    ShelfCover(coverUrl, game.title, console)
+                } else GameCover(
                     url = coverUrl,
                     title = game.title,
                     console = console,
@@ -441,6 +552,21 @@ fun RetroGameCard(
                     corner = 4.dp,
                     framed = framed && !focused && !LocalConstrained.current
                 )
+                if (game.isCloudRom) {
+                    Text(
+                        stringResource(R.string.cloud_play_badge),
+                        fontFamily = TechFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.5.sp,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .background(Color(0xD90E1422), RoundedCornerShape(5.dp))
+                            .border(1.dp, HintBlue.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
                 // No player-count badge over the box art; the multiplayer filter keeps its border.
             }
         }
@@ -465,7 +591,7 @@ fun RetroGameCard(
                 color = retroOnSurface(if (focused) 1f else 0.82f),
                 modifier = Modifier.weight(1f)
             )
-            if (game.isTurkishRelease) {
+            if (remember(game) { game.isTurkishRelease }) {
                 TurkishFlag(11.dp, Modifier.padding(top = 3.dp))
             }
             if (favorite) {
@@ -477,6 +603,19 @@ fun RetroGameCard(
                 )
             }
         }
+    }
+}
+
+// AsyncImage resolves the measured, bounded cover slot in pixels. This accounts for
+// adaptive grid columns and each system's aspect ratio without another subcomposition.
+@Composable
+private fun ShelfCover(url: String, title: String, console: ConsoleInfo?) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed) {
+        GameCover(null, title, console, Modifier.fillMaxSize().padding(3.dp), corner = 4.dp, framed = false)
+    }
+    CoverImage(url, title, Modifier.fillMaxSize().padding(6.dp), crossfade = false) {
+        failed = it is AsyncImagePainter.State.Error
     }
 }
 
@@ -507,35 +646,38 @@ fun CrtSnap(
 ) {
     val style = consoleStyle(console)
     val retro = LocalRetroTheme.current
-    val reduced = LocalReducedMotion.current
+    val reduced = LocalConstrained.current || LocalReducedMotion.current
     val context = LocalContext.current
-    val shape = RoundedCornerShape(if (retro) 12.dp else 8.dp)
+    val shape = remember(retro) { RoundedCornerShape(if (retro) 12.dp else 8.dp) }
     val file = remember(snapUrl) { localSnapFile(snapUrl) }
     val constrained = LocalConstrained.current
     val previewLimit = if (constrained) 640 else MAX_GAME_PREVIEW_DIMENSION
-    val image = rememberGameFramePreview(file, maxDimension = previewLimit)
+    val image = if (file != null) rememberGameFramePreview(file, maxDimension = previewLimit) else null
     var externalReady by remember(snapUrl) { mutableStateOf(false) }
-    val externalRequest = remember(snapUrl, file, context, reduced, previewLimit) {
-        if (file == null && snapUrl != null) {
-            ImageRequest.Builder(context)
-                .data(snapUrl)
-                .size(previewLimit, previewLimit)
-                .scale(Scale.FIT)
-                .precision(Precision.EXACT)
-                .crossfade(if (reduced) 0 else 100)
-                .build()
-        } else null
-    }
     val ready = image != null || externalReady
-    val imageAlpha by animateFloatAsState(
+    val imageAlpha = if (reduced) null else animateFloatAsState(
         if (image != null) 1f else 0f,
-        tween(if (reduced) 0 else 100),
+        tween(100),
         label = "snapAlpha"
     )
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         // Fixed frame: a 4:3 snap and a 20:9 phone capture land in exactly the same box.
         val frameWidth = minOf(maxWidth, maxHeight * SnapFrameRatio)
         val frameHeight = frameWidth / SnapFrameRatio
+        val density = LocalDensity.current
+        val widthPx = if (constrained) with(density) { frameWidth.roundToPx() }.coerceIn(1, previewLimit) else previewLimit
+        val heightPx = if (constrained) with(density) { frameHeight.roundToPx() }.coerceIn(1, previewLimit) else previewLimit
+        val externalRequest = remember(snapUrl, file, context, reduced, constrained, widthPx, heightPx) {
+            if (file == null && snapUrl != null) {
+                ImageRequest.Builder(context)
+                    .data(snapUrl)
+                    .size(widthPx, heightPx)
+                    .scale(Scale.FIT)
+                    .precision(if (constrained) Precision.INEXACT else Precision.EXACT)
+                    .crossfade(if (reduced) 0 else 100)
+                    .build()
+            } else null
+        }
         Box(
             Modifier
                 .width(frameWidth)
@@ -555,7 +697,7 @@ fun CrtSnap(
                     contentDescription = null,
                     alignment = Alignment.Center,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.55f * imageAlpha }
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.55f * (imageAlpha?.value ?: 1f) }
                 )
             } else if (!constrained && externalRequest != null) {
                 AsyncImage(
@@ -602,7 +744,7 @@ fun CrtSnap(
                     contentDescription = null,
                     alignment = Alignment.Center,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = imageAlpha }
+                    modifier = if (imageAlpha == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().graphicsLayer { alpha = imageAlpha.value }
                 )
             } else if (externalRequest != null) {
                 AsyncImage(
@@ -673,39 +815,69 @@ fun GameMetadataCells(
     metadata: GameMetadata?,
     accent: Color,
     modifier: Modifier = Modifier,
-    showPlayers: Boolean = false
+    showPlayers: Boolean = false,
+    compact: Boolean = false,
+    regionLabel: String? = null,
+    languages: List<String> = emptyList()
 ) {
-    Row(modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        modifier.fillMaxWidth().then(
+            if (languages.isEmpty()) Modifier.height(if (compact) 36.dp else 42.dp)
+            else Modifier.height(IntrinsicSize.Min)
+        ),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         MetaCell(
             stringResource(R.string.game_meta_genre),
             genreLabel(metadata?.genre),
             accent,
-            Modifier.weight(1f).fillMaxHeight()
+            Modifier.weight(1f).fillMaxHeight(),
+            compact = compact
         )
         MetaCell(
             stringResource(R.string.game_meta_year),
             metadata?.year?.toString().orEmpty(),
             accent,
-            Modifier.weight(1f).fillMaxHeight()
+            Modifier.weight(1f).fillMaxHeight(),
+            compact = compact
         )
+        if (regionLabel != null || languages.isNotEmpty()) {
+            MetaCell(
+                stringResource(R.string.game_meta_region),
+                regionLabel.orEmpty(),
+                accent,
+                Modifier.weight(1f).fillMaxHeight(),
+                compact = compact,
+                languages = languages
+            )
+        }
         if (showPlayers) {
             val players = metadata?.players?.takeIf { it.isNotBlank() } ?: stringResource(R.string.game_players_single)
             MetaCell(
                 stringResource(R.string.game_meta_players),
                 players,
                 accent,
-                Modifier.weight(1f).fillMaxHeight()
+                Modifier.weight(1f).fillMaxHeight(),
+                compact = compact
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MetaCell(label: String, value: String, accent: Color, modifier: Modifier = Modifier) {
+fun MetaCell(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    languages: List<String> = emptyList()
+) {
     val retro = LocalRetroTheme.current
     val cs = MaterialTheme.colorScheme
     val (_, tonalFg) = orionTonalPair(accent)
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
     Column(
         modifier
             .clip(shape)
@@ -718,22 +890,50 @@ fun MetaCell(label: String, value: String, accent: Color, modifier: Modifier = M
                 if (retro) Color.White.copy(alpha = 0.1f) else cs.outlineVariant.copy(alpha = 0.45f),
                 shape
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = if (compact) 9.dp else 11.dp, vertical = if (compact) 3.dp else 5.dp),
+        verticalArrangement = Arrangement.Center
     ) {
         Text(
             label.uppercase(LocalConfiguration.current.locales[0]),
             style = MaterialTheme.typography.labelSmall,
-            fontSize = 9.sp,
-            letterSpacing = 1.sp,
+            fontSize = if (compact) 8.5.sp else 9.sp,
+            lineHeight = if (compact) 10.sp else 11.sp,
+            letterSpacing = 0.9.sp,
             color = if (retro) accent else tonalFg,
             maxLines = 1
         )
-        Text(
-            value,
-            style = MaterialTheme.typography.labelLarge,
-            color = retroOnSurface(),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (value.isNotEmpty() || languages.isEmpty()) {
+            Text(
+                value,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                lineHeight = if (compact) 14.sp else 16.sp,
+                color = retroOnSurface(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (languages.isNotEmpty()) {
+            val locale = LocalConfiguration.current.locales[0]
+            FlowRow(
+                Modifier.padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                for (code in languages) {
+                    val flag = remember(code) {
+                        buildString {
+                            languageCountries.getValue(code).forEach { appendCodePoint(0x1F1E6 + (it - 'A')) }
+                        }
+                    }
+                    val label = remember(code, locale) { Locale.forLanguageTag(code).getDisplayLanguage(locale) }
+                    Text(
+                        flag,
+                        Modifier.clearAndSetSemantics { contentDescription = label },
+                        style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }

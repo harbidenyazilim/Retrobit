@@ -9,6 +9,23 @@ import org.junit.Test
 class SupporterDefaultsTest {
 
     @Test
+    fun cloudPassGrantsPerksWithoutChangingPermanentOwnership() {
+        val stored = SettingsData()
+        val subscribed = stored.withCloudPass(true)
+        assertTrue(subscribed.supporterViaCloudPass)
+        assertTrue(subscribed.retroTheme)
+        assertTrue(subscribed.effectiveLibraryShelf)
+        assertEquals(SettingsData.SUPPORTER_SLOTS, subscribed.saveSlots)
+        assertEquals(SettingsData.TOUCH_THEME_CONSOLE, subscribed.touchThemeFor("nes"))
+        assertFalse(subscribed.supporterPackPurchased)
+        assertFalse(stored.withCloudPass(false).supporterUnlocked)
+
+        val purchased = stored.copy(supporterUnlocked = true, supporterSource = SettingsData.SUPPORTER_SOURCE_PLAY)
+        assertTrue(purchased.withCloudPass(false).supporterPackPurchased)
+        assertFalse(purchased.withCloudPass(true).supporterViaCloudPass)
+    }
+
+    @Test
     fun unlockedDefaultsActivateAllSupporterFeaturesInDataModel() {
         val base = SettingsData(
             supporterUnlocked = false,

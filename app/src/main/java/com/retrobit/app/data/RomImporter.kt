@@ -7,17 +7,27 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.Locale
+import java.util.UUID
+import java.util.zip.CRC32
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
-import java.util.Locale
-import java.util.UUID
 
 /** Why an import could not finish; content problems and low storage need different advice. */
 enum class ImportIssue { TooManyEntries, TooLarge, LowStorage, ReadError }
@@ -72,6 +82,222 @@ internal fun cartridgeArchiveEntries(entries: List<ArchiveEntry>, hint: String?)
                 ConsoleCatalog.acceptsExtension(entryHint, extension))
     }
 
+data class CompactionResult(val compacted: Int, val skipped: Int, val bytesSaved: Long)
+
+internal object RomStorage {
+    private val cartridgeSystems = setOf("gba", "snes", "n64", "nes", "gb", "genesis")
+
+    fun cartridge(console: String, file: File) =
+        console in cartridgeSystems && file.extension.lowercase(Locale.ROOT) in
+            ConsoleCatalog.get(console)?.extensions.orEmpty() && file.length() > 128 * 1024
+
+    fun eligible(game: LibraryGame, root: File): Boolean {
+        if (game.isCloudRom || game.pendingEntry != null || game.filePath.startsWith("content://")) return false
+        val file = File(game.filePath)
+        val ext = file.extension.lowercase(Locale.ROOT)
+        val supported = when (game.consoleId) {
+            "neogeo" -> ext == "neo"
+            "gba" -> ext == "gba"
+            "snes" -> ext == "sfc" || ext == "smc"
+            "n64" -> ext in setOf("n64", "z64", "v64")
+            "nes" -> ext == "nes"
+            "gb" -> ext == "gb" || ext == "gbc"
+            "genesis" -> ext == "md" || ext == "bin"
+            else -> false
+        }
+        return supported && file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+            file.canonicalFile.toPath().startsWith(root.canonicalFile.toPath())
+    }
+
+    fun keepNeoZip(source: File, target: File, owned: Boolean): String {
+        require(!target.exists())
+        if (!owned || !source.renameTo(target)) source.copyTo(target)
+        return NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER
+    }
+
+    // Only publish a complete archive. Compaction also reads it back before switching a live row.
+    suspend fun compress(raw: File, target: File, verify: Boolean): Boolean {
+        val size = raw.length()
+        if (size <= 0 || target.exists()) return false
+        val job = currentCoroutineContext()
+        val tmp = File.createTempFile(".pack-", ".tmp", raw.parentFile)
+        try {
+            val buffer = ByteArray(128 * 1024)
+            val entry = ZipEntry(raw.name)
+            FileOutputStream(tmp).use { file ->
+                ZipOutputStream(file.buffered(buffer.size)).use { zip ->
+                    zip.setLevel(Deflater.BEST_SPEED)
+                    zip.putNextEntry(entry)
+                    raw.inputStream().use { input ->
+                        while (true) {
+                            job.ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            zip.write(buffer, 0, count)
+                            if (file.channel.position() > size * 9 / 10) return false
+                        }
+                    }
+                    zip.closeEntry()
+                    zip.finish()
+                    zip.flush()
+                    if (verify) file.fd.sync()
+                }
+            }
+            if (tmp.length() > size * 9 / 10 || entry.size != size) return false
+            if (verify) ZipFile(tmp).use { zip ->
+                val stored = zip.getEntry(raw.name) ?: return false
+                if (zip.size() != 1 || stored.size != size || stored.crc != entry.crc) return false
+                val crc = CRC32()
+                var bytes = 0L
+                zip.getInputStream(stored).use { input ->
+                    while (true) {
+                        job.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        crc.update(buffer, 0, count)
+                        bytes += count
+                    }
+                }
+                if (bytes != size || crc.value != stored.crc) return false
+            }
+            job.ensureActive()
+            if (target.exists()) return false
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            return true
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    suspend fun compact(
+        games: List<LibraryGame>, root: File, progress: (ImportProgress) -> Unit,
+        publish: suspend (LibraryGame, LibraryGame) -> Boolean
+    ): CompactionResult {
+        var count = 0
+        var saved = 0L
+        val candidates = games.filter {
+            currentCoroutineContext().ensureActive()
+            eligible(it, root)
+        }
+        for ((index, game) in candidates.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val raw = File(game.filePath)
+            progress(ImportProgress(index, candidates.size, raw.name))
+            val size = raw.length()
+            val zip = File(raw.parentFile, raw.name + ".zip")
+            try {
+                if (!compress(raw, zip, verify = true)) continue
+            } catch (_: IOException) {
+                continue // Disk full or unreadable source. Never discard the original.
+            }
+            var committed = false
+            try {
+                currentCoroutineContext().ensureActive()
+                val updated = game.copy(filePath = zip.absolutePath, pendingEntry = raw.name, unpackedPath = null)
+                // Once the row points to the ZIP, cancellation must never delete that ZIP.
+                withContext(NonCancellable) {
+                    committed = publish(game, updated)
+                    if (committed && raw.delete()) {
+                        count++
+                        saved += size - zip.length()
+                    } else if (committed && raw.isFile && publish(updated, game)) {
+                        committed = false // The original couldn't be retired. Revert the row.
+                    }
+                }
+            } finally {
+                if (!committed) zip.delete()
+            }
+        }
+        progress(ImportProgress(candidates.size, candidates.size))
+        return CompactionResult(count, candidates.size - count, saved)
+    }
+}
+
+internal class RomCacheLimitException(val tooLarge: Boolean) : IOException("Insufficient ROM cache space")
+
+/** One LRU across local and cloud playback. Each top-level directory is an indivisible game set. */
+internal class RomPlaybackCache(
+    private val base: File, private val constrained: Boolean,
+    private val available: () -> Long = { base.usableSpace }
+) {
+    val local = File(base, "rom_cache")
+    val cloud = File(base, "cloud_roms")
+    val lock = Mutex()
+    val maxBytes = (if (constrained) 192L else 384L) * 1024 * 1024
+
+    fun directory(id: String, remote: Boolean = false): File {
+        require(id.isNotBlank() && id != "." && id != ".." && '/' !in id && '\\' !in id)
+        val root = if (remote) cloud else local
+        return File(root, id).also { require(it.canonicalFile.parentFile == root.canonicalFile) }
+    }
+
+    private fun bytes(path: File): Long = path.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    private fun remove(path: File): Long {
+        var freed = 0L
+        path.walkBottomUp().forEach {
+            val size = if (it.isFile) it.length() else 0L
+            if (it.delete()) freed += size
+        }
+        return freed
+    }
+
+    fun clear(cloudOnly: Boolean = false): Long {
+        if (!lock.tryLock()) return 0L
+        try {
+            return remove(cloud) + if (cloudOnly) 0L else
+                remove(local) + remove(File(base, "neo-banked.neo")) + remove(File(base, "archive-play"))
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun reserve(active: File, incoming: Long) {
+        require(incoming >= 0)
+        val activeBytes = bytes(active)
+        val others = (listOf(local, cloud).flatMap { it.listFiles().orEmpty().toList() } +
+            listOf(File(base, "neo-banked.neo"), File(base, "archive-play")).filter { it.exists() })
+            .filter { it != active }.sortedBy { it.lastModified() }
+        var retainedBytes = others.sumOf { bytes(it) }
+        val remainingBudget = maxBytes - activeBytes - incoming
+        fun hasSpace() = incoming <= available() - DISK_HEADROOM
+        // On small boxes keep only one prior local unpack, even for lots of tiny cartridges.
+        var priorLocal = others.count { it.parentFile == local }
+        val localLimit = if (active.parentFile == local) 1 else 2
+        for (victim in others) {
+            val tooManyLocal = constrained && priorLocal > localLimit && victim.parentFile == local
+            if (retainedBytes <= remainingBudget && hasSpace() && !tooManyLocal) continue
+            retainedBytes -= remove(victim)
+            if (victim.parentFile == local && !victim.exists()) priorLocal--
+        }
+        if (incoming > 0 && !hasSpace()) {
+            throw RomCacheLimitException(tooLarge = false)
+        }
+        if (active.exists()) active.setLastModified(System.currentTimeMillis())
+    }
+
+    fun readyFile(folder: File): File? {
+        val marker = File(folder, ".ready")
+        if (!marker.isFile) return null
+        if (marker.length() !in 1..4096) return null
+        val name = marker.readText()
+        val target = File(folder, name).canonicalFile
+        if (!target.path.startsWith(folder.canonicalPath + File.separator) || !target.isFile || target.length() <= 0) return null
+        return target
+    }
+
+    fun hit(folder: File): File? {
+        val target = readyFile(folder) ?: return null
+        reserve(folder, 0)
+        target.setLastModified(System.currentTimeMillis())
+        return target
+    }
+
+    private companion object {
+        const val DISK_HEADROOM = 128L * 1024 * 1024
+    }
+}
+
 class RomImporter(
     private val context: Context,
     private val libraryRepository: LibraryRepository,
@@ -94,6 +320,36 @@ class RomImporter(
         "screenshots", "covers", "artwork", "media"
     )
     private val operationMutex = Mutex()
+    internal val playbackCache by lazy { RomPlaybackCache(context.cacheDir, DeviceClass.isConstrained(context)) }
+
+    fun clearUnpackedRomCache(): Long {
+        var freed = playbackCache.clear()
+        if (!operationMutex.tryLock()) return freed
+        try {
+            val cutoff = System.currentTimeMillis() - 6 * 60 * 60 * 1000L
+            File(romsRoot(), ".import").listFiles()?.forEach {
+                if (it.isFile && it.lastModified() < cutoff) {
+                    val bytes = it.length()
+                    if (it.delete()) freed += bytes
+                }
+            }
+        } finally {
+            operationMutex.unlock()
+        }
+        return freed
+    }
+
+    suspend fun compactLibraryRoms(onProgress: (ImportProgress) -> Unit = {}): CompactionResult =
+        withOperationLock {
+            RomStorage.compact(libraryRepository.library.value, romsRoot(), onProgress) { old, new ->
+                if (libraryRepository.library.value.none { it.id == old.id && it.filePath == old.filePath }) {
+                    false
+                } else {
+                    libraryRepository.updateGameStorage(old.id, new.filePath, new.pendingEntry)
+                    libraryRepository.library.value.any { it.id == new.id && it.filePath == new.filePath }
+                }
+            }
+        }
 
     private suspend fun <T> withOperationLock(block: suspend () -> T): T =
         withContext(Dispatchers.IO) {
@@ -125,30 +381,85 @@ class RomImporter(
         uris: List<Uri>,
         onProgress: (ImportProgress) -> Unit = {}
     ): ImportResult = withOperationLock {
-        if (uris.isEmpty()) return@withOperationLock ImportResult()
-        val batch = Batch(libraryRepository.library.value)
-        var total = 0
-        uris.forEachIndexed { index, uri ->
-            val name = runCatching { queryDisplayName(uri) }.getOrNull().orEmpty()
-            onProgress(ImportProgress(index, uris.size, name, false))
-            runCatching { takePermission(uri) }
-            val openStream = { runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() }
-            val mime = { runCatching { context.contentResolver.getType(uri) }.getOrNull() }
-            val outcomes = importOne(openStream, mime, name.takeIf { it.isNotBlank() }, null, batch)
-            outcomes.forEach { outcome ->
-                when (outcome) {
-                    is Outcome.Imported -> batch.pending += outcome.game
-                    Outcome.Skipped -> batch.skipped++
-                    Outcome.Failed -> batch.failed++
+        importDocuments(uris.map { ImportDocument(it) }, onProgress)
+    }
+
+    suspend fun importFolder(
+        uri: Uri,
+        onProgress: (ImportProgress) -> Unit = {}
+    ): ImportResult = withOperationLock {
+        try {
+            takePermission(uri)
+        } catch (_: SecurityException) {
+            // Some providers grant access only for the current activity session.
+        }
+        val root = DocumentFile.fromTreeUri(context, uri)
+        if (root == null || !root.isDirectory || !root.canRead()) {
+            return@withOperationLock ImportResult(issue = ImportIssue.ReadError)
+        }
+        onProgress(ImportProgress(scanning = true))
+        val documents = mutableListOf<ImportDocument>()
+        val folders = ArrayDeque<Pair<DocumentFile, String>>()
+        val visited = mutableSetOf<Uri>()
+        folders.addLast(root to root.name.orEmpty())
+        val job = currentCoroutineContext()
+        while (folders.isNotEmpty()) {
+            job.ensureActive()
+            val (folder, path) = folders.removeLast()
+            if (!visited.add(folder.uri)) continue
+            for (child in folder.listFiles()) {
+                job.ensureActive()
+                val name = child.name ?: continue
+                val childPath = if (path.isEmpty()) name else "$path/$name"
+                if (child.isDirectory) {
+                    folders.addLast(child to childPath)
+                } else if (child.isFile) {
+                    val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        .ifBlank { extensionFromMime(child.type) }
+                    if (extension in importableExtensions) {
+                        documents += ImportDocument(child.uri, name, childPath)
+                    }
                 }
             }
-            total += outcomes.size
-            if (batch.shouldFlush()) commit(batch)
-            onProgress(ImportProgress(index + 1, uris.size, name, false))
         }
-        commit(batch)
-        onProgress(ImportProgress(uris.size, uris.size, "", false))
-        batch.result(total)
+        importDocuments(documents, onProgress)
+    }
+
+    private data class ImportDocument(val uri: Uri, val name: String? = null, val path: String? = null)
+
+    private suspend fun importDocuments(
+        documents: List<ImportDocument>,
+        onProgress: (ImportProgress) -> Unit
+    ): ImportResult {
+        val batch = Batch(libraryRepository.library.value)
+        var total = 0
+        try {
+            documents.forEachIndexed { index, document ->
+                currentCoroutineContext().ensureActive()
+                val uri = document.uri
+                val name = document.name ?: runCatching { queryDisplayName(uri) }.getOrNull().orEmpty()
+                onProgress(ImportProgress(index, documents.size, name, false))
+                if (document.path == null) runCatching { takePermission(uri) }
+                val openStream = { runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() }
+                val mime = { runCatching { context.contentResolver.getType(uri) }.getOrNull() }
+                val outcomes = importOne(openStream, mime, name.takeIf { it.isNotBlank() }, document.path, batch)
+                outcomes.forEach { outcome ->
+                    when (outcome) {
+                        is Outcome.Imported -> batch.pending += outcome.game
+                        Outcome.Skipped -> batch.skipped++
+                        Outcome.Failed -> batch.failed++
+                    }
+                }
+                total += outcomes.size
+                if (batch.shouldFlush()) withContext(NonCancellable) { commit(batch) }
+                onProgress(ImportProgress(index + 1, documents.size, name, false))
+            }
+        } finally {
+            // Publish completed files even if the user cancels before the batch fills up.
+            withContext(NonCancellable) { commit(batch) }
+        }
+        onProgress(ImportProgress(documents.size, documents.size, "", false))
+        return batch.result(total)
     }
 
     // Stage beside the library so publishing a download can be a same-volume rename.
@@ -221,8 +532,8 @@ class RomImporter(
 
     /**
      * Play builds cannot read shared storage directly, so the user hands over one ROMS.zip.
-     * Every playable member is unpacked into app storage; nested archives and cue/gdi sets
-     * are followed as well so disc collections are not reduced to a single game.
+     * Normal mode owns each game (including compact chip sets and cartridge ZIPs).
+     * Linked mode keeps the provider URI and extracts only the requested game.
      */
     suspend fun importCollection(
         uri: Uri,
@@ -268,7 +579,8 @@ class RomImporter(
             val progress = CollectionProgress(onProgress)
             progress.scanning()
             val directZipOpener = if (canReadDirectChannel) ({ RomArchives.openZipDirect(source::openChannel) }) else null
-            val total = importArchiveCollection(source.file, batch, batch.seen, progress, 0, openDirectZip = directZipOpener)
+            val total = importArchiveCollection(source.file, batch, batch.seen, progress, 0,
+                openDirectZip = directZipOpener, collectionName = displayName)
             commit(batch)
             var result = batch.result(total)
             var grandTotal = total
@@ -285,7 +597,7 @@ class RomImporter(
                     retryProgress.scanning()
                     val retry = Batch(libraryRepository.library.value)
                     val retryTotal =
-                        importArchiveCollection(source.file, retry, retry.seen, retryProgress, 0)
+                        importArchiveCollection(source.file, retry, retry.seen, retryProgress, 0, collectionName = displayName)
                     commit(retry)
                     val retryResult = retry.result(retryTotal)
                     grandTotal = maxOf(grandTotal, retryTotal)
@@ -702,7 +1014,8 @@ class RomImporter(
         progress: CollectionProgress,
         depth: Int,
         parentHint: String? = null,
-        openDirectZip: (() -> org.apache.commons.compress.archivers.zip.ZipFile?)? = null
+        openDirectZip: (() -> org.apache.commons.compress.archivers.zip.ZipFile?)? = null,
+        collectionName: String? = null
     ): Int {
         val openZip = openDirectZip?.invoke() ?: RomArchives.openZipFile(archive)
         try {
@@ -725,16 +1038,26 @@ class RomImporter(
                 batch.budget.fail(ImportIssue.TooLarge)
                 return 0
             }
+            if (collectionName != null && collectionName.endsWith(".zip", true) &&
+                valid.none { it.extension in archiveExtensions } &&
+                NeoGeoZipConverter.looksLikeNeoGeoZip(valid.map { it.name })
+            ) {
+                progress.expect(1)
+                when (val outcome = importNeoGeoZip(archive, collectionName, batch)) {
+                    is Outcome.Imported -> batch.pending += outcome.game
+                    Outcome.Skipped -> batch.skipped++
+                    Outcome.Failed -> batch.failed++
+                }
+                progress.advance(collectionName)
+                return 1
+            }
             // Only charge non-archive direct members up front; nested archives charge as each ROM is written.
             val directDeclaredBytes = valid.filter { it.extension !in archiveExtensions }.sumOf { it.size }
             if (batch.budget.unpackedBytes + directDeclaredBytes > MAX_SESSION_BYTES) {
                 batch.budget.fail(ImportIssue.TooLarge)
                 return 0
             }
-            if (directDeclaredBytes > 0L && !hasSpaceFor(minOf(directDeclaredBytes, MAX_SESSION_BYTES - batch.budget.unpackedBytes))) {
-                batch.budget.fail(ImportIssue.LowStorage)
-                return 0
-            }
+            // Check free space per chunk below. The sum of raw cartridges is never resident.
             val byLower = valid.associateBy { it.name.lowercase(Locale.ROOT) }
 
             val sets = mutableListOf<CollectionSet>()
@@ -885,7 +1208,9 @@ class RomImporter(
                         batch.failed++
                         continue
                     }
-                    batch.pending += buildGame(item.title, item.console, item.mainTarget, null, null)
+                    batch.pending += if (item.folder == null) {
+                        storeCartridge(item.title, item.console, item.mainTarget)
+                    } else buildGame(item.title, item.console, item.mainTarget, null, null)
                     if (batch.shouldFlush()) commit(batch)
                 }
             }
@@ -1008,25 +1333,44 @@ class RomImporter(
         val console = ConsoleCatalog.get("neogeo") ?: return Outcome.Failed
         val neoName = sanitizeFileName(fileName.substringBeforeLast('.') + ".neo")
         if (!claim(console.id, neoName, batch.seen)) return Outcome.Skipped
-        val estimatedOut = (source.length() * 2L).coerceAtLeast(1024L * 1024L)
-        if (!hasSpaceFor(estimatedOut)) {
-            batch.budget.fail(ImportIssue.LowStorage)
+        val destination = uniqueFile(consoleDirectory(console.id), neoName.removeSuffix(".neo") + ".zip")
+        val owned = !Files.isSymbolicLink(source.toPath()) &&
+            (insideFolder(source, File(romsRoot(), ".import")) ||
+                insideFolder(source, File(context.cacheDir, "ext_import")))
+        val marker = try {
+            if (source.length() !in 1..MAX_MEMBER_BYTES) throw ArchiveLimitException()
+            batch.budget.add(source.length())
+            if (!owned && !hasSpaceFor(source.length())) {
+                batch.budget.fail(ImportIssue.LowStorage)
+                return Outcome.Failed
+            }
+            RomStorage.keepNeoZip(source, destination, owned)
+        } catch (error: IOException) {
+            if (error is ArchiveLimitException) batch.budget.fail(ImportIssue.TooLarge)
+            destination.delete()
             return Outcome.Failed
         }
-        val title = NeoGeoZipConverter.displayTitle(fileName)
-        val destination = uniqueFile(consoleDirectory(console.id), neoName)
-        val converted = NeoGeoZipConverter.convertZipToNeo(source, destination, title)
-        if (!converted) {
-            runCatching { destination.delete() }
-            return Outcome.Failed
+        return Outcome.Imported(buildGame(NeoGeoZipConverter.displayTitle(fileName), console, destination,
+            marker, neoName))
+    }
+
+    private suspend fun storeCartridge(title: String, console: ConsoleInfo, raw: File): LibraryGame {
+        if (RomStorage.cartridge(console.id, raw)) {
+            // Resolve catalog/header metadata before replacing the raw file.
+            val original = buildGame(title, console, raw, null, null)
+            val zip = uniqueFile(raw.parentFile!!, raw.name + ".zip")
+            val compressed = try {
+                RomStorage.compress(raw, zip, verify = false)
+            } catch (_: IOException) {
+                false
+            }
+            if (compressed) {
+                if (raw.delete()) return original.copy(filePath = zip.absolutePath, pendingEntry = raw.name)
+                zip.delete()
+            }
+            return original
         }
-        try {
-            batch.budget.add(destination.length())
-        } catch (_: ArchiveLimitException) {
-            runCatching { destination.delete() }
-            return Outcome.Failed
-        }
-        return Outcome.Imported(buildGame(title, console, destination, null, neoName))
+        return buildGame(title, console, raw, null, null)
     }
 
     private fun cleanupFailedItem(item: CollectionItem) {
@@ -1107,6 +1451,17 @@ class RomImporter(
             members += byLower[resolved.lowercase(Locale.ROOT)] ?: return null
         }
         return members.distinctBy { it.name }
+    }
+
+    internal fun validateDownloadedDiscSet(main: File, files: List<File>): Boolean {
+        if (main.extension.lowercase(Locale.ROOT) !in setOf("cue", "gdi", "m3u")) return true
+        val entries = files.map { ArchiveEntry(it.name, it.length()) }
+        val byName = entries.associateBy { it.name.lowercase(Locale.ROOT) }
+        fun members(entry: ArchiveEntry) = resolveDiscSet(entry, entries, byName, main) { name ->
+            File(main.parentFile, name).takeIf { it.length() <= 512 * 1024 }?.readText()
+        }
+        val set = members(byName.getValue(main.name.lowercase(Locale.ROOT))) ?: return false
+        return set.none { it.extension == "cue" && it != set.first() && members(it) == null }
     }
 
     private fun normalizeArchivePath(name: String): String =
@@ -1200,7 +1555,7 @@ class RomImporter(
         }
 
         val title = cleanTitle(displayName.substringBeforeLast('.'))
-        return listOf(Outcome.Imported(buildGame(title, console, destination, null, null)))
+        return listOf(Outcome.Imported(storeCartridge(title, console, destination)))
     }
 
     /**
@@ -1228,12 +1583,6 @@ class RomImporter(
             batch.budget.readerFailure = true
             return listOf(Outcome.Failed)
         }
-        if (safeName.substringAfterLast('.', "").equals("zip", ignoreCase = true) &&
-            NeoGeoZipConverter.looksLikeNeoGeoZip(entries.map { it.name })
-        ) {
-            if (targetConsoleId != null && targetConsoleId != "neogeo") return listOf(Outcome.Failed)
-            return listOf(importNeoGeoZip(archive, safeName, batch))
-        }
         if (entries.size > MAX_ARCHIVE_ENTRIES) {
             batch.budget.fail(ImportIssue.TooManyEntries)
             return listOf(Outcome.Failed)
@@ -1242,12 +1591,18 @@ class RomImporter(
             batch.budget.fail(ImportIssue.TooLarge)
             return listOf(Outcome.Failed)
         }
+        if (safeName.substringAfterLast('.', "").equals("zip", ignoreCase = true) &&
+            NeoGeoZipConverter.looksLikeNeoGeoZip(entries.map { it.name })
+        ) {
+            if (targetConsoleId != null && targetConsoleId != "neogeo") return listOf(Outcome.Failed)
+            return listOf(importNeoGeoZip(archive, safeName, batch))
+        }
         val declaredBytes = entries.sumOf { it.size }
         if (batch.budget.unpackedBytes + declaredBytes > MAX_SESSION_BYTES) {
             batch.budget.fail(ImportIssue.TooLarge)
             return listOf(Outcome.Failed)
         }
-        if (!hasSpaceFor(minOf(declaredBytes, MAX_SESSION_BYTES - batch.budget.unpackedBytes))) {
+        if (!hasSpaceFor(if (entries.all { it.extension in cartridgeExtensions }) entries.maxOf { it.size } else declaredBytes)) {
             batch.budget.fail(ImportIssue.LowStorage)
             return listOf(Outcome.Failed)
         }
@@ -1305,6 +1660,11 @@ class RomImporter(
                     outcomes += Outcome.Skipped
                     continue
                 }
+                if (!hasSpaceFor(cartridge.size)) {
+                    batch.budget.fail(ImportIssue.LowStorage)
+                    outcomes += Outcome.Failed
+                    break
+                }
                 val destination = uniqueFile(consoleDirectory(console.id), sanitizeFileName(entryName))
                 val unpacked = try {
                     RomArchives.extractEntry(
@@ -1320,7 +1680,7 @@ class RomImporter(
                     continue
                 }
                 outcomes += Outcome.Imported(
-                    buildGame(cleanTitle(entryName.substringBeforeLast('.')), console, destination, null, null)
+                    storeCartridge(cleanTitle(entryName.substringBeforeLast('.')), console, destination)
                 )
             }
             return outcomes
@@ -1376,82 +1736,110 @@ class RomImporter(
         return listOf(Outcome.Failed)
     }
 
-    /** Prepares legacy archive-backed games while preserving their existing file paths. */
     suspend fun prepareRom(game: LibraryGame): File? = withOperationLock {
-        if (game.filePath.startsWith("content://") && game.pendingEntry != null) {
-            return@withOperationLock prepareIndexedRom(game)
-        }
-        game.unpackedPath
-            ?.let { File(it).takeIf { file -> file.isFile && file.canRead() && file.length() > 0L } }
-            ?.let { return@withOperationLock it }
-        val source = File(game.filePath)
-        val pending = game.pendingEntry
-            ?: return@withOperationLock source.takeIf { it.isFile && it.canRead() && it.length() > 0L }?.also {
-                if (game.consoleId == "neogeo" && it.extension.equals("neo", ignoreCase = true)) {
-                    NeoGeoZipConverter.repairNeoCromsIfNeeded(it)
+        // An activity may be holding a pre-compaction snapshot.
+        val current = libraryRepository.library.value.firstOrNull { it.id == game.id } ?: game
+        if (current.isCloudRom) return@withOperationLock null
+        playbackCache.lock.withLock {
+            val source = File(current.filePath)
+            val pending = current.pendingEntry
+            val folder = playbackCache.directory(current.id)
+            if (pending == null) {
+                if (!source.isFile || !source.canRead() || source.length() == 0L) return@withLock null
+                return@withLock prepareNeoPlayback(current, source, folder)
+            }
+            playbackCache.hit(folder)?.let { return@withLock it }
+            folder.deleteRecursively()
+            if (!folder.mkdirs()) return@withLock null
+            var ready = false
+            try {
+                val file = when {
+                    current.filePath.startsWith("content://") -> prepareIndexedRom(current, folder)
+                    source.isFile -> unpackForPlayback(current, source, folder, pending)
+                    else -> current.unpackedPath?.let(::File)?.takeIf { it.isFile && it.length() > 0 }
+                } ?: return@withLock null
+                currentCoroutineContext().ensureActive()
+                val main = prepareNeoPlayback(current, file, folder)
+                if (insideFolder(main, folder)) {
+                    val path = main.canonicalFile.relativeTo(folder.canonicalFile).path
+                    playbackCache.reserve(folder, path.toByteArray().size.toLong())
+                    File(folder, ".ready").writeText(path)
+                    ready = true
                 }
+                main
+            } finally {
+                if (!ready) folder.deleteRecursively()
             }
-        val directory = consoleDirectory(game.consoleId)
-        val folderName = "unpacked-${sanitizeFileName(game.id)}"
-        var folder = File(directory, folderName)
-        val existingMain = runCatching { File(folder, pending).canonicalFile }.getOrNull()
-        if (existingMain != null && insideFolder(existingMain, folder) &&
-            existingMain.isFile && existingMain.canRead() && existingMain.length() > 0L
-        ) {
-            libraryRepository.markUnpacked(game.id, existingMain.absolutePath)
-            return@withOperationLock existingMain
-        }
-        if (!source.isFile || !source.canRead() || source.length() == 0L) {
-            return@withOperationLock null
-        }
-        val staging = File(directory, ".prepare-${UUID.randomUUID()}")
-        if (!staging.mkdir()) return@withOperationLock null
-        try {
-            currentCoroutineContext().ensureActive()
-            val main = runCatching { File(staging, pending).canonicalFile }.getOrNull()
-                ?: return@withOperationLock null
-            val unpacked = try {
-                RomArchives.extractAll(source, staging, MAX_MEMBER_BYTES, ImportBudget())
-            } catch (_: ArchiveLimitException) {
-                false
-            }
-            currentCoroutineContext().ensureActive()
-            if (!unpacked || !insideFolder(main, staging) || !main.isFile ||
-                !main.canRead() || main.length() == 0L
-            ) {
-                return@withOperationLock null
-            }
-            if (folder.exists()) {
-                do {
-                    folder = File(directory, "$folderName-${UUID.randomUUID()}")
-                } while (folder.exists())
-            }
-            val finalizedMain = File(folder, main.relativeTo(staging.canonicalFile).path)
-            if (folder.exists() || !staging.renameTo(folder)) return@withOperationLock null
-            libraryRepository.markUnpacked(game.id, finalizedMain.absolutePath)
-            finalizedMain
-        } finally {
-            runCatching { staging.deleteRecursively() }
         }
     }
 
-    private suspend fun prepareIndexedRom(game: LibraryGame): File? {
-        val pending = game.pendingEntry ?: return null
-        val root = File(context.cacheDir, "archive-play")
-        val cacheKey = sanitizeFileName(game.id)
-        val cachedDir = File(root, cacheKey)
-        val cachedReady = File(cachedDir, ".ready")
-        if (cachedReady.isFile) {
-            val cachedName = runCatching { cachedReady.readText().trim() }.getOrNull().orEmpty()
-            val cachedTarget = if (cachedName.isNotBlank()) File(cachedDir, cachedName) else null
-            if (cachedTarget != null && cachedTarget.isFile && cachedTarget.length() > 0L) {
-                return cachedTarget
+    internal fun prepareNeoPlayback(game: LibraryGame, file: File, folder: File): File {
+        if (game.consoleId != "neogeo" || !file.extension.equals("neo", true)) return file
+        if (game.pendingEntry?.substringAfterLast("!/") != NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER &&
+            !(game.isCloudRom && game.fileName.endsWith(".zip", true))
+        ) {
+            NeoGeoZipConverter.repairNeoCromsIfNeeded(file)
+        }
+        return NeoGeoZipConverter.forPlayback(file, folder) { playbackCache.reserve(folder, it) }
+    }
+
+    private suspend fun playbackMeter(limit: Long): WriteMeter {
+        val job = currentCoroutineContext()
+        var left = limit
+        return WriteMeter { bytes ->
+            job.ensureActive()
+            left -= bytes
+            if (left < 0) throw ArchiveLimitException()
+        }
+    }
+
+    /** Used by local, nested and downloaded archives, with the cache lock held. */
+    internal suspend fun unpackForPlayback(
+        game: LibraryGame, source: File, folder: File, pending: String? = null,
+        cacheEntry: File = folder
+    ): File? {
+        val job = currentCoroutineContext()
+        val entries = RomArchives.entries(source, MAX_ARCHIVE_ENTRIES)
+        if (entries.isEmpty() || entries.size > MAX_ARCHIVE_ENTRIES ||
+            entries.any { it.size > MAX_MEMBER_BYTES }) return null
+        if (game.consoleId == "neogeo" && (pending == NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER ||
+                (pending == null && NeoGeoZipConverter.looksLikeNeoGeoZip(entries.map { it.name })))) {
+            val target = File(folder, sanitizeFileName(game.fileName.substringBeforeLast('.')) + ".neo")
+            return target.takeIf {
+                NeoGeoZipConverter.convertZipToNeo(source, target, game.title,
+                    reserve = { playbackCache.reserve(cacheEntry, it) }, checkActive = { job.ensureActive() })
             }
         }
+        val main = if (pending != null) entries.firstOrNull { it.name == pending }
+        else chooseDiscEntry(entries, game.consoleId, game.consoleId)
+            ?: cartridgeArchiveEntries(entries, game.consoleId).firstOrNull {
+                consoleForFile(it.extension, game.consoleId)?.id == game.consoleId
+            }
+        if (main == null || main.size == 0L) return null
+        val companions = main.extension in setOf("cue", "gdi", "m3u", "uae", "scummvm")
+        if (companions && game.isCloudRom && main.extension in setOf("cue", "gdi", "m3u")) {
+            val byName = entries.associateBy { it.name.lowercase(Locale.ROOT) }
+            val set = resolveDiscSet(main, entries, byName, source) ?: return null
+            if (set.any { it.extension == "cue" && resolveDiscSet(it, entries, byName, source) == null }) return null
+        }
+        val required = if (companions) entries.sumOf { it.size } else main.size
+        if (required > MAX_SESSION_BYTES) return null
+        playbackCache.reserve(cacheEntry, required)
+        val target = File(folder, main.name).canonicalFile
+        if (!target.path.startsWith(folder.canonicalPath + File.separator)) return null
+        val meter = playbackMeter(required)
+        val ok = if (companions) RomArchives.extractAll(source, folder, MAX_MEMBER_BYTES, meter)
+            else RomArchives.extractEntry(source, main.name, target, main.size, meter)
+        job.ensureActive()
+        return target.takeIf { ok && it.isFile && it.length() == main.size }
+    }
+
+    private suspend fun prepareIndexedRom(game: LibraryGame, folder: File): File? {
+        val pending = game.pendingEntry ?: return null
         val sourceUri = Uri.parse(game.filePath).buildUpon().fragment(null).build()
         val source = openDirectArchive(sourceUri) ?: return null
         try {
-            if ("!/" in pending) return prepareIndexedNested(source, game, pending, root, cacheKey)
+            if ("!/" in pending) return prepareIndexedNested(source, game, pending, folder)
             val valid = RomArchives.entriesDirect(source::openChannel, MAX_ARCHIVE_ENTRIES)
                 .map { it.copy(name = normalizeArchivePath(it.name)) }
                 .filter { it.size > 0 && it.size <= MAX_MEMBER_BYTES && !skippedArchivePath(it.name) }
@@ -1462,45 +1850,20 @@ class RomImporter(
                     RomArchives.readEntryTextDirect(source::openChannel, name)
                 } ?: return null
             } else listOf(main)
-            // Evict previous cached low-storage extracts so only the active game occupies cache.
-            root.listFiles()?.forEach { it.deleteRecursively() }
-            if (!root.exists() && !root.mkdirs()) return null
-            if (!hasCacheSpaceFor(members.sumOf { it.size })) return null
-            val folder = File(root, cacheKey)
-            if (!folder.mkdirs() && !folder.isDirectory) return null
-            var success = false
-            try {
-                val prefix = main.name.substringBeforeLast('/', "").let { if (it.isBlank()) "" else "$it/" }
-                val canonical = folder.canonicalFile
-                val targets = members.map { entry ->
-                    val relative = entry.name.removePrefix(prefix).trimStart('/')
-                    val target = File(canonical, relative).canonicalFile
-                    if (!target.path.startsWith(canonical.path + File.separator)) return null
-                    entry.name to target
-                }
-                currentCoroutineContext().ensureActive()
-                val budget = ImportBudget()
-                var sinceCheck = 0L
-                val meter = object : WriteMeter {
-                    override fun add(bytes: Long) {
-                        budget.add(bytes)
-                        sinceCheck += bytes
-                        if (sinceCheck >= 2L * 1024 * 1024) {
-                            sinceCheck = 0
-                            if (!hasCacheSpaceFor(2L * 1024 * 1024)) throw ArchiveLimitException()
-                        }
-                    }
-                }
-                val done = RomArchives.extractEntriesDirect(source::openChannel, targets, MAX_MEMBER_BYTES, meter) ?: return null
-                if (targets.any { (name, target) -> name !in done || !target.isFile || target.length() == 0L }) return null
-                currentCoroutineContext().ensureActive()
-                val mainFile = targets.first { it.first == main.name }.second
-                runCatching { File(folder, ".ready").writeText(mainFile.relativeTo(canonical).path) }
-                success = true
-                return mainFile
-            } finally {
-                if (!success) folder.deleteRecursively()
+            val required = members.sumOf { it.size }
+            playbackCache.reserve(folder, required)
+            val prefix = main.name.substringBeforeLast('/', "").let { if (it.isBlank()) "" else "$it/" }
+            val canonical = folder.canonicalFile
+            val targets = members.map { entry ->
+                val relative = entry.name.removePrefix(prefix).trimStart('/')
+                val target = File(canonical, relative).canonicalFile
+                if (!target.path.startsWith(canonical.path + File.separator)) return null
+                entry.name to target
             }
+            val done = RomArchives.extractEntriesDirect(source::openChannel, targets,
+                MAX_MEMBER_BYTES, playbackMeter(required)) ?: return null
+            if (targets.any { (name, target) -> name !in done || !target.isFile || target.length() == 0L }) return null
+            return targets.first { it.first == main.name }.second
         } catch (_: ArchiveLimitException) {
             return null
         } finally {
@@ -1508,74 +1871,31 @@ class RomImporter(
         }
     }
 
-    private fun prepareIndexedNested(
-        source: ArchiveSource,
-        game: LibraryGame,
-        pending: String,
-        root: File,
-        cacheKey: String
+    private suspend fun prepareIndexedNested(
+        source: ArchiveSource, game: LibraryGame, pending: String, folder: File
     ): File? {
         val outerName = pending.substringBefore("!/")
         val innerName = pending.substringAfter("!/")
         if (outerName.isBlank() || innerName.isBlank() || "!/" in innerName) return null
         val outer = RomArchives.entriesDirect(source::openChannel, MAX_ARCHIVE_ENTRIES)
-            .firstOrNull { normalizeArchivePath(it.name) == outerName && it.extension in archiveExtensions && it.size in 1..MAX_MEMBER_BYTES }
-            ?: return null
-        val nested = extractIndexedArchive(source, outer) ?: return null
+            .firstOrNull { normalizeArchivePath(it.name) == outerName && it.extension in archiveExtensions &&
+                it.size in 1..MAX_MEMBER_BYTES } ?: return null
+        playbackCache.reserve(folder, outer.size)
+        val nested = File.createTempFile("nested-", ".${outer.extension}", folder)
         try {
-            if (innerName == NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER && game.consoleId == "neogeo") {
-                root.listFiles()?.forEach { it.deleteRecursively() }
-                if (!root.exists() && !root.mkdirs()) return null
-                val estimatedOut = (nested.length() * 2L).coerceAtLeast(1024L * 1024L)
-                if (!hasCacheSpaceFor(estimatedOut)) return null
-                val folder = File(root, cacheKey)
-                if (!folder.mkdirs() && !folder.isDirectory) return null
-                val safeBase = sanitizeFileName(outerName.substringAfterLast('/').substringBeforeLast('.'))
-                val targetNeo = File(folder, "$safeBase.neo").canonicalFile
-                if (!targetNeo.path.startsWith(folder.canonicalPath + File.separator)) {
-                    folder.deleteRecursively()
-                    return null
-                }
-                val ok = NeoGeoZipConverter.convertZipToNeo(nested, targetNeo, game.title)
-                if (!ok) {
-                    folder.deleteRecursively()
-                    return null
-                }
-                runCatching { File(folder, ".ready").writeText(targetNeo.name) }
-                return targetNeo
+            val done = RomArchives.extractEntriesDirect(source::openChannel, listOf(outer.name to nested),
+                outer.size, playbackMeter(outer.size))
+            if (done?.contains(outer.name) != true || nested.length() != outer.size) return null
+            if (innerName != NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER) {
+                val hint = consoleHint(innerName) ?: consoleHint(outerName)
+                if (skippedArchivePath(normalizeArchivePath(innerName)) ||
+                    consoleForFile(innerName.substringAfterLast('.').lowercase(Locale.ROOT), hint)?.id != game.consoleId
+                ) return null
             }
-            val entries = RomArchives.entries(nested, MAX_ARCHIVE_ENTRIES)
-            if (entries.size > MAX_ARCHIVE_ENTRIES) return null
-            val entry = cartridgeArchiveEntries(entries, consoleHint(outerName)).firstOrNull {
-                it.name == innerName && it.size in 1..MAX_MEMBER_BYTES && !skippedArchivePath(normalizeArchivePath(it.name))
-            } ?: return null
-            if (consoleForFile(entry.extension, consoleHint(entry.name) ?: consoleHint(outerName))?.id != game.consoleId) return null
-            root.listFiles()?.forEach { it.deleteRecursively() }
-            if (!root.exists() && !root.mkdirs()) return null
-            if (!hasCacheSpaceFor(entry.size)) return null
-            val folder = File(root, cacheKey)
-            if (!folder.mkdirs() && !folder.isDirectory) return null
-            var success = false
-            try {
-                val target = File(folder, sanitizeFileName(entry.name.substringAfterLast('/'))).canonicalFile
-                if (!target.path.startsWith(folder.canonicalPath + File.separator)) return null
-                val budget = ImportBudget()
-                var checked = 0L
-                val meter = WriteMeter { bytes ->
-                    budget.add(bytes)
-                    checked += bytes
-                    if (checked >= 2L * 1024 * 1024) {
-                        checked = 0L
-                        if (!hasCacheSpaceFor(2L * 1024 * 1024)) throw ArchiveLimitException()
-                    }
-                }
-                success = RomArchives.extractEntry(nested, entry.name, target, MAX_MEMBER_BYTES, meter) && target.length() > 0
-                if (success) runCatching { File(folder, ".ready").writeText(target.name) }
-                return target.takeIf { success }
-            } finally { if (!success) folder.deleteRecursively() }
-        } catch (_: ArchiveLimitException) {
-            return null
-        } finally { nested.delete() }
+            return unpackForPlayback(game, nested, folder, innerName)
+        } finally {
+            nested.delete()
+        }
     }
 
     private fun chooseDiscEntry(
@@ -1672,7 +1992,7 @@ class RomImporter(
         val canonicalTitle = if (catalog == null) {
             coverRepository?.canonicalTitleFor(
                 consoleId = console.id,
-                fileName = pendingEntry?.substringAfterLast("!/")?.substringAfterLast('/') ?: effectiveFileName,
+                fileName = pendingEntry?.substringAfterLast("!/")?.takeUnless { it == NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER }?.substringAfterLast('/') ?: effectiveFileName,
                 rawTitle = seedTitle,
                 readHeader = { headerTitle }
             )
@@ -1827,7 +2147,7 @@ internal object ImportTitle {
 
     fun gameIdentities(game: LibraryGame): Set<String> {
         val rawFile = game.pendingEntry?.takeUnless {
-            it.endsWith("!/${NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER}")
+            game.isCloudRom || it.substringAfterLast("!/") == NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER
         } ?: game.fileName
         val fileStem = stem(rawFile)
         val mediaStem = fileStem.ifBlank { game.title }

@@ -928,9 +928,10 @@ private data class BackdropRecipe(
     val handheld: Boolean,
     val accentArgb: Int,
     val dim: Float,
-    val scanlines: Boolean
+    val scanlines: Boolean,
+    val compact: Boolean
 ) {
-    val key: String = "$consoleId|$backdropKey|${width}x$height|$handheld|${accentArgb.toUInt()}|$dim|$scanlines"
+    val key: String = "$consoleId|$backdropKey|${width}x$height|$handheld|${accentArgb.toUInt()}|$dim|$scanlines|$compact"
 }
 
 private val bakedBackdrops = android.util.LruCache<String, ImageBitmap>(4)
@@ -985,9 +986,12 @@ private fun bakeBackdrop(context: Context, recipe: BackdropRecipe): ImageBitmap 
     val h = recipe.height.coerceAtLeast(8)
     val wf = w.toFloat()
     val hf = h.toFloat()
-    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    // Flatten the art and all translucent effects into one opaque texture. At 864x486
+    // each constrained cache entry is ~820 KiB, including the dimming and vignette.
+    val bitmap = Bitmap.createBitmap(w, h, if (recipe.compact) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    canvas.drawColor(RetroInk.toArgb())
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     val art = runCatching {
         decodeBackdropArt(context, recipe.consoleId, recipe.backdropKey, w, h)
     }.getOrNull()
@@ -1050,6 +1054,7 @@ private fun bakeBackdrop(context: Context, recipe: BackdropRecipe): ImageBitmap 
         }
     }
     if (recipe.dim > 0f) canvas.drawColor(black(recipe.dim))
+    bitmap.prepareToDraw()
     return bitmap.asImageBitmap()
 }
 
@@ -1105,22 +1110,24 @@ fun RetroBackdrop(
             0.74f, 0.86f, infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
             label = "standardGlowX"
         )
-        Box(modifier.fillMaxSize().background(base).drawBehind {
-            val x = drift?.value ?: 0.80f
-            drawRect(
-                Brush.radialGradient(
-                    listOf(accent.copy(alpha = 0.22f), Color.Transparent),
-                    center = Offset(size.width * x, size.height * 0.24f),
-                    radius = size.maxDimension * 0.78f
-                )
+        Box(modifier.fillMaxSize().background(base).drawWithCache {
+            val primaryGlow = Brush.radialGradient(
+                listOf(accent.copy(alpha = 0.22f), Color.Transparent),
+                center = Offset(size.width * 0.80f, size.height * 0.24f),
+                radius = (size.maxDimension * 0.78f).coerceAtLeast(1f)
             )
-            drawRect(
-                Brush.radialGradient(
-                    listOf(tertiary.copy(alpha = 0.11f), Color.Transparent),
-                    center = Offset(size.width * (1f - x * 0.85f), size.height * 0.85f),
-                    radius = size.maxDimension * 0.65f
-                )
+            val secondaryGlow = Brush.radialGradient(
+                listOf(tertiary.copy(alpha = 0.11f), Color.Transparent),
+                center = Offset(size.width * 0.32f, size.height * 0.85f),
+                radius = (size.maxDimension * 0.65f).coerceAtLeast(1f)
             )
+            onDrawBehind {
+                val dx = size.width * ((drift?.value ?: 0.80f) - 0.80f)
+                val extra = size.width * 0.07f
+                val bounds = Size(size.width + 2 * extra, size.height)
+                translate(dx) { drawRect(primaryGlow, Offset(-extra, 0f), bounds) }
+                translate(-0.85f * dx) { drawRect(secondaryGlow, Offset(-extra, 0f), bounds) }
+            }
         })
         return
     }
@@ -1142,7 +1149,7 @@ fun RetroBackdrop(
     ) else null
     val context = LocalContext.current
     val activeStyle = consoleStyle(com.retrobit.app.data.ConsoleCatalog.get(consoleId))
-    BoxWithConstraints(modifier.fillMaxSize().background(RetroInk)) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }.toInt().coerceAtLeast(8)
         val heightPx = with(density) { maxHeight.toPx() }.toInt().coerceAtLeast(8)
@@ -1163,11 +1170,11 @@ fun RetroBackdrop(
             com.retrobit.app.data.ConsoleCatalog.isHandheld(id),
             consoleStyle(com.retrobit.app.data.ConsoleCatalog.get(id)).accent.toArgb(),
             dim,
-            scanlines = bakeLines && !com.retrobit.app.data.ConsoleCatalog.isHandheld(id)
+            scanlines = bakeLines && !com.retrobit.app.data.ConsoleCatalog.isHandheld(id),
+            compact = constrained
         )
         // Neighbours are baked ahead so a carousel step never shows an unbaked frame.
-        LaunchedEffect(consoleId, order, effects.consoleBackdrops, effects.randomBackdropOnLaunch, bakeWidth, bakeHeight, dim, scanlines) {
-            if (order == null || constrained) return@LaunchedEffect
+        if (!constrained && order != null) LaunchedEffect(consoleId, order, effects.consoleBackdrops, effects.randomBackdropOnLaunch, bakeWidth, bakeHeight, dim, scanlines) {
             val at = order.indexOf(consoleId).coerceAtLeast(0)
             listOfNotNull(order.getOrNull(at - 1), order.getOrNull(at + 1), order.getOrNull(at + 2))
                 .forEach { bakedBackdrop(context, recipeFor(it)) }
@@ -1180,7 +1187,7 @@ fun RetroBackdrop(
             translationX = size.width * ((p - 0.5f) * (if (handheld) 0.025f else 0.055f))
             translationY = (0.5f - p) * size.height * (if (handheld) 0.014f else 0.028f)
         }
-        val recipe = remember(consoleId, effects.supporterUnlocked, effects.consoleBackdrops, effects.randomBackdropOnLaunch, bakeWidth, bakeHeight, dim, bakeLines) {
+        val recipe = remember(consoleId, constrained, effects.supporterUnlocked, effects.consoleBackdrops, effects.randomBackdropOnLaunch, bakeWidth, bakeHeight, dim, bakeLines) {
             recipeFor(consoleId)
         }
         var readyArtwork by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -1191,6 +1198,7 @@ fun RetroBackdrop(
             readyArtwork = cached ?: bakedBackdrop(context, recipe)
         }
         val artwork = readyArtwork
+        if (artwork == null) Spacer(Modifier.fillMaxSize().background(RetroInk))
         if (transitionEnabled) {
             Crossfade(artwork, modifier = artModifier, animationSpec = tween(220), label = "backdrop") { image ->
                 image?.let { BakedBackdropImage(it) }
@@ -1202,7 +1210,7 @@ fun RetroBackdrop(
             SupporterAmbientLayer(
                 accent = activeStyle.accent,
                 palette = activeStyle.palette,
-                driftPhase = t?.value ?: 0f,
+                driftPhase = t,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -1210,16 +1218,17 @@ fun RetroBackdrop(
             Box(Modifier.fillMaxSize().lcdGrid())
             // Pale backlight band crossing the panel now and then, the pocket-screen tell.
             glare?.let { g ->
-                Box(Modifier.fillMaxSize().drawBehind {
+                Box(Modifier.fillMaxSize().drawWithCache {
                     val band = size.width * 0.22f
-                    val x = size.width * (g.value * 1.5f - 0.35f)
-                    drawRect(
-                        Brush.horizontalGradient(
-                            listOf(Color.Transparent, Color.White.copy(alpha = 0.065f), Color.Transparent),
-                            startX = x - band,
-                            endX = x + band
-                        )
+                    val sheen = Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = 0.065f), Color.Transparent),
+                        startX = -band, endX = band
                     )
+                    onDrawBehind {
+                        translate(size.width * (g.value * 1.5f - 0.35f)) {
+                            drawRect(sheen, Offset(-band, 0f), Size(2f * band, size.height))
+                        }
+                    }
                 })
             }
         }
@@ -1234,7 +1243,7 @@ fun RetroBackdrop(
 private fun SupporterAmbientLayer(
     accent: Color,
     palette: List<Color>,
-    driftPhase: Float,
+    driftPhase: State<Float>?,
     modifier: Modifier = Modifier
 ) {
     val cycle = rememberInfiniteTransition(label = "supporterAmbient")
@@ -1248,32 +1257,32 @@ private fun SupporterAmbientLayer(
     val colors = remember(palette, accent) {
         if (palette.isNotEmpty()) palette else listOf(accent)
     }
-    Canvas(modifier) {
+    Spacer(modifier.drawWithCache {
         val w = size.width
         val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-        val pulse = 0.72f + 0.28f * sin(driftPhase * PI.toFloat())
-        drawRect(
-            Brush.radialGradient(
-                listOf(accent.copy(alpha = 0.14f * pulse), Color.Transparent),
-                center = Offset(w * 0.12f, h * 0.88f),
-                radius = maxOf(w, h) * 0.48f
-            )
+        val glow = Brush.radialGradient(
+            listOf(accent.copy(alpha = 0.14f), Color.Transparent),
+            center = Offset(w * 0.12f, h * 0.88f),
+            radius = (maxOf(w, h) * 0.48f).coerceAtLeast(1f)
         )
-        for (i in 0 until count) {
-            val seed = (i * 0.371f) % 1f
-            val baseX = ((i * 0.6180339f) % 1f) * w
-            val speed = 0.55f + (i % 4) * 0.25f
-            val prog = (phase * speed + seed) % 1f
-            val y = h * (1.04f - prog * 1.12f)
-            val sway = sin((phase * 2f * PI + i).toDouble()).toFloat() * w * 0.018f
-            val x = (baseX + sway).coerceIn(0f, w)
-            val edgeFade = (sin(prog * PI.toFloat()).coerceIn(0f, 1f))
-            val radius = (2.2f + (i % 3) * 1.3f).dp.toPx()
-            val moteColor = colors[i % colors.size].copy(alpha = 0.34f * edgeFade)
-            drawCircle(moteColor, radius, Offset(x, y))
+        onDrawBehind {
+            val pulse = 0.72f + 0.28f * sin((driftPhase?.value ?: 0f) * PI.toFloat())
+            drawRect(glow, alpha = pulse)
+            for (i in 0 until count) {
+                val seed = (i * 0.371f) % 1f
+                val baseX = ((i * 0.6180339f) % 1f) * w
+                val speed = 0.55f + (i % 4) * 0.25f
+                val prog = (phase * speed + seed) % 1f
+                val y = h * (1.04f - prog * 1.12f)
+                val sway = sin((phase * 2f * PI + i).toDouble()).toFloat() * w * 0.018f
+                val x = (baseX + sway).coerceIn(0f, w)
+                val edgeFade = (sin(prog * PI.toFloat()).coerceIn(0f, 1f))
+                val radius = (2.2f + (i % 3) * 1.3f).dp.toPx()
+                val moteColor = colors[i % colors.size].copy(alpha = 0.34f * edgeFade)
+                drawCircle(moteColor, radius, Offset(x, y))
+            }
         }
-    }
+    })
 }
 
 @Composable
@@ -1423,10 +1432,15 @@ data class GamepadHint(
     val onClick: (() -> Unit)? = null
 )
 
-/** Batocera-style legend. Hints are tappable but never focusable, so the D-pad skips them. */
+/** Tappable controller legend with an optional first action in the directional focus chain. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun GamepadHintBar(hints: List<GamepadHint>, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+fun GamepadHintBar(
+    hints: List<GamepadHint>,
+    modifier: Modifier = Modifier,
+    firstActionModifier: Modifier? = null,
+    trailing: @Composable () -> Unit = {}
+) {
     if (!LocalPadUse.current) return
     Row(
         modifier.fillMaxWidth(),
@@ -1437,17 +1451,23 @@ fun GamepadHintBar(hints: List<GamepadHint>, modifier: Modifier = Modifier, trai
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            hints.forEach { hint ->
+            hints.forEachIndexed { index, hint ->
+                val onClick = hint.onClick
+                val focusAction = firstActionModifier.takeIf { index == 0 && onClick != null }
+                val shape = RoundedCornerShape(12.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                    modifier = (focusAction ?: Modifier)
+                        .then(if (focusAction != null) Modifier.tvFocus(shape, scaleOnFocus = false) else Modifier)
+                        .clip(shape)
                         // One node per hint; text nodes cost accessibility bounds work on every layout.
                         .clearAndSetSemantics { contentDescription = "${hint.button} ${hint.label}" }
                         .then(
-                            if (hint.onClick != null) {
-                                Modifier.pointerInput(hint.onClick) { detectTapGestures { hint.onClick.invoke() } }
-                            } else Modifier
+                            when {
+                                onClick == null -> Modifier
+                                focusAction != null -> Modifier.focusProperties { canFocus = true }.clickable(onClick = onClick)
+                                else -> Modifier.pointerInput(onClick) { detectTapGestures { onClick() } }
+                            }
                         )
                         .padding(horizontal = 2.dp, vertical = 3.dp)
                 ) {
@@ -1468,16 +1488,16 @@ fun GamepadHintBar(hints: List<GamepadHint>, modifier: Modifier = Modifier, trai
 
 @Composable
 fun RetroClock(modifier: Modifier = Modifier) {
-    var now by remember { mutableStateOf(Date()) }
+    val format = remember { SimpleDateFormat("HH:mm", Locale.ROOT) }
+    var label by remember { mutableStateOf(format.format(Date())) }
     LaunchedEffect(Unit) {
         while (true) {
-            now = Date()
-            delay(15_000)
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            label = format.format(Date())
         }
     }
-    val format = remember { SimpleDateFormat("HH:mm", Locale.ROOT) }
     Text(
-        format.format(now),
+        label,
         modifier = modifier,
         fontFamily = TechFont,
         fontWeight = FontWeight.Bold,
@@ -1497,7 +1517,8 @@ fun RetroNavButton(
     modifier: Modifier = Modifier,
     badge: String? = null,
     painter: Painter? = null,
-    contentDescription: String? = null
+    contentDescription: String? = null,
+    trailingContent: (@Composable (Color) -> Unit)? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -1511,16 +1532,14 @@ fun RetroNavButton(
         sounds.play(UiSound.Confirm)
         onClick()
     }
-    val accessibleName = label ?: contentDescription
-    val fill by animateColorAsState(
-        when {
-            focused -> if (retro) accent else cs.primary
-            retro -> cs.surfaceContainerHigh.copy(alpha = 0.72f)
-            else -> cs.surfaceContainerHigh
-        },
-        tween(if (LocalUiEffects.current.animates(UiEffect.FOCUS)) 150 else 0),
-        label = "navFill"
-    )
+    val accessibleName = contentDescription ?: label
+    val targetFill = when {
+        focused -> if (retro) accent else cs.primary
+        retro -> cs.surfaceContainerHigh.copy(alpha = 0.72f)
+        else -> cs.surfaceContainerHigh
+    }
+    val fill = if (LocalConstrained.current || !LocalUiEffects.current.animates(UiEffect.FOCUS)) targetFill
+        else animateColorAsState(targetFill, tween(150), label = "navFill").value
     val ink = when {
         focused -> if (retro) onAccent(accent) else cs.onPrimary
         retro -> Color.White.copy(alpha = 0.94f)
@@ -1564,9 +1583,11 @@ fun RetroNavButton(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = ink,
-                maxLines = 1
+                maxLines = if (trailingContent == null) 1 else 2,
+                modifier = if (trailingContent == null) Modifier else Modifier.weight(1f, fill = false)
             )
         }
+        trailingContent?.invoke(ink)
         if (badge != null) {
             Spacer(Modifier.width(7.dp))
             Box(
@@ -1603,16 +1624,14 @@ fun RetroChip(
     val cs = MaterialTheme.colorScheme
     val (tonalBg, tonalFg) = orionTonalPair(accent)
     val shape = CircleShape
-    val fill by animateColorAsState(
-        when {
-            focused -> if (retro) accent else cs.primary
-            selected -> if (retro) tonalBg.copy(alpha = 0.88f) else cs.secondaryContainer
-            retro -> cs.surfaceContainerHigh.copy(alpha = 0.68f)
-            else -> cs.surfaceContainerHigh
-        },
-        tween(if (LocalUiEffects.current.animates(UiEffect.FOCUS)) 160 else 0),
-        label = "chipFill"
-    )
+    val targetFill = when {
+        focused -> if (retro) accent else cs.primary
+        selected -> if (retro) tonalBg.copy(alpha = 0.88f) else cs.secondaryContainer
+        retro -> cs.surfaceContainerHigh.copy(alpha = 0.68f)
+        else -> cs.surfaceContainerHigh
+    }
+    val fill = if (LocalConstrained.current || !LocalUiEffects.current.animates(UiEffect.FOCUS)) targetFill
+        else animateColorAsState(targetFill, tween(160), label = "chipFill").value
     val textColor = when {
         focused -> if (retro) onAccent(accent) else cs.onPrimary
         selected -> if (retro) tonalFg else cs.onSecondaryContainer

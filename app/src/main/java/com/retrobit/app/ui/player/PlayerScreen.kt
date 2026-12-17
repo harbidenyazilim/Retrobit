@@ -1,6 +1,8 @@
 package com.retrobit.app.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,11 +27,10 @@ import com.retrobit.app.ui.components.ConsoleWordmark
 import com.retrobit.app.ui.components.CrtPowerOff
 import com.retrobit.app.ui.components.CrtPowerOn
 import com.retrobit.app.data.UiEffect
-import com.retrobit.app.ui.components.deviceLayout
+import com.retrobit.app.ui.components.rememberDeviceLayout
 import com.retrobit.app.ui.components.LocalUiEffects
 import com.retrobit.app.ui.components.LocalIsTv
 import com.retrobit.app.ui.components.LocalPadUse
-import com.retrobit.app.ui.components.GamepadSession
 import com.retrobit.app.ui.components.LocalRetroTheme
 import com.retrobit.app.ui.components.consoleStyle
 import com.retrobit.app.ui.components.LocalConstrained
@@ -49,6 +50,8 @@ import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
+import android.view.Window
+import com.retrobit.app.ui.components.GamepadProfiles
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Tv
 import androidx.activity.ComponentActivity
@@ -120,6 +123,15 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import com.retrobit.app.data.external.CloudLoadProgress
+import com.retrobit.app.data.external.CloudLoadStage
+import com.retrobit.app.data.external.ExternalImportHtmlException
+import com.retrobit.app.data.external.isCloudOffline
+import com.retrobit.app.data.NeoGeoZipConverter
+import com.retrobit.app.data.RomCacheLimitException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -144,6 +156,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -165,6 +178,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -173,9 +187,11 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -194,10 +210,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retrobit.app.R
 import com.retrobit.app.RetrobitApplication
+import com.retrobit.app.billing.ArcadeReviewTrigger
+import com.retrobit.app.billing.ArcadeShopNavigator
+import com.retrobit.app.data.ArcadeWalletRepository
 import com.retrobit.app.data.ConsoleCatalog
 import com.retrobit.app.data.CheatRepository
 import com.retrobit.app.data.CoreManager
-import com.retrobit.app.data.DeviceClass
 import com.retrobit.app.data.FrameRateSampler
 import com.retrobit.app.data.GamePerformancePolicy
 import com.retrobit.app.data.GamePerformancePrefs
@@ -205,11 +223,11 @@ import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.data.LibretroCore
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.data.GamepadPrefs
+import com.retrobit.app.data.TouchLayoutProfiles
 import com.retrobit.app.data.StartupProgress
 import com.retrobit.app.data.StartupRestoreGate
 import com.retrobit.app.data.scanStartupProgress
 import com.retrobit.app.ui.components.GamepadInput
-import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.FilterChip
@@ -228,11 +246,10 @@ import com.swordfish.libretrodroid.Variable
 import com.swordfish.libretrodroid.ViewportAlignment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -269,7 +286,27 @@ internal suspend fun awaitPendingSaveWrites() {
     withContext(saveWriteDispatcher) { }
 }
 
+/** Track physical shoulders per device, independently of in-game remapping. */
+internal class ShoulderChord {
+    private val held = mutableMapOf<Int, Int>()
+
+    fun update(device: Int, key: Int, down: Boolean): Boolean {
+        val bit = when (key) {
+            KeyEvent.KEYCODE_BUTTON_L1 -> 1
+            KeyEvent.KEYCODE_BUTTON_R1 -> 2
+            else -> return false
+        }
+        val old = held[device] ?: 0
+        val next = if (down) old or bit else old and bit.inv()
+        if (next == 0) held.remove(device) else held[device] = next
+        return old != 3 && next == 3
+    }
+
+    fun clear() = held.clear()
+}
+
 class PlayerController {
+    internal val shoulders = ShoulderChord()
     var session: RetainedPlayerSession = RetainedPlayerSession()
     @Volatile var consoleId: String = ""
     @Volatile var writesAllowed: Boolean = false
@@ -329,16 +366,20 @@ class PlayerController {
     var savesDirectory: File? = null
     var onSaveWriteFailed: (() -> Unit)? = null
 
+    fun resolvedShader(id: String): String {
+        if (lightweightGeolith(consoleId, constrainedDevice)) return SettingsData.SHADER_DEFAULT
+        if (id == SettingsData.SHADER_AUTO) return SettingsData.automaticShader(consoleId, romName, constrainedDevice)
+        val handheld = ConsoleCatalog.isHandheld(consoleId) || (consoleId == "genesis" && romName.endsWith(".gg", true))
+        return if (handheld && (id == SettingsData.SHADER_APERTURE || id == SettingsData.SHADER_SCANLINE)) {
+            SettingsData.SHADER_DOTMATRIX
+        } else id
+    }
+
     fun shaderConfigFor(id: String): ShaderConfig {
-        val effective = if (id == SettingsData.SHADER_AUTO ||
-            ((ConsoleCatalog.isHandheld(consoleId) ||
-                (consoleId == "genesis" && romName.endsWith(".gg", true))) && id in listOf(
-                SettingsData.SHADER_CRT, SettingsData.SHADER_APERTURE, SettingsData.SHADER_SCANLINE
-            ))
-        ) SettingsData.automaticShader(consoleId, romName, constrainedDevice && id == SettingsData.SHADER_AUTO) else id
-        return when (effective) {
-            SettingsData.SHADER_CRT, SettingsData.SHADER_APERTURE,
-            SettingsData.SHADER_SCANLINE -> ShaderConfig.CRT
+        return when (resolvedShader(id)) {
+            // Sharp reconstructs the source pixels. Only the overlay modulates the scanlines.
+            SettingsData.SHADER_CRT -> ShaderConfig.Sharp
+            SettingsData.SHADER_APERTURE, SettingsData.SHADER_SCANLINE -> ShaderConfig.CRT
             SettingsData.SHADER_LCD, SettingsData.SHADER_DOTMATRIX,
             SettingsData.SHADER_GHOST -> ShaderConfig.LCD
             SettingsData.SHADER_SHARP -> ShaderConfig.Sharp
@@ -437,6 +478,8 @@ class PlayerController {
             field = value
         }
 
+    var pickerOpen = false
+
     /** True once the emulation surface is ready and no error overlay is shown. */
     @Volatile
     var inputReady = false
@@ -513,18 +556,27 @@ class PlayerController {
         }
     }
 
-    /** Captures state bytes on the main thread, then writes them without waiting for a frame. */
-    fun saveAutoState(): Deferred<Boolean>? {
-        val data = captureState() ?: return null
-        val file = autoStateFile() ?: return null
-        val current = view
+    /** Only the native snapshot runs between frames. Never wait on the GL latch on main. */
+    suspend fun saveAutoState() {
+        val current = view ?: return
+        val file = autoStateFile() ?: return
         val generation = ++autoGeneration
-        return saveWriteScope.async {
-            val saved = writeAutoState(generation, data, file)
-            if (saved && current != null) {
+        val data = withTimeoutOrNull(3_000) {
+            suspendCancellableCoroutine<ByteArray?> { continuation ->
+                current.queueEvent {
+                    if (!continuation.isActive) return@queueEvent
+                    val bytes = if (current === view && writesAllowed && coreLoaded && !emulationPaused) {
+                        runCatching { current.serializeState(useEmulationThread = false) }.getOrNull()
+                    } else null
+                    continuation.resume(bytes)
+                }
+            }
+        }?.takeIf { it.isNotEmpty() } ?: return
+        if (current !== view || generation != autoGeneration || !writesAllowed) return
+        saveWriteScope.launch {
+            if (writeAutoState(generation, data, file) && !constrainedDevice) {
                 autoStateScope.launch { writeAutoThumbnail(generation, current) }
             }
-            saved
         }
     }
 
@@ -765,6 +817,7 @@ class PlayerController {
 
     /** Neutralize each affected port together on the GL thread before it next steps the core. */
     fun releaseInput(ports: Set<Int> = setOf(0), pressedKeys: Set<Pair<Int, Int>> = emptySet()) {
+        shoulders.clear()
         val current = view ?: return
         setFastForward(false)
         val resetPorts = ports + pressedKeys.map { it.first }
@@ -926,38 +979,106 @@ private class PlayerSurfaceLifecycle(
     }
 }
 
+internal fun lightweightGeolith(consoleId: String, constrained: Boolean) = constrained && consoleId == "neogeo"
+
+internal fun crtOverlayAspect(consoleId: String, romName: String, screenSize: String): Float {
+    val ratio = ScreenSize.ratioOf(screenSize)
+    if (ratio >= 0f) return ratio
+    return if (consoleId == "neogeo") 320f / 224f else touchScreenAspect(consoleId, romName)
+}
+
 internal fun playerPrefersLowLatencyAudio(consoleId: String, constrained: Boolean): Boolean =
     consoleId != "gba" && !constrained
 
 internal fun needsMvsBootMask(consoleId: String, variables: Map<String, String>): Boolean =
     consoleId == "neogeo" && variables["geolith_system_type"] == "mvs"
 
+internal fun neoGeoBootDuration(mvs: Boolean, firstPlay: Boolean, restoring: Boolean): Long =
+    if (mvs && firstPlay && !restoring) 2_400L else 950L
+
 @Composable
-private fun MvsBootMask(running: Boolean, animate: Boolean, onDone: () -> Unit) {
+private fun NeoGeoBootMask(mvs: Boolean, duration: Long, running: Boolean, animate: Boolean, onDone: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val constrained = LocalConstrained.current
     val opacity = remember { Animatable(1f) }
-    var remaining by remember { androidx.compose.runtime.mutableLongStateOf(2_400L) }
-    LaunchedEffect(running) {
+    val progress = remember { Animatable(0f) }
+    var remaining by remember(duration) { androidx.compose.runtime.mutableLongStateOf(duration) }
+    LaunchedEffect(running, animate, duration, lifecycle) {
         if (!running) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // Only count time while the game can advance, never while the menu is paused.
             val start = SystemClock.uptimeMillis()
+            val sweep = if (animate) launch {
+                progress.animateTo(1f, tween(remaining.toInt(), easing = LinearEasing))
+            } else null
             try {
                 delay(remaining)
             } finally {
                 remaining = (remaining - (SystemClock.uptimeMillis() - start)).coerceAtLeast(0L)
+                sweep?.cancel()
             }
-            if (animate) opacity.animateTo(0f, tween(200))
+            if (animate) opacity.animateTo(0f, tween(180))
             onDone()
         }
     }
+    val gold = Color(0xFFFFCB72)
+    val cyan = Color(0xFF5CE6F0)
+    val crimson = Color(0xFFFF4166)
     Box(
-        Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }.background(Color.Black),
+        Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }.background(Color(0xFF080A0E)),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.player_neogeo_bios_row, stringResource(R.string.neogeo_bios_mvs)), color = Color.White)
-            if (running && animate) CircularProgressIndicator(Modifier.padding(top = 16.dp).size(28.dp))
+        Canvas(Modifier.fillMaxSize()) {
+            val phase = if (animate && !constrained) progress.value else 0.35f
+            val sweepX = size.width * (-0.32f + phase * 1.65f)
+            val slant = size.height * 0.46f
+            val bandWidth = size.width * 0.065f
+            listOf(crimson, gold, cyan).forEachIndexed { index, tint ->
+                val x = sweepX + (index - 1) * bandWidth * 1.4f
+                val band = Path().apply {
+                    moveTo(x + slant, 0f)
+                    lineTo(x + slant + bandWidth, 0f)
+                    lineTo(x + bandWidth, size.height)
+                    lineTo(x, size.height)
+                    close()
+                }
+                drawPath(band, tint.copy(alpha = if (index == 1) 0.20f else 0.14f))
+                drawLine(tint.copy(alpha = 0.50f), Offset(x + slant, 0f), Offset(x, size.height), 1.dp.toPx())
+            }
+            if (!constrained) {
+                val lineSpacing = 5.dp.toPx()
+                repeat((size.height / lineSpacing).toInt()) { line ->
+                    val y = line * lineSpacing
+                    drawLine(Color.White.copy(alpha = 0.04f), Offset(0f, y), Offset(size.width, y))
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.padding(horizontal = 18.dp).widthIn(max = 390.dp).fillMaxWidth()
+                .background(Color(0xF20B0F15), CutCornerShape(14.dp))
+                .border(1.dp, gold.copy(alpha = 0.38f), CutCornerShape(14.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("NEO GEO", color = gold, style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Black, letterSpacing = 4.sp, maxLines = 1)
+            Text("24-BIT PRO-GEAR · ${if (mvs) "MVS" else "AES"}", color = cyan,
+                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                val segments = 18
+                val pitch = size.width / segments
+                val filled = if (animate) (progress.value * segments).toInt().coerceAtLeast(1) else segments
+                repeat(segments) { index ->
+                    val tint = when (index) {
+                        in 0..5 -> gold
+                        in 6..11 -> cyan
+                        else -> crimson
+                    }
+                    drawRect(tint.copy(alpha = if (index < filled) 0.95f else 0.19f),
+                        topLeft = Offset(index * pitch, 0f), size = Size(pitch * 0.8f, size.height))
+                }
+            }
         }
     }
 }
@@ -970,21 +1091,27 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as RetrobitApplication }
+    val wallet = remember(app) { ArcadeWalletRepository.get(app) }
     val coreManager = app.container.coreManager
     val libraryRepository = app.container.libraryRepository
     val importer = app.container.romImporter
     val scope = rememberCoroutineScope()
 
     val console = remember(game.consoleId) { ConsoleCatalog.get(game.consoleId) }
-    var core by remember(game.id) { mutableStateOf(coreManager.coreFor(game.consoleId, game.pendingEntry ?: game.filePath)) }
+    val romName = game.pendingEntry?.takeUnless {
+        game.isCloudRom || it.substringAfterLast("!/") == NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER
+    } ?: game.fileName.ifBlank { game.filePath }
+    val lightGeolith = lightweightGeolith(game.consoleId, app.container.constrained)
+    var core by remember(game.id) { mutableStateOf(coreManager.coreFor(game.consoleId, romName)) }
     val isTr = remember { java.util.Locale.getDefault().language == "tr" }
     // Core options are applied once, so wait for persisted preferences before creating the view.
     val storedSettings = app.container.settingsRepository.settings
         .collectAsStateWithLifecycle(initialValue = null).value ?: return
-    val deviceLayout = context.deviceLayout(storedSettings.layoutMode, LocalConfiguration.current)
+    val deviceLayout = rememberDeviceLayout(storedSettings.layoutMode)
     val isTv = deviceLayout == SettingsData.LAYOUT_TV
-    val padPresent = rememberGamepadPresent()
-    val padUse = isTv || padPresent || GamepadSession.inputSeen
+    val padPresent = isTv || rememberGamepadPresent()
+    val padUse = padPresent
+    val animatePlayer = !app.container.constrained && storedSettings.animates(UiEffect.PLAYER)
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
 
     val sramFile = remember(game.id) { File(coreManager.savesDirectory, "${game.id}.srm") }
@@ -992,12 +1119,12 @@ fun PlayerScreen(
     controller.sramFile = sramFile
     controller.rtcFile = rtcFile
     controller.savesDirectory = coreManager.savesDirectory
-    controller.constrainedDevice = remember(context) { com.retrobit.app.data.DeviceClass.isConstrained(context) }
+    controller.constrainedDevice = app.container.constrained
     controller.savesDir = coreManager.savesDirectory
     controller.gameId = game.id
     controller.consoleId = game.consoleId
     DisposableEffect(game.id) {
-        val link = PhoneConsoleLink.publish(context, game.consoleId, game.pendingEntry ?: game.fileName) {
+        val link = PhoneConsoleLink.publish(context, game.consoleId, romName) {
             controller.coreLoaded && controller.inputReady && !controller.menuOpen
         }
         onDispose { link.close() }
@@ -1006,6 +1133,13 @@ fun PlayerScreen(
     // Activity state/retained bytes turn an already-started game into Resume on recreation.
     // A saveable copy of the original Fresh choice would otherwise boot fresh after process death.
     var startupChoice by remember(game.id) { mutableStateOf(controller.session.choice) }
+    val startupMode = remember(game.id) {
+        when (storedSettings.startupBehavior) {
+            SettingsData.STARTUP_RESUME, SettingsData.STARTUP_FRESH -> storedSettings.startupBehavior
+            else -> SettingsData.STARTUP_ASK
+        }
+    }
+    val firstPlay = remember(game.id) { game.playCount == 0 }
     var startupProgress by remember(game.id) { mutableStateOf<StartupProgress?>(null) }
     var startupFailed by remember { mutableStateOf(false) }
     var sramReadFailed by remember { mutableStateOf(false) }
@@ -1021,7 +1155,6 @@ fun PlayerScreen(
     // Resolving the initial choice must not cancel the preparation that resolved it.
     LaunchedEffect(game.id, startupScanVersion) {
         bootPrepared = false
-        val preferences = app.container.settingsRepository.settings.first()
         // Do not read a previous game session until all queued snapshots have committed.
         awaitPendingSaveWrites()
         val inventory = withContext(Dispatchers.IO) {
@@ -1033,8 +1166,8 @@ fun PlayerScreen(
         if (available == null) return@LaunchedEffect
         val choice = startupChoice ?: when {
             !available.canResume -> SettingsData.STARTUP_FRESH
-            preferences.startupBehavior == SettingsData.STARTUP_RESUME -> SettingsData.STARTUP_RESUME
-            preferences.startupBehavior == SettingsData.STARTUP_FRESH -> SettingsData.STARTUP_FRESH
+            startupMode == SettingsData.STARTUP_RESUME -> SettingsData.STARTUP_RESUME
+            startupMode == SettingsData.STARTUP_FRESH -> SettingsData.STARTUP_FRESH
             else -> null
         }
         if (choice == null) return@LaunchedEffect
@@ -1071,8 +1204,8 @@ fun PlayerScreen(
     val effectiveScreenSize = displayOverride?.screenSize ?: consoleDisplay?.screenSize ?: storedSettings.screenSize
     val effectivePs1Enhanced = displayOverride?.ps1EnhancedRes ?: consoleDisplay?.ps1EnhancedRes ?: storedSettings.ps1EnhancedRes
     val requestedShader = displayOverride?.shader ?: consoleDisplay?.shader ?: storedSettings.defaultShader
-    controller.romName = game.pendingEntry ?: game.fileName.ifBlank { game.filePath }
-    val preferredShader = requestedShader.let {
+    controller.romName = romName
+    val preferredShader = if (lightGeolith) SettingsData.SHADER_DEFAULT else requestedShader.let {
         if (!supporterUnlocked && it in SettingsData.SUPPORTER_SHADERS) {
             SettingsData.SHADER_DEFAULT
         } else {
@@ -1081,21 +1214,14 @@ fun PlayerScreen(
     }
     val slotLimit = if (supporterUnlocked) SettingsData.SUPPORTER_SLOTS else SettingsData.FREE_SLOTS
     val performanceMode = GamePerformancePolicy.normalizeMode(displayOverride?.performance?.mode)
-    val currentPerformanceMode by rememberUpdatedState(performanceMode)
     val pspConstrained = game.consoleId == "psp" && (
-        DeviceClass.isConstrained(context) || Build.SUPPORTED_ABIS.firstOrNull().let {
+        app.container.constrained || Build.SUPPORTED_ABIS.firstOrNull().let {
             it == "armeabi-v7a" || it == "armeabi"
         }
         )
     var activePerformanceMode by remember(game.id) {
         mutableStateOf(GamePerformancePolicy.resolvedMode(displayOverride?.performance))
     }
-    var appliedPerformanceMode by remember(game.id) { mutableStateOf<String?>(null) }
-    val performanceVariables = remember(activePerformanceMode, pspConstrained) {
-        if (game.consoleId == "psp") GamePerformancePolicy.variables(activePerformanceMode, pspConstrained)
-        else emptyMap()
-    }
-
     // Live samples use automaticMode's hysteresis. Re-reading each persisted sample here
     // would switch back to Balanced as soon as the 50 fps entry threshold is crossed.
     LaunchedEffect(game.id, performanceMode, displayOverride?.performance != null) {
@@ -1144,6 +1270,8 @@ fun PlayerScreen(
     var coreFile by remember { mutableStateOf<File?>(null) }
     var romFile by remember { mutableStateOf<File?>(null) }
     var romFailed by remember { mutableStateOf(false) }
+    var tokenBlocked by remember(game.id) { mutableStateOf(false) }
+    var cacheFailure by remember { mutableStateOf<Int?>(null) }
     var coreFailed by remember { mutableStateOf(false) }
     var playerView by remember { mutableStateOf<GLRetroView?>(null) }
     var surfaceLifecycle by remember { mutableStateOf<PlayerSurfaceLifecycle?>(null) }
@@ -1151,8 +1279,6 @@ fun PlayerScreen(
     LaunchedEffect(activePerformanceMode, playerView, pspConstrained) {
         if (game.consoleId != "psp") return@LaunchedEffect
         val view = playerView ?: return@LaunchedEffect
-        if (appliedPerformanceMode == activePerformanceMode) return@LaunchedEffect
-        appliedPerformanceMode = activePerformanceMode
         val updates = GamePerformancePolicy.runtimeVariables(activePerformanceMode, pspConstrained)
         if (updates.isNotEmpty()) {
             runCatching { view.updateVariables(*updates.map { (key, value) -> Variable(key, value) }.toTypedArray()) }
@@ -1240,8 +1366,9 @@ fun PlayerScreen(
     val cheatRepository = app.container.cheatRepository
     var cheatPack by remember(game.id) { mutableStateOf<CheatRepository.CheatPack?>(null) }
     var cheatsLoaded by remember(game.id) { mutableStateOf(false) }
-    var cheatBusy by remember { mutableStateOf(false) }
-    var cheatError by remember { mutableStateOf<String?>(null) }
+    var cheatsSearched by remember(game.id) { mutableStateOf(false) }
+    var cheatBusy by remember(game.id) { mutableStateOf(false) }
+    var cheatError by remember(game.id) { mutableStateOf<String?>(null) }
 
     val saveWriteFailedLabel = stringResource(R.string.player_save_write_failed)
     val cheatsCrashDisabledLabel = stringResource(R.string.player_cheats_crash_disabled)
@@ -1276,16 +1403,15 @@ fun PlayerScreen(
         cheatsLoaded = true
     }
 
-    // DualShock vs Digital on PS1 across all 4 ports based on console/game preset,
-    // with automatic Digital fallback for known pre-DualShock titles unless overridden per game.
-    val hasExplicitGamePreset = storedSettings.gamepadGameOverrides[game.id]?.consolePreset?.isNotBlank() == true
-    val effectiveConsolePreset = storedSettings.effectiveConsolePreset(game.id, game.consoleId)
-    val autoPreDualShock = game.consoleId == "ps1" && !hasExplicitGamePreset &&
-        isPreDualShockPs1Game(game.title, game.pendingEntry ?: game.fileName)
-    val effectivePs1Digital = game.consoleId == "ps1" && (
-        effectiveConsolePreset == com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL ||
-            autoPreDualShock
-        )
+    // An explicit game preset wins over the console preset, including for early PS1 titles.
+    val effectivePs1Digital = game.consoleId == "ps1" &&
+        storedSettings.effectiveConsolePreset(game.id, game.consoleId) != GamepadProfiles.PRESET_PS1_DUALSHOCK
+    fun selectPs1Controller(digital: Boolean) {
+        val preset = if (digital) GamepadProfiles.PRESET_PS1_DIGITAL else GamepadProfiles.PRESET_PS1_DUALSHOCK
+        scope.launch {
+            app.container.settingsRepository.setGamepadForGame(game.id, effectiveGamepad.copy(consolePreset = preset))
+        }
+    }
     LaunchedEffect(playerView, sessionReady, game.consoleId, effectivePs1Digital) {
         if (!sessionReady || game.consoleId != "ps1") return@LaunchedEffect
         val view = playerView ?: return@LaunchedEffect
@@ -1347,16 +1473,13 @@ fun PlayerScreen(
         controller.autoSaveEnabled = storedSettings.autoSaveState
     }
 
-    // Recovery saves are separate from the user's slots, so a crash or power cut never costs
-    // more than a couple of minutes of progress without touching deliberate saves.
+    // Keep periodic recovery separate from the user's slots. Refresh timestamps on menu open.
     LaunchedEffect(sessionReady, storedSettings.autoSaveState) {
         if (!sessionReady || !storedSettings.autoSaveState) return@LaunchedEffect
-        autoSaveStamp = withContext(Dispatchers.IO) { controller.autoTimestamp() }
         while (true) {
             delay(120_000)
             if (controller.coreLoaded && !controller.emulationPaused) {
-                controller.saveAutoState()?.await()
-                autoSaveStamp = withContext(Dispatchers.IO) { controller.autoTimestamp() }
+                controller.saveAutoState()
             }
         }
     }
@@ -1366,36 +1489,113 @@ fun PlayerScreen(
     val stateLoadedLabel = stringResource(R.string.player_state_loaded)
     val olderStateLoadedLabel = stringResource(R.string.player_state_loaded_older)
     val resetLabel = stringResource(R.string.player_reset_done)
-    val cheatNotFoundLabel = stringResource(R.string.player_cheats_not_found)
     val cheatOfflineLabel = stringResource(R.string.player_cheats_offline)
 
-    var confirmExitOpen by remember(game.id) { mutableStateOf(false) }
-
     SideEffect {
-        controller.menuOpen = menuVisible || confirmExitOpen || quickSaveSlot != null || slotBusy || exitingCrt || supporterUpgradeHighlight != null || startupChoice == null || startupFailed || !sessionReady
-        controller.inputReady = sessionReady && surfaceReady && glError == null && !exitingCrt && !confirmExitOpen && supporterUpgradeHighlight == null && playerView === controller.view
-        controller.setEmulationPaused(menuVisible || confirmExitOpen || quickSaveSlot != null || slotBusy || exitingCrt || supporterUpgradeHighlight != null || !sessionReady || startupFailed || glError != null)
+        controller.menuOpen = menuVisible || quickSaveSlot != null || slotBusy || exitingCrt || supporterUpgradeHighlight != null || startupChoice == null || startupFailed || !sessionReady
+        controller.inputReady = sessionReady && surfaceReady && glError == null && !exitingCrt && supporterUpgradeHighlight == null && playerView === controller.view
+        controller.setEmulationPaused(menuVisible || quickSaveSlot != null || slotBusy || exitingCrt || supporterUpgradeHighlight != null || !sessionReady || startupFailed || glError != null)
     }
 
     var firmwareProblem by remember(game.id) { mutableStateOf<String?>(null) }
     var hleInUse by remember(game.id) { mutableStateOf(false) }
     var runtimeVars by remember(game.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var uiSpeed by remember(game.id) { mutableIntStateOf(controller.fastForwardSpeed) }
-    LaunchedEffect(attempt, game.id) {
+    val lastSpeed by rememberUpdatedState(storedSettings.lastFastForwardSpeed)
+    // RetroPlayerActivity consumes gamepad keys before Compose. Observe at the window boundary
+    // and always forward the original event, including both single-button downs and releases.
+    DisposableEffect(context, game.id, controller) {
+        val window = (context as? ComponentActivity)?.window
+        val original = window?.callback
+        if (window == null || original == null) return@DisposableEffect onDispose { }
+        val observer = object : Window.Callback by original {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
+                    if (!controller.inputReady || !controller.coreLoaded || controller.menuOpen || controller.emulationPaused) {
+                        controller.shoulders.clear()
+                    } else if (event.action == KeyEvent.ACTION_UP || event.isCanceled) {
+                        controller.shoulders.update(event.deviceId, event.keyCode, false)
+                    } else if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+                        controller.shoulders.update(event.deviceId, event.keyCode, true)
+                    ) {
+                        controller.applySpeed(if (controller.fastForwardSpeed > 1) 1 else lastSpeed.coerceAtLeast(2))
+                        uiSpeed = controller.fastForwardSpeed
+                        status = context.getString(R.string.player_speed_row, "${uiSpeed}×")
+                    }
+                }
+                return original.dispatchKeyEvent(event)
+            }
+        }
+        window.callback = observer
+        onDispose {
+            controller.shoulders.clear()
+            if (window.callback === observer) window.callback = original
+        }
+    }
+    val cloud = remember(game.id, attempt) { CloudLaunch() }
+    var cloudFailure by remember(game.id, attempt) { mutableStateOf<Exception?>(null) }
+    val prepareLaunch = !game.isCloudRom || (startupChoice != null && !startupFailed)
+    LaunchedEffect(attempt, game.id, prepareLaunch) {
+        if (!prepareLaunch) return@LaunchedEffect
         firmwareProblem = null
         coreFile = null
         romFile = null
         romFailed = false
+        tokenBlocked = false
+        cacheFailure = null
+        cloudFailure = null
+        cloud.progress.value = null
         coreFailed = false
         if (core == null) {
             coreFailed = true
+            return@LaunchedEffect
+        }
+        val resolved = try {
+            if (game.isCloudRom) {
+                cloud.job = coroutineContext.job
+                try {
+                    val externalImporter = app.container.externalDownloadImporter
+                    wallet.refreshDailyRefill()
+                    val alreadyCached = withContext(Dispatchers.IO) { externalImporter.isCloudRomCached(game) }
+                    val cost = if (alreadyCached || wallet.state.value.hasUnlimitedPass) 0
+                        else ArcadeWalletRepository.COST_CLOUD_PLAY
+                    var playable: File? = null
+                    val allowed = wallet.withCharge(cost) { commit ->
+                        var cacheHit = false
+                        playable = externalImporter.prepareCloudRom(
+                            game, storedSettings.allowExternalLocalNetwork,
+                            cacheOnly = alreadyCached, onCacheHit = { cacheHit = true }
+                        ) { progress -> cloud.progress.value = progress }
+                        // A concurrent launch may have populated the cache during the debit.
+                        if (!cacheHit) commit()
+                    }
+                    if (!allowed) {
+                        tokenBlocked = true
+                        return@LaunchedEffect
+                    }
+                    checkNotNull(playable)
+                } finally {
+                    cloud.job = null
+                }
+            } else importer.prepareRom(game)
+        } catch (limit: RomCacheLimitException) {
+            cacheFailure = if (limit.tooLarge) R.string.import_issue_large else R.string.import_issue_storage
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (game.isCloudRom) cloudFailure = error
+            null
+        }
+        if (resolved == null) {
+            romFailed = true
             return@LaunchedEffect
         }
         val neoVariables = if (game.consoleId == "neogeo") {
             val fw = withContext(Dispatchers.IO) {
                 com.retrobit.app.data.NeoGeoFirmware.read(coreManager.systemDirectory)
             }
-            val variables = fw.variables(storedSettings.neogeoBiosMode)
+            val variables = coreManager.neoGeoVariables(fw, storedSettings.neogeoBiosMode)
             val mode = variables.getValue("geolith_system_type")
             val missing = fw.missing(mode)
             android.util.Log.i("RetroPlayer", "firmware mode=$mode missing=$missing")
@@ -1408,17 +1608,6 @@ fun PlayerScreen(
             }
             variables
         } else null
-        val resolved = try {
-            importer.prepareRom(game)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-        if (resolved == null) {
-            romFailed = true
-            return@LaunchedEffect
-        }
         // The prepared file names the real format, e.g. an .sms unpacked for the SEGA card.
         val selected = coreManager.coreFor(game.consoleId, resolved.name)
         core = selected
@@ -1428,8 +1617,15 @@ fun PlayerScreen(
         }
         val (preparedVars, missingPs1Bios) = withContext(Dispatchers.IO) {
             coreManager.prepareSystemAssets(game.consoleId)
-            val mode = if (game.filePath.startsWith("content://")) "linked" else "imported"
-            val bios = runCatching { coreManager.installedBiosNames() }.getOrDefault(emptyList())
+            val mode = when {
+                game.isCloudRom -> "cloud"
+                game.filePath.startsWith("content://") -> "linked"
+                else -> "imported"
+            }
+            val bios = runCatching {
+                coreManager.biosChecklist().filter { it.installed && it.consoleId == game.consoleId }
+                    .map { it.fileName }.sorted()
+            }.getOrDefault(emptyList())
             android.util.Log.i("RetroPlayer", "session_start consoleId=${game.consoleId} " +
                 "core=${coreManager.coreFile(selected).name} mode=$mode rom=${resolved.name} " +
                 "biosCount=${bios.size} bios=[${bios.joinToString(",")}]")
@@ -1442,35 +1638,37 @@ fun PlayerScreen(
                 consoleId = game.consoleId,
                 settings = storedSettings,
                 userOptions = gameOpts + ps1Override,
-                smoothSound = effectiveSmoothSound
+                smoothSound = effectiveSmoothSound,
+                constrained = controller.constrainedDevice || pspConstrained,
+                performanceMode = activePerformanceMode,
+                armDynarec = Build.SUPPORTED_ABIS.firstOrNull() != "x86_64"
             )
             variables to (game.consoleId == "ps1" && variables["pcsx_rearmed_bios"] == "auto" && !coreManager.hasPs1Bios())
         }
         hleInUse = missingPs1Bios || preparedVars["pcsx_rearmed_bios"] == "HLE"
         val launchNotice = when {
             missingPs1Bios -> R.string.player_ps1_hle_notice
-            game.consoleId == "psp" && DeviceClass.isConstrained(context) -> R.string.player_psp_constrained_notice
+            game.consoleId == "psp" && app.container.constrained -> R.string.player_psp_constrained_notice
             else -> null
         }
         launchNotice?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
         runtimeVars = preparedVars
         coreFile = coreManager.coreFile(selected)
-        romFile = if (game.consoleId == "neogeo") withContext(Dispatchers.IO) {
-            com.retrobit.app.data.NeoGeoZipConverter.forPlayback(resolved, context.cacheDir)
-        } else resolved
+        romFile = resolved
     }
 
     val mvsBoot = needsMvsBootMask(game.consoleId, runtimeVars)
-    var mvsRevealed by remember(playerView) { mutableStateOf(false) }
-    val maskMvs = mvsBoot && !mvsRevealed && startupChoice != null && !startupFailed &&
-        !coreFailed && !romFailed && glError == null && !exitingCrt
+    var neoGeoBootRevealed by remember(game.id, viewGeneration) { mutableStateOf(false) }
+    val canShowBoot = (!game.isCloudRom || romFile != null) && startupChoice != null && !startupFailed && !coreFailed && !romFailed &&
+        core != null && glError == null && !exitingCrt
+    val neoGeoBoot = game.consoleId == "neogeo"
+    val showNeoGeoBoot = neoGeoBoot && runtimeVars.isNotEmpty() && !neoGeoBootRevealed && canShowBoot
+    val restoringStartup = startupChoice == SettingsData.STARTUP_RESUME || controller.session.state != null
     var bootFlashStarted by remember(game.id, viewGeneration) { mutableStateOf(false) }
-    LaunchedEffect(startupChoice, startupFailed, glError, coreFailed, romFailed, core, viewGeneration, runtimeVars) {
-        if (mvsBoot || coreFailed || romFailed || startupFailed || glError != null || core == null) {
+    LaunchedEffect(canShowBoot, neoGeoBoot, viewGeneration) {
+        if (neoGeoBoot || !canShowBoot) {
             bootFlash = false
-        } else if (!bootFlashStarted && startupChoice != null && storedSettings.animates(UiEffect.PLAYER) &&
-            (game.consoleId != "neogeo" || runtimeVars.isNotEmpty())
-        ) {
+        } else if (!bootFlashStarted && animatePlayer) {
             bootFlashStarted = true
             bootFlash = true
         }
@@ -1482,8 +1680,8 @@ fun PlayerScreen(
     var beforeWarningWrites by remember(playerView) { mutableStateOf(false) }
     var frozen by remember(playerView) { mutableStateOf(false) }
     var pictureChecked by remember(playerView) { mutableStateOf(false) }
-    val monitor = game.consoleId == "neogeo" && sessionReady && firstFrameRendered &&
-        !pictureChecked && !bootFlash && !maskMvs && !menuVisible && !confirmExitOpen && !slotBusy &&
+    val monitor = !lightGeolith && game.consoleId == "neogeo" && sessionReady && firstFrameRendered &&
+        !pictureChecked && !showNeoGeoBoot && !menuVisible && !slotBusy &&
         quickSaveSlot == null && !exitingCrt && glError == null
     LaunchedEffect(playerView, lifecycle, monitor) {
         val view = playerView ?: return@LaunchedEffect
@@ -1514,12 +1712,12 @@ fun PlayerScreen(
         }
     }
     val waitingForFrame = playerView != null && !firstFrameRendered && !startupFailed && glError == null &&
-        (!surfaceReady || sessionReady) && !menuVisible && !confirmExitOpen && quickSaveSlot == null && !slotBusy && !exitingCrt
+        (!surfaceReady || sessionReady) && !menuVisible && quickSaveSlot == null && !slotBusy && !exitingCrt
     LaunchedEffect(playerView, lifecycle, waitingForFrame) {
         if (!waitingForFrame) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             delay(15_000L)
-            if (firstFrameRendered || controller.view !== playerView || menuVisible || confirmExitOpen ||
+            if (firstFrameRendered || controller.view !== playerView || menuVisible ||
                 quickSaveSlot != null || slotBusy || exitingCrt || startupFailed || glError != null) return@repeatOnLifecycle
             controller.writesAllowed = false
             controller.inputReady = false
@@ -1539,6 +1737,24 @@ fun PlayerScreen(
         sessionReady = false
         val view = playerView ?: return@LaunchedEffect
         val restoreGate = StartupRestoreGate()
+        if (core?.coreName == "blastem") launch {
+            // GLRetroView.initializeCore() returns early once the game is loaded. A new EGL
+            // context then has no texture/program for the retained XRGB8888 software renderer.
+            // The event stream replays one event, which can already be the first frame.
+            var initialized = false
+            view.getGLRetroEvents().collect { event ->
+                if (initialized && event is GLRetroView.GLRetroEvents.SurfaceCreated && controller.view === view) {
+                    view.queueEvent {
+                        if (controller.view !== view || !view.holder.surface.isValid) return@queueEvent
+                        val bounds = view.holder.surfaceFrame
+                        LibretroDroid.onSurfaceCreated()
+                        LibretroDroid.onSurfaceChanged(bounds.width(), bounds.height())
+                        view.requestRender()
+                    }
+                }
+                initialized = true
+            }
+        }
         launch {
             // A preserved EGL surface can resume with a replayed frame. Subscribe just until
             // readiness on each resume. Never cancel a restore halfway through a disk read.
@@ -1555,7 +1771,7 @@ fun PlayerScreen(
                         if (restoreGate.begin()) {
                             // Freeze before reading/restoring. No input, stats, timer or writes yet.
                             controller.setEmulationPaused(true)
-                            val restore = startupChoice == "resume" || controller.session.state != null
+                            val restore = startupChoice == SettingsData.STARTUP_RESUME || controller.session.state != null
                             val snapshot = withContext(Dispatchers.IO) {
                                 runCatching {
                                     if (restore) controller.session.state ?: startupProgress?.snapshot?.read() else null
@@ -1596,44 +1812,11 @@ fun PlayerScreen(
                             startupFailed = !accepted
                             controller.onInputReset?.invoke()
                         }
-                        controller.inputReady = sessionReady && glError == null && !confirmExitOpen && !exitingCrt
-                        controller.setEmulationPaused(menuVisible || confirmExitOpen || quickSaveSlot != null ||
+                        controller.inputReady = sessionReady && glError == null && !exitingCrt
+                        controller.setEmulationPaused(menuVisible || quickSaveSlot != null ||
                             slotBusy || exitingCrt || !sessionReady || startupFailed || glError != null)
                     }
                     frame || startupFailed
-                }
-            }
-        }
-        if (game.consoleId == "psp") launch {
-            val frameRateSampler = FrameRateSampler()
-            var lastPerformanceChangeMs = 0L
-            view.getGLRetroEvents().collect { event ->
-                if (event !is GLRetroView.GLRetroEvents.FrameRendered || controller.view !== view) return@collect
-                if (sessionReady && !controller.emulationPaused && view.frameSpeed == 1) {
-                    val now = SystemClock.uptimeMillis()
-                    frameRateSampler.onFrame(now)
-                    val averageFps = frameRateSampler.sample(now)
-                    if (averageFps != null) {
-                        val nextMode = if (currentPerformanceMode == GamePerformancePolicy.AUTO) {
-                            GamePerformancePolicy.automaticMode(activePerformanceMode, averageFps)
-                        } else activePerformanceMode
-                        if (nextMode != activePerformanceMode && now - lastPerformanceChangeMs >= 15_000L) {
-                            activePerformanceMode = nextMode
-                            lastPerformanceChangeMs = now
-                        }
-                        scope.launch {
-                            app.container.settingsRepository.setGamePerformance(
-                                game.id,
-                                GamePerformancePrefs(
-                                    mode = currentPerformanceMode,
-                                    averageFps = averageFps,
-                                    sampledAt = System.currentTimeMillis()
-                                )
-                            )
-                        }
-                    }
-                } else {
-                    frameRateSampler.reset()
                 }
             }
         }
@@ -1650,6 +1833,43 @@ fun PlayerScreen(
         }
     }
 
+    // Only Auto needs frame events. Sampling is local to this coroutine, with no
+    // per-frame snapshot writes or periodic rewrites of the game preferences map.
+    LaunchedEffect(playerView, performanceMode, game.id) {
+        val view = playerView ?: return@LaunchedEffect
+        if (game.consoleId != "psp" || performanceMode != GamePerformancePolicy.AUTO) return@LaunchedEffect
+        val sampler = FrameRateSampler()
+        var lastChange = 0L
+        var persisted = displayOverride?.performance?.takeIf { it.averageFps != null }
+            ?.let(GamePerformancePolicy::resolvedMode)
+        view.getGLRetroEvents().collect { event ->
+            if (event !is GLRetroView.GLRetroEvents.FrameRendered || controller.view !== view) return@collect
+            if (!sessionReady || controller.emulationPaused || view.frameSpeed != 1) {
+                sampler.reset()
+                return@collect
+            }
+            val now = SystemClock.uptimeMillis()
+            sampler.onFrame(now)
+            val fps = sampler.sample(now) ?: return@collect
+            val next = GamePerformancePolicy.automaticMode(activePerformanceMode, fps)
+            if (next != activePerformanceMode && now - lastChange >= 15_000L) {
+                activePerformanceMode = next
+                lastChange = now
+            }
+            if (GamePerformancePolicy.shouldPersistSample(persisted, activePerformanceMode, fps)) {
+                persisted = activePerformanceMode
+                launch {
+                    app.container.settingsRepository.updateGameDisplayPrefs(game.id) { prefs ->
+                        if (GamePerformancePolicy.normalizeMode(prefs.performance?.mode) != GamePerformancePolicy.AUTO) prefs
+                        else prefs.copy(performance = GamePerformancePrefs(
+                            averageFps = fps, sampledAt = System.currentTimeMillis()
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(sessionReady) {
         if (sessionReady && !controller.session.markedPlayed) {
             controller.session.markedPlayed = true
@@ -1657,21 +1877,37 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(sessionReady, game.id) {
-        if (!sessionReady) {
+    val cleanExit = remember(game.id) { java.util.concurrent.atomic.AtomicBoolean(false) }
+    DisposableEffect(sessionReady, firstFrameRendered, game.id, lifecycle) {
+        if (!sessionReady || !firstFrameRendered) {
             onDispose { }
         } else {
-            val startedAt = SystemClock.elapsedRealtime()
-            val pausedAtStart = controller.pausedMillis()
+            var playedMs = 0L
+            var startedAt: Long? = null
+            fun activeClock() = SystemClock.elapsedRealtime() - controller.pausedMillis()
+            fun stopCounting() {
+                startedAt?.let { playedMs += (activeClock() - it).coerceAtLeast(0L) }
+                startedAt = null
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> startedAt = activeClock()
+                    Lifecycle.Event.ON_PAUSE -> stopCounting()
+                    else -> Unit
+                }
+            }
+            lifecycle.addObserver(observer)
             onDispose {
-                val pausedMs = controller.pausedMillis() - pausedAtStart
-                val seconds = (SystemClock.elapsedRealtime() - startedAt - pausedMs) / 1000
+                lifecycle.removeObserver(observer)
+                stopCounting()
+                val seconds = playedMs / 1000L
                 if (seconds >= 5) libraryRepository.recordPlayTime(game.id, seconds)
-                if (seconds >= com.retrobit.app.review.InAppReviewPolicy.MIN_COUNTED_SESSION_SECONDS &&
-                    glError == null && !startupFailed
-                ) {
-                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                        app.container.settingsRepository.recordCompletedPlaySession(seconds)
+                if (seconds >= 45L && cleanExit.compareAndSet(true, false)) {
+                    // The player composition is already leaving. This write must survive disposal.
+                    saveWriteScope.launch {
+                        runCatching {
+                            if (wallet.recordCompletedSession()) ArcadeReviewTrigger.markReady()
+                        }.onFailure { android.util.Log.w("RetroPlayer", "Session accounting failed", it) }
                     }
                 }
             }
@@ -1770,6 +2006,8 @@ fun PlayerScreen(
     }
 
     val finishPlayer = {
+        cleanExit.set(sessionReady && !frozen && !frameTimedOut && glError == null &&
+            !romFailed && !coreFailed && !startupFailed)
         surfaceLifecycle?.dispose()
         surfaceLifecycle = null
         onExit(when {
@@ -1784,27 +2022,18 @@ fun PlayerScreen(
     }
     val exitPlayer: () -> Unit = {
         if (!exitingCrt) {
-            confirmExitOpen = false
+            cloud.job?.cancel()
             cheatRepository.clearSessionActive()
             runCatching { playerView?.audioEnabled = false }
             controller.cacheAutoFrame()
             controller.pauseForSave()
-            if (storedSettings.animates(UiEffect.PLAYER) && surfaceReady && glError == null) {
+            if (animatePlayer && surfaceReady && glError == null) {
                 menuVisible = false
                 quickSaveSlot = null
                 exitingCrt = true
             } else {
                 finishPlayer()
             }
-        }
-    }
-
-    val requestExit: () -> Unit = {
-        if (storedSettings.confirmExit && sessionReady && glError == null) {
-            menuVisible = false
-            confirmExitOpen = true
-        } else {
-            exitPlayer()
         }
     }
 
@@ -1834,7 +2063,6 @@ fun PlayerScreen(
         when {
             exitingCrt -> Unit
             frozen || frameTimedOut -> exitPlayer()
-            confirmExitOpen -> confirmExitOpen = false
             quickSaveSlot != null -> { quickSaveSlot = null; closeMenu() }
             startupChoice == null || startupFailed -> exitPlayer()
             glError != null -> exitPlayer()
@@ -1854,7 +2082,7 @@ fun PlayerScreen(
         val stage = if (portraitStage) {
             portraitStageFor(
                 game.consoleId,
-                game.pendingEntry ?: game.fileName.ifBlank { game.filePath },
+                romName,
                 maxHeight,
                 storedSettings.touchLayout(game.consoleId, true).deckFraction
             )
@@ -1896,7 +2124,7 @@ fun PlayerScreen(
         }
         var softFrame by remember(playerView) { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(playerView, portraitStage, storedSettings.portraitFill, menuVisible) {
-            if (!portraitStage || storedSettings.portraitFill != SettingsData.FILL_BLUR) {
+            if (controller.constrainedDevice || !portraitStage || storedSettings.portraitFill != SettingsData.FILL_BLUR) {
                 softFrame = null
                 return@LaunchedEffect
             }
@@ -1931,7 +2159,7 @@ fun PlayerScreen(
                     }
                 }
             } finally {
-                if (!portraitStage || storedSettings.portraitFill != SettingsData.FILL_BLUR) {
+                if (controller.constrainedDevice || !portraitStage || storedSettings.portraitFill != SettingsData.FILL_BLUR) {
                     softFrame = null
                 }
                 retiringBitmap?.recycle()
@@ -2065,7 +2293,7 @@ fun PlayerScreen(
                         gameFilePath = readyRom.absolutePath
                         systemDirectory = coreManager.systemDirectory.absolutePath
                         savesDirectory = coreManager.savesDirectory.absolutePath
-                        variables = (core?.variables.orEmpty() + runtimeVars + performanceVariables)
+                        variables = (core?.variables.orEmpty() + runtimeVars)
                             .map { (key, value) -> Variable(key, value) }.toTypedArray()
                         // Loaded and verified once after core surface initialization so a mismatched .srm
                         // does not double-load or permanently block a fresh start.
@@ -2078,7 +2306,7 @@ fun PlayerScreen(
                         }
                         // GBA's small low-latency buffer is prone to underruns.
                         preferLowLatencyAudio = playerPrefersLowLatencyAudio(
-                            game.consoleId, com.retrobit.app.data.DeviceClass.isConstrained(ctx)
+                            game.consoleId, controller.constrainedDevice
                         )
                     }
                     GLRetroView(ctx, data).also { view ->
@@ -2116,37 +2344,45 @@ fun PlayerScreen(
                 }
             )
             }
-            val overlayShader = when {
-                currentShader in SettingsData.SUPPORTER_SHADERS -> {
-                    val handheld = ConsoleCatalog.isHandheld(game.consoleId) ||
-                        (game.consoleId == "genesis" && controller.romName.endsWith(".gg", true))
-                    if (handheld && currentShader in listOf(
-                        SettingsData.SHADER_APERTURE, SettingsData.SHADER_SCANLINE
-                    )) SettingsData.SHADER_DOTMATRIX else currentShader
+            val resolved = controller.resolvedShader(currentShader)
+            val overlay = resolved == SettingsData.SHADER_CRT || resolved in SettingsData.SUPPORTER_SHADERS ||
+                (game.consoleId == "n64" && (resolved == SettingsData.SHADER_LCD || resolved == SettingsData.SHADER_SHARP))
+            if (overlay && !lightGeolith && glError == null) {
+                val ratio = crtOverlayAspect(game.consoleId, readyRom.name, effectiveScreenSize)
+                val align = when (storedSettings.viewportAlignment) {
+                    SettingsData.VIEWPORT_TOP -> Alignment.TopCenter
+                    SettingsData.VIEWPORT_BOTTOM -> Alignment.BottomCenter
+                    else -> Alignment.Center
                 }
-                // Hardware-rendered GLES3 cores (N64) bypass LibretroDroid's software shader pass,
-                // so render crisp Compose CRT/LCD/Sharp overlays directly over the viewport.
-                game.consoleId == "n64" -> {
-                    val resolved = if (currentShader == SettingsData.SHADER_AUTO) {
-                        SettingsData.automaticShader(game.consoleId, controller.romName, controller.constrainedDevice)
-                    } else currentShader
-                    resolved.takeIf {
-                        it in setOf(
-                            SettingsData.SHADER_CRT,
-                            SettingsData.SHADER_LCD,
-                            SettingsData.SHADER_SHARP
-                        )
-                    }
+                Box(screenModifier, contentAlignment = align) {
+                    val width = if (ratio > 0) minOf(screen.width, screen.height * ratio) else screen.width
+                    val height = if (ratio > 0) minOf(screen.height, screen.width / ratio) else screen.height
+                    ShaderPackOverlay(resolved, Modifier.size(width.dp, height.dp))
                 }
-                else -> null
-            }
-            if (overlayShader != null && glError == null) {
-                ShaderPackOverlay(packId = overlayShader, modifier = screenModifier)
             }
         }
         shellFill()
 
-        if (startupChoice != null && !startupFailed && (coreFailed || romFailed || core == null)) {
+        if (tokenBlocked) {
+            OutOfJetonsOverlay(
+                wallet = wallet,
+                onRefilled = { attempt++ },
+                onShop = {
+                    ArcadeShopNavigator.requestOpen()
+                    exitPlayer()
+                },
+                onExit = exitPlayer
+            )
+        } else if (game.isCloudRom && prepareLaunch && romFile == null && !coreFailed && core != null) {
+            val failureMessage = when {
+                cacheFailure != null -> stringResource(checkNotNull(cacheFailure))
+                cloudFailure?.isCloudOffline() == true -> stringResource(R.string.cloud_error_offline)
+                cloudFailure is ExternalImportHtmlException -> cloudFailure?.message
+                else -> null
+            }
+            CloudLaunchOverlay(game.title, cloud, romFailed, failureMessage,
+                onRetry = { attempt++ }, onExit = exitPlayer)
+        } else if (startupChoice != null && !startupFailed && (coreFailed || romFailed || core == null)) {
             CoreSetup(
                 game = game,
                 core = core,
@@ -2154,6 +2390,7 @@ fun PlayerScreen(
                 failed = coreFailed || romFailed || core == null,
                 failureMessage = when {
                     firmwareProblem != null -> firmwareProblem
+                    cacheFailure != null -> stringResource(checkNotNull(cacheFailure))
                     romFailed -> stringResource(R.string.player_error_game)
                     coreFailed || core == null ->
                         if (core == null) stringResource(R.string.player_core_missing)
@@ -2166,15 +2403,16 @@ fun PlayerScreen(
             )
         }
 
-        if (startupChoice != null && !startupFailed && glError == null &&
-            !coreFailed && !romFailed && core != null && !sessionReady && !bootFlash && !frozen
-        ) {
+        val canRenderBoot = !frameTimedOut && !frozen && !menuVisible &&
+            quickSaveSlot == null && !slotBusy && supporterUpgradeHighlight == null
+        val showCrtBoot = bootFlash && canShowBoot && canRenderBoot
+        if (canShowBoot && !sessionReady && !showCrtBoot && !frozen) {
             Box(Modifier.fillMaxSize().background(Color.Black))
         }
 
         val view = playerView
-        LaunchedEffect(view) { view?.viewportAlignment = ViewportAlignment.CENTER }
-        if (sessionReady && view != null && glError == null && !menuVisible && quickSaveSlot == null && !slotBusy && !bootFlash && !maskMvs && !exitingCrt) {
+        // The AV1 OSD belongs to CRT startup. Show gameplay chrome only once the OSD is gone.
+        if (sessionReady && view != null && canShowBoot && canRenderBoot && !showCrtBoot && !showNeoGeoBoot) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -2205,21 +2443,23 @@ fun PlayerScreen(
                             } else overlayRequested = !overlayVisible
                         }
                         Spacer(Modifier.width(14.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.Black.copy(alpha = 0.38f),
-                            modifier = Modifier.widthIn(max = 360.dp)
-                        ) {
-                            Text(
-                                game.title,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                color = Color.White.copy(alpha = 0.86f),
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Box(Modifier.weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.Black.copy(alpha = 0.38f),
+                                modifier = Modifier.widthIn(max = 360.dp)
+                            ) {
+                                Text(
+                                    game.title,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
                         if (!showTouch) GlassButton(
                             icon = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.player_exit)
@@ -2232,7 +2472,7 @@ fun PlayerScreen(
                     TouchControlsOverlay(
                         view = view,
                         consoleId = game.consoleId,
-                        romName = game.pendingEntry ?: game.fileName.ifBlank { game.filePath },
+                        romName = romName,
                         sizeSetting = storedSettings.touchSize,
                         opacitySetting = storedSettings.touchOpacity,
                         haptics = storedSettings.touchHaptics,
@@ -2243,7 +2483,8 @@ fun PlayerScreen(
                         onMotion = { source, x, y -> controller.onTouchMotion?.invoke(source, x, y) },
                         preset = storedSettings.touchPreset(game.consoleId),
                         portrait = portrait,
-                        custom = storedSettings.touchLayout(game.consoleId, portrait),
+                        custom = touchLayout,
+                        ps1Digital = effectivePs1Digital,
                         onMenu = openMenu,
                         onExit = exitPlayer,
                         onQuickSave = {
@@ -2288,16 +2529,18 @@ fun PlayerScreen(
 
         val isHandheldBoot = ConsoleCatalog.isHandheld(game.consoleId) ||
             (game.consoleId == "genesis" && controller.romName.endsWith(".gg", ignoreCase = true))
-        if (maskMvs) {
-            key(playerView) {
-                MvsBootMask(
-                    running = firstFrameRendered && sessionReady && !menuVisible && !confirmExitOpen &&
+        if (showNeoGeoBoot && !frameTimedOut && !frozen) {
+            key(viewGeneration) {
+                NeoGeoBootMask(
+                    mvs = mvsBoot,
+                    duration = neoGeoBootDuration(mvsBoot, firstPlay, restoringStartup),
+                    running = firstFrameRendered && sessionReady && !menuVisible &&
                         quickSaveSlot == null && !slotBusy,
-                    animate = storedSettings.animates(UiEffect.PLAYER),
-                    onDone = { mvsRevealed = true }
+                    animate = animatePlayer,
+                    onDone = { neoGeoBootRevealed = true }
                 )
             }
-        } else if (bootFlash) {
+        } else if (showCrtBoot) {
             if (isHandheldBoot) {
                 com.retrobit.app.ui.components.HandheldPowerOn(
                     console = console,
@@ -2338,42 +2581,52 @@ fun PlayerScreen(
             }, onExit = exitPlayer)
         }
 
-        if (glError == null && !frameTimedOut && (startupChoice == null || startupFailed)) {
-            StartupChooser(
-                title = game.title,
-                available = startupProgress,
-                failed = startupFailed,
-                neoGeo = game.consoleId == "neogeo",
-                freshEnabled = startupProgress != null || sramReadFailed,
-                onResume = {
-                    controller.onInputReset?.invoke()
-                    skipBootSram = false
-                    if (startupFailed) {
-                        bootPrepared = false
-                        retryPlayerView()
-                        startupFailed = false
-                    }
-                    startupChoice = "resume"
-                    controller.session.choice = "resume"
-                    startupScanVersion++
-                },
-                onFresh = {
-                    controller.onInputReset?.invoke()
-                    if (sramReadFailed) {
-                        skipBootSram = true
-                        controller.session.sram = null
-                        sramReadFailed = false
-                    }
+        val askAtStartup = startupMode == SettingsData.STARTUP_ASK
+        val showStartupChooser = askAtStartup && startupChoice == null && startupProgress?.canResume == true
+        if (glError == null && !frameTimedOut && (showStartupChooser || startupFailed)) {
+            val freshEnabled = startupProgress != null || sramReadFailed
+            val retryStartup: (String?) -> Unit = { choice ->
+                controller.onInputReset?.invoke()
+                skipBootSram = false
+                if (startupFailed) {
                     bootPrepared = false
-                    if (playerView != null) retryPlayerView()
-                    controller.session.state = null
-                    startupChoice = "fresh"
-                    controller.session.choice = "fresh"
+                    retryPlayerView()
                     startupFailed = false
-                    startupScanVersion++
-                },
-                onCancel = exitPlayer
-            )
+                }
+                startupChoice = choice
+                controller.session.choice = choice
+                startupScanVersion++
+            }
+            val startFresh: () -> Unit = {
+                controller.onInputReset?.invoke()
+                if (sramReadFailed) {
+                    skipBootSram = true
+                    controller.session.sram = null
+                    sramReadFailed = false
+                }
+                bootPrepared = false
+                if (playerView != null) retryPlayerView()
+                controller.session.state = null
+                startupChoice = SettingsData.STARTUP_FRESH
+                controller.session.choice = SettingsData.STARTUP_FRESH
+                startupFailed = false
+                startupScanVersion++
+            }
+            if (askAtStartup) {
+                StartupChooser(
+                    title = game.title,
+                    available = startupProgress,
+                    failed = startupFailed,
+                    neoGeo = neoGeoBoot,
+                    freshEnabled = freshEnabled,
+                    onResume = { retryStartup(SettingsData.STARTUP_RESUME) },
+                    onFresh = startFresh,
+                    onCancel = exitPlayer
+                )
+            } else {
+                StartupRecovery(game.title, neoGeoBoot, freshEnabled,
+                    onRetry = { retryStartup(startupChoice) }, onFresh = startFresh, onCancel = exitPlayer)
+            }
         }
 
         quickSaveSlot?.let { slot ->
@@ -2390,37 +2643,40 @@ fun PlayerScreen(
         }
         AnimatedVisibility(
             visible = menuVisible && sessionReady && glError == null,
-            enter = fadeIn(tween(if (!storedSettings.animates(UiEffect.PLAYER)) 0 else 140)),
-            exit = fadeOut(tween(if (!storedSettings.animates(UiEffect.PLAYER)) 0 else 160))
+            enter = if (animatePlayer) fadeIn(tween(140)) else EnterTransition.None,
+            exit = if (animatePlayer) fadeOut(tween(160)) else ExitTransition.None
         ) {
             fun fetchCheats() {
-                if (cheatBusy) return
+                if (!cheatsLoaded || cheatBusy) return
                 cheatBusy = true
                 cheatError = null
                 scope.launch {
-                    val result = cheatRepository.fetch(
-                        game.consoleId,
-                        game.title,
-                        game.pendingEntry ?: game.fileName
-                    )
-                    when (result) {
-                        is CheatRepository.Result.Found -> {
-                            val merged = cheatRepository.mergeStates(result.pack, cheatPack)
-                            cheatPack = merged
-                            cheatRepository.store(game.id, merged)
-                            val codes = cheatRepository.activeCodesToApply(game.consoleId, merged)
-                            cheatRepository.markApplying(game.id)
-                            controller.applyCheatCodes(codes) {
-                                cheatRepository.clearApplying()
-                                if (codes.isNotEmpty()) cheatRepository.markSessionActive(game.id)
-                                else cheatRepository.clearSessionActive()
+                    try {
+                        when (val result = cheatRepository.fetch(game.consoleId, game.title, romName)) {
+                            is CheatRepository.Result.Found -> {
+                                val merged = cheatRepository.mergeStates(result.pack, cheatPack)
+                                cheatPack = merged
+                                cheatRepository.store(game.id, merged)
+                                val codes = cheatRepository.activeCodesToApply(game.consoleId, merged)
+                                cheatRepository.markApplying(game.id)
+                                controller.applyCheatCodes(codes) {
+                                    cheatRepository.clearApplying()
+                                    if (codes.isNotEmpty()) cheatRepository.markSessionActive(game.id)
+                                    else cheatRepository.clearSessionActive()
+                                }
                             }
+                            CheatRepository.Result.NotFound -> Unit
+                            is CheatRepository.Result.Failed -> cheatError = cheatOfflineLabel
                         }
-                        CheatRepository.Result.NotFound -> cheatError = cheatNotFoundLabel
-                        is CheatRepository.Result.Failed -> cheatError = cheatOfflineLabel
+                        cheatsSearched = true
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        cheatError = cheatOfflineLabel
+                        cheatsSearched = true
+                    } finally {
+                        cheatBusy = false
                     }
-                    cheatsLoaded = true
-                    cheatBusy = false
                 }
             }
             fun toggleCheat(entry: CheatRepository.CheatEntry) {
@@ -2450,7 +2706,7 @@ fun PlayerScreen(
                     game = game,
                     hleInUse = hleInUse,
                     retro = storedSettings.retroTheme,
-                    reducedMotion = !storedSettings.animates(UiEffect.PLAYER),
+                    reducedMotion = !animatePlayer,
                     core = core,
                     isTr = isTr,
                     isTv = isTv,
@@ -2520,20 +2776,7 @@ fun PlayerScreen(
                     },
                     ps1EnhancedEnabled = effectivePs1Enhanced,
                     ps1DigitalActive = effectivePs1Digital,
-                    onTogglePs1Controller = {
-                        val nextPreset = if (effectivePs1Digital) {
-                            com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DUALSHOCK
-                        } else {
-                            com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL
-                        }
-                        scope.launch {
-                            val currentPrefs = storedSettings.gamepadGameOverrides[game.id] ?: effectiveGamepad
-                            app.container.settingsRepository.setGamepadForGame(
-                                game.id,
-                                currentPrefs.copy(consolePreset = nextPreset)
-                            )
-                        }
-                    },
+                    onTogglePs1Controller = { selectPs1Controller(!effectivePs1Digital) },
                     smoothSoundEnabled = effectiveSmoothSound,
                     onToggleSmoothSound = {
                         val next = !effectiveSmoothSound
@@ -2604,14 +2847,17 @@ fun PlayerScreen(
                         var upright by remember(game.id, portrait) { mutableStateOf(portrait) }
                         val id = game.consoleId
                         TouchLayoutEditor(id, console?.localizedName(isTr) ?: id,
-                            game.pendingEntry ?: game.fileName, upright, storedSettings, consoleStyle(console).accent,
-                            storedSettings.touchLayout(id, upright), { upright = it },
+                            romName, upright, storedSettings, consoleStyle(console).accent,
+                            storedSettings.touchLayout(id, upright).forPlayer(id, effectivePs1Digital), { upright = it },
                             onSave = { layout ->
                                 val direction = upright
+                                val digital = layout.profile == TouchLayoutProfiles.DIGITAL
+                                if (id == "ps1" && digital != effectivePs1Digital) selectPs1Controller(digital)
                                 scope.launch { app.container.settingsRepository.setTouchLayout(id, direction, layout) }
                             }, onClose = done)
                     },
                     onModalInputReset = { controller.onInputReset?.invoke() },
+                    onPickerVisibility = { controller.pickerOpen = it },
                     gamepadPrefs = effectiveGamepad,
                     onSaveGamepad = { prefs, applyConsole ->
                         controller.resetControllerInput()
@@ -2645,6 +2891,7 @@ fun PlayerScreen(
                     showControlsToggle = !isTv,
                     cheats = cheatPack,
                     cheatsLoaded = cheatsLoaded,
+                    cheatsSearched = cheatsSearched,
                     cheatsBusy = cheatBusy,
                     cheatsError = cheatError,
                     onFetchCheats = { fetchCheats() },
@@ -2687,15 +2934,15 @@ fun PlayerScreen(
                         } else overlayRequested = !overlayVisible
                         closeMenu()
                     },
-                    onExit = requestExit,
+                    onExit = exitPlayer,
                     onDismiss = { closeMenu() }
                 )
             }
         }
         AnimatedVisibility(
             visible = previewShader != null && !menuVisible && supporterUpgradeHighlight == null && glError == null,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(200)),
+            enter = if (animatePlayer) fadeIn(tween(180)) else EnterTransition.None,
+            exit = if (animatePlayer) fadeOut(tween(200)) else ExitTransition.None,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
@@ -2707,7 +2954,7 @@ fun PlayerScreen(
                     shape = RoundedCornerShape(50),
                     color = Color(0xE810131C),
                     border = BorderStroke(1.2.dp, Color(0xFF9B7BFF).copy(alpha = 0.85f)),
-                    shadowElevation = 8.dp
+                    shadowElevation = if (animatePlayer) 8.dp else 0.dp
                 ) {
                     Row(
                         Modifier.padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
@@ -2767,44 +3014,18 @@ fun PlayerScreen(
                 onDismiss = { supporterUpgradeHighlight = null }
             )
         }
-        if (confirmExitOpen) {
-            val stayFocus = remember { FocusRequester() }
-            LaunchedEffect(Unit) { withFrameNanos { }; runCatching { stayFocus.requestFocus() } }
-            PlayerModal(
-                title = stringResource(R.string.player_confirm_exit_title),
-                onBack = { confirmExitOpen = false }
-            ) {
-                Text(
-                    stringResource(R.string.player_confirm_exit_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    PlayerAction(
-                        stringResource(R.string.player_confirm_exit_stay),
-                        primary = true,
-                        modifier = Modifier.weight(1f).focusRequester(stayFocus),
-                        onClick = { confirmExitOpen = false }
-                    )
-                    PlayerAction(
-                        stringResource(R.string.player_confirm_exit_leave),
-                        primary = false,
-                        modifier = Modifier.weight(1f),
-                        onClick = exitPlayer
-                    )
-                }
-            }
-        }
     }
     }
 }
 
 @Composable
-private fun PlayerModal(title: String, onBack: (() -> Unit)? = null, content: @Composable () -> Unit) {
+private fun PlayerModal(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    backModifier: Modifier = Modifier,
+    scrollBody: Boolean = true,
+    content: @Composable () -> Unit
+) {
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.82f))
             .pointerInput(Unit) { detectTapGestures { } },
@@ -2826,11 +3047,13 @@ private fun PlayerModal(title: String, onBack: (() -> Unit)? = null, content: @C
                         )
                         if (onBack != null) {
                             Spacer(Modifier.width(10.dp))
-                            ModalBackButton(onBack)
+                            ModalBackButton(onBack, backModifier)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    MenuOverflowBody(Modifier.fillMaxWidth().weight(1f, fill = false), content)
+                    val body = Modifier.fillMaxWidth().weight(1f, fill = false)
+                    if (scrollBody) MenuOverflowBody(body, content)
+                    else Column(body) { content() }
                 }
             }
         }
@@ -2868,6 +3091,29 @@ private fun ModalBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) 
             )
         }
     }
+}
+
+@Composable
+private fun StartupRecovery(
+    title: String,
+    neoGeo: Boolean,
+    freshEnabled: Boolean,
+    onRetry: () -> Unit,
+    onFresh: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val retryFocus = remember { FocusRequester() }
+    PlayerModal(title) {
+        Text(stringResource(R.string.player_startup_restore_failed), style = MaterialTheme.typography.bodyMedium)
+        if (neoGeo) Text(stringResource(R.string.player_neogeo_bios_hint))
+        MenuRow(Icons.Rounded.History, stringResource(R.string.player_startup_retry), true, onRetry,
+            modifier = Modifier.focusRequester(retryFocus), compact = true)
+        if (freshEnabled) {
+            MenuRow(Icons.Rounded.RestartAlt, stringResource(R.string.player_startup_fresh), true, onFresh, compact = true)
+        }
+        MenuRow(Icons.Rounded.Close, stringResource(R.string.cancel), true, onCancel, compact = true)
+    }
+    RequestFocusOnWindowFocus(retryFocus)
 }
 
 @Composable
@@ -2989,6 +3235,116 @@ private fun PlayerMenuHeading(label: Int) {
         style = MaterialTheme.typography.labelLarge,
         modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
     )
+}
+
+private class CloudLaunch {
+    val progress = MutableStateFlow<CloudLoadProgress?>(null)
+    var job: kotlinx.coroutines.Job? = null
+}
+
+@Composable
+private fun OutOfJetonsOverlay(
+    wallet: ArcadeWalletRepository,
+    onRefilled: () -> Unit,
+    onShop: () -> Unit,
+    onExit: () -> Unit
+) {
+    val state by wallet.state.collectAsStateWithLifecycle()
+    val focus = remember { FocusRequester() }
+    val accent = MaterialTheme.colorScheme.primary
+    var remaining by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(state) {
+        if (state.tokens > 0 || state.hasUnlimitedPass) {
+            onRefilled()
+            return@LaunchedEffect
+        }
+        while (true) {
+            val millis = state.nextRefillEpochMs - System.currentTimeMillis()
+            remaining = (millis.coerceAtLeast(0) + 999L) / 1000L
+            if (millis <= 0) {
+                runCatching { wallet.refreshDailyRefill() }
+                delay(5000L)
+            } else delay(minOf(1000L, millis))
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color(0xFF080B13)), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.padding(16.dp).widthIn(max = 460.dp).fillMaxWidth()
+                .background(Color(0xFF151C29), RoundedCornerShape(20.dp))
+                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                .verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(stringResource(R.string.arcade_out_of_tokens_title), color = Color(0xFFFFD46A),
+                style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.arcade_out_of_tokens_desc), color = Color.White,
+                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.arcade_daily_refill_timer, android.text.format.DateUtils.formatElapsedTime(remaining)),
+                color = accent, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            PlayerAction(stringResource(R.string.arcade_open_shop), true, onShop, Modifier.focusRequester(focus))
+            PlayerAction(stringResource(R.string.player_exit), onClick = onExit)
+        }
+    }
+    RequestFocusOnWindowFocus(focus)
+}
+
+@Composable
+private fun CloudLaunchOverlay(
+    title: String, launch: CloudLaunch, failed: Boolean, failureMessage: String?,
+    onRetry: () -> Unit, onExit: () -> Unit
+) {
+    val progress by launch.progress.collectAsStateWithLifecycle()
+    val focus = remember { FocusRequester() }
+    val accent = MaterialTheme.colorScheme.primary
+    Box(Modifier.fillMaxSize().background(Color(0xFF080B13)), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.padding(16.dp).widthIn(max = 460.dp).fillMaxWidth()
+                .background(Color(0xFF151C29), RoundedCornerShape(20.dp))
+                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                .verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            val headline = if (failed) failureMessage ?: stringResource(R.string.cloud_download_failed)
+                else stringResource(R.string.cloud_downloading_title)
+            Text(headline,
+                color = if (failed) MaterialTheme.colorScheme.error else accent,
+                style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, color = Color.White, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.cloud_downloading_hint), color = Color.White.copy(alpha = 0.78f),
+                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            if (progress?.biosSaved == true) {
+                Text(stringResource(R.string.cloud_bios_saved), color = accent,
+                    style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            }
+            if (failed) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    PlayerAction(stringResource(R.string.retry), true, onRetry, Modifier.focusRequester(focus))
+                    PlayerAction(stringResource(R.string.player_exit), onClick = onExit)
+                }
+            } else {
+                val stageLabel = if (progress?.stage == CloudLoadStage.BIOS) R.string.cloud_stage_bios
+                    else R.string.cloud_stage_game
+                val stageTarget = progress?.filename?.takeIf { it.isNotBlank() } ?: title
+                Text(stringResource(stageLabel, stageTarget), color = Color.White, textAlign = TextAlign.Center)
+                val total = progress?.totalBytes?.takeIf { it > 0 }
+                val bytes = progress?.downloadedBytes ?: 0L
+                fun mb(value: Long) = String.format(java.util.Locale.getDefault(), "%.1f MB", value / 1048576.0)
+                if (total != null) {
+                    val fraction = (bytes.toFloat() / total).coerceIn(0f, 1f)
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                    Text("${mb(bytes)} / ${mb(total)} (${(fraction * 100).toInt()}%)", color = Color.White)
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(mb(bytes), color = Color.White)
+                }
+                PlayerAction(stringResource(R.string.cancel), true, onExit, Modifier.focusRequester(focus))
+            }
+        }
+    }
+    LaunchedEffect(failed, launch) { withFrameNanos { }; runCatching { focus.requestFocus() } }
 }
 
 @Composable
@@ -3203,12 +3559,14 @@ private fun PlayerMenu(
     onSelectShader: (String) -> Unit,
     touchEditor: @Composable (onClose: () -> Unit) -> Unit,
     onModalInputReset: () -> Unit,
+    onPickerVisibility: (Boolean) -> Unit,
     gamepadPrefs: GamepadPrefs,
     onSaveGamepad: suspend (GamepadPrefs, Boolean) -> Unit,
     overlayVisible: Boolean,
     showControlsToggle: Boolean,
     cheats: CheatRepository.CheatPack?,
     cheatsLoaded: Boolean,
+    cheatsSearched: Boolean,
     cheatsBusy: Boolean,
     cheatsError: String?,
     onFetchCheats: () -> Unit,
@@ -3227,25 +3585,33 @@ private fun PlayerMenu(
     onDismiss: () -> Unit
 ) {
     val phonePadContext = LocalContext.current
-    val app = remember(phonePadContext) { phonePadContext.applicationContext as RetrobitApplication }
-    val storedSettings by app.container.settingsRepository.settings.collectAsStateWithLifecycle(SettingsData())
-    val phonePadConnected = PhonePadLan.peerSeats.count { it.value }
+    val storedSettings = LocalUiEffects.current
     com.retrobit.app.ui.screens.PhonePadPairingDialog()
 
     val console = ConsoleCatalog.get(game.consoleId)
     val accent = consoleStyle(console).accent
     val firstFocus = remember { FocusRequester() }
     val activeSlotFocus = remember { FocusRequester() }
+    val coreOptionsMenuFocus = remember { FocusRequester() }
     val padUse = LocalPadUse.current
     var heldSlot by remember { mutableStateOf<Int?>(null) }
     var gamepadDraft by remember { mutableStateOf<GamepadPrefs?>(null) }
     var cheatsOpen by remember { mutableStateOf(false) }
     var coreOptionsOpen by remember { mutableStateOf(false) }
+    var restoreCoreOptionsFocus by remember { mutableStateOf(false) }
     var shaderPickerOpen by remember { mutableStateOf(false) }
     var coreOptionsForThisGame by remember(game.id) { mutableStateOf(true) }
     var editingTouch by remember { mutableStateOf(false) }
-    val subdialogOpen = editingTouch || heldSlot != null || gamepadDraft != null || cheatsOpen || coreOptionsOpen || shaderPickerOpen
-    LaunchedEffect(subdialogOpen) { onModalInputReset() }
+    val pickerOpen = cheatsOpen || shaderPickerOpen || coreOptionsOpen
+    val otherDialogOpen = editingTouch || heldSlot != null || gamepadDraft != null
+    val subdialogOpen = pickerOpen || otherDialogOpen
+    LaunchedEffect(otherDialogOpen) { onModalInputReset() }
+    if (pickerOpen) {
+        DisposableEffect(Unit) {
+            onPickerVisibility(true)
+            onDispose { onPickerVisibility(false) }
+        }
+    }
     BackHandler(enabled = subdialogOpen) {
         when {
             editingTouch -> editingTouch = false
@@ -3468,7 +3834,7 @@ private fun PlayerMenu(
                                 )
                                 MenuRow(
                                     Icons.Rounded.Speed,
-                                    stringResource(R.string.player_speed_row, "${fastForwardSpeed}×"),
+                                    "${stringResource(R.string.player_speed_row, "${fastForwardSpeed}×")} (L1+R1)",
                                     true, onCycleSpeed, compact = true
                                 )
                                 val ffAudioRes = when (ffAudioMode) {
@@ -3496,7 +3862,7 @@ private fun PlayerMenu(
                                 MenuRow(
                                     Icons.Rounded.Tv,
                                     stringResource(R.string.player_shader, stringResource(shaderLabelRes(currentShader))),
-                                    true, { shaderPickerOpen = true }, compact = true
+                                    !lightweightGeolith(game.consoleId, LocalConstrained.current), { shaderPickerOpen = true }, compact = true
                                 )
                                 MenuRow(
                                     Icons.Rounded.Tv,
@@ -3517,7 +3883,12 @@ private fun PlayerMenu(
                                     MenuRow(
                                         Icons.Rounded.Tune,
                                         stringResource(R.string.player_core_options_title),
-                                        true, { coreOptionsOpen = true }, compact = true
+                                        true, {
+                                            restoreCoreOptionsFocus = true
+                                            coreOptionsOpen = true
+                                        },
+                                        modifier = Modifier.focusRequester(coreOptionsMenuFocus),
+                                        compact = true
                                     )
                                 }
                                 if (game.consoleId == "neogeo") {
@@ -3562,14 +3933,7 @@ private fun PlayerMenu(
                                 MenuRow(Icons.Rounded.SportsEsports, stringResource(R.string.player_gamepad_edit), true,
                                     { gamepadDraft = gamepadPrefs.copy(mapping = gamepadPrefs.mapping.toMap()) }, compact = true)
                                 if (showPhonePad) {
-                                    val padTitle = stringResource(R.string.pad_title)
-                                    val padLabel = if (phonePadConnected > 0) {
-                                        "$padTitle · ${pluralStringResource(R.plurals.pad_lan_connected_count, phonePadConnected, phonePadConnected)}"
-                                    } else {
-                                        padTitle
-                                    }
-                                    MenuRow(Icons.Rounded.Smartphone, padLabel, true,
-                                        { phonePadContext.openPhonepad(storedSettings.layoutMode) }, compact = true)
+                                    PhonePadMenuRow { phonePadContext.openPhonepad(storedSettings.layoutMode) }
                                 }
                                 if (padCount >= 2) {
                                     MenuRow(Icons.Rounded.SportsEsports, stringResource(R.string.player_swap_players, padCount),
@@ -3605,7 +3969,9 @@ private fun PlayerMenu(
             LaunchedEffect(twoColumns, compact, subdialogOpen, padUse) {
                 if (!subdialogOpen) {
                     withFrameNanos { }
-                    runCatching { firstFocus.requestFocus() }
+                    val target = if (restoreCoreOptionsFocus) coreOptionsMenuFocus else firstFocus
+                    runCatching { target.requestFocus() }
+                    restoreCoreOptionsFocus = false
                 }
             }
             if (!subdialogOpen) RequestFocusOnWindowFocus(firstFocus)
@@ -3644,9 +4010,13 @@ private fun PlayerMenu(
     if (shaderPickerOpen) {
         CompositionLocalProvider(LocalMenuAccent provides accent) {
             val allShaders = remember { SettingsData.FREE_SHADERS + SettingsData.SUPPORTER_SHADERS }
+            val shaderFocus = remember { FocusRequester() }
+            val backFocus = remember { FocusRequester() }
             PlayerModal(
                 title = stringResource(R.string.supporter_shader_picker_title),
-                onBack = { shaderPickerOpen = false }
+                onBack = { shaderPickerOpen = false },
+                backModifier = Modifier.focusRequester(backFocus).focusProperties { down = shaderFocus },
+                scrollBody = false
             ) {
                 if (!supporterUnlocked) {
                     Text(
@@ -3678,11 +4048,19 @@ private fun PlayerMenu(
                                 shaderPickerOpen = false
                                 onSelectShader(shaderId)
                             },
+                            modifier = if (shaderId == allShaders.first()) {
+                                Modifier.focusRequester(shaderFocus).focusProperties { up = backFocus }
+                            } else Modifier,
                             compact = true
                         )
                     }
                 }
             }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                shaderFocus.requestFocus()
+            }
+            RequestFocusOnWindowFocus(shaderFocus)
         }
     }
     if (cheatsOpen) {
@@ -3691,6 +4069,7 @@ private fun PlayerMenu(
                 retro = retro,
                 pack = cheats,
                 loaded = cheatsLoaded,
+                searched = cheatsSearched,
                 busy = cheatsBusy,
                 error = cheatsError,
                 onFetch = onFetchCheats,
@@ -3701,14 +4080,26 @@ private fun PlayerMenu(
     }
     if (coreOptionsOpen) {
         CompositionLocalProvider(LocalMenuAccent provides accent) {
-            val specs = remember(game.consoleId) {
-                CoreManager.exposedOptionsFor(game.consoleId, com.retrobit.app.data.GpuLimits.maxTextureSize())
+            val constrained = LocalConstrained.current
+            val specs = remember(game.consoleId, constrained) {
+                CoreManager.exposedOptionsFor(game.consoleId, com.retrobit.app.data.GpuLimits.maxTextureSize(), constrained)
             }
             val gameOpts = storedSettings.gameDisplayOverrides[game.id]?.coreOptions.orEmpty()
             val consoleOpts = storedSettings.consoleCoreOptions[game.consoleId].orEmpty()
+            val backFocus = remember { FocusRequester() }
+            val gameScopeFocus = remember { FocusRequester() }
+            val consoleScopeFocus = remember { FocusRequester() }
+            val closeFocus = remember { FocusRequester() }
+            val rowFocus = remember(specs) { List(specs.size) { FocusRequester() } }
+            val firstOption = rowFocus.firstOrNull() ?: closeFocus
+            val initialFocus = rowFocus.firstOrNull() ?: gameScopeFocus
             PlayerModal(
                 title = stringResource(R.string.player_core_options_title),
-                onBack = { coreOptionsOpen = false }
+                onBack = { coreOptionsOpen = false },
+                backModifier = Modifier.focusRequester(backFocus).focusProperties {
+                    canFocus = true
+                    down = gameScopeFocus
+                }
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3717,26 +4108,43 @@ private fun PlayerMenu(
                     PlayerAction(
                         stringResource(R.string.player_scope_this_game),
                         primary = coreOptionsForThisGame,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).focusRequester(gameScopeFocus).focusProperties {
+                            canFocus = true
+                            up = backFocus
+                            down = firstOption
+                            end = consoleScopeFocus
+                        },
                         onClick = { coreOptionsForThisGame = true }
                     )
                     PlayerAction(
                         stringResource(R.string.player_scope_all_console),
                         primary = !coreOptionsForThisGame,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).focusRequester(consoleScopeFocus).focusProperties {
+                            canFocus = true
+                            up = backFocus
+                            down = firstOption
+                            start = gameScopeFocus
+                        },
                         onClick = { coreOptionsForThisGame = false }
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(specs, key = { it.key }) { spec ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    specs.forEachIndexed { index, spec ->
                         val activeVal = if (coreOptionsForThisGame) {
                             gameOpts[spec.key] ?: consoleOpts[spec.key] ?: spec.defaultValue
                         } else {
                             consoleOpts[spec.key] ?: spec.defaultValue
+                        }
+                        fun cycle(step: Int) {
+                            if (spec.values.isEmpty()) return
+                            val indexOfValue = spec.values.indexOf(activeVal)
+                            val next = if (indexOfValue < 0) {
+                                if (step > 0) 0 else spec.values.lastIndex
+                            } else {
+                                (indexOfValue + step + spec.values.size) % spec.values.size
+                            }
+                            onUpdateCoreOption(spec.key, spec.values[next], coreOptionsForThisGame)
                         }
                         val labelRes = coreOptionLabelRes(spec.key)
                         val title = if (labelRes != 0) stringResource(labelRes) else spec.key
@@ -3744,11 +4152,24 @@ private fun PlayerMenu(
                             Icons.Rounded.Tune,
                             "$title: $activeVal",
                             true,
-                            onClick = {
-                                val idx = spec.values.indexOf(activeVal)
-                                val nextVal = spec.values[(idx + 1) % spec.values.size]
-                                onUpdateCoreOption(spec.key, nextVal, coreOptionsForThisGame)
-                            },
+                            onClick = { cycle(1) },
+                            modifier = Modifier
+                                .focusRequester(rowFocus[index])
+                                .focusProperties {
+                                    canFocus = true
+                                    up = rowFocus.getOrNull(index - 1) ?: gameScopeFocus
+                                    down = rowFocus.getOrNull(index + 1) ?: closeFocus
+                                }
+                                .onPreviewKeyEvent { event ->
+                                    val key = event.nativeKeyEvent
+                                    val step = when (key.keyCode) {
+                                        KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                                        KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                                        else -> return@onPreviewKeyEvent false
+                                    }
+                                    if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) cycle(step)
+                                    true
+                                },
                             compact = true
                         )
                     }
@@ -3757,10 +4178,18 @@ private fun PlayerMenu(
                 PlayerAction(
                     stringResource(R.string.close),
                     primary = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(closeFocus).focusProperties {
+                        canFocus = true
+                        up = rowFocus.lastOrNull() ?: gameScopeFocus
+                    },
                     onClick = { coreOptionsOpen = false }
                 )
             }
+            LaunchedEffect(initialFocus) {
+                withFrameNanos { }
+                initialFocus.requestFocus()
+            }
+            RequestFocusOnWindowFocus(initialFocus)
         }
     }
 }
@@ -3801,6 +4230,7 @@ internal fun PlayerCheatsDialog(
     retro: Boolean,
     pack: CheatRepository.CheatPack?,
     loaded: Boolean,
+    searched: Boolean,
     busy: Boolean,
     error: String?,
     onFetch: () -> Unit,
@@ -3811,17 +4241,19 @@ internal fun PlayerCheatsDialog(
     val firstFocus = remember { FocusRequester() }
     val firstEntryFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val entries = pack?.entries.orEmpty()
-    val entryIds = entries.map { it.index }
-    val padUse = LocalPadUse.current
-    // Automatically start searching for cheats as soon as the dialog opens if none are loaded yet.
-    LaunchedEffect(Unit) {
-        if (entries.isEmpty() && !busy) onFetch()
+    val searching = !loaded || busy || (entries.isEmpty() && !searched)
+    val firstActionFocus = if (searching) cancelFocus else firstFocus
+    val backModifier = Modifier.focusRequester(backFocus).focusProperties { down = firstActionFocus }
+    // Wait for the saved pack before deciding whether to search online.
+    LaunchedEffect(loaded) {
+        if (loaded && entries.isEmpty() && !searched && !busy) onFetch()
     }
     val enterList = Modifier.onPreviewKeyEvent { event ->
-        if (entries.isEmpty() || event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) {
+        if (searching || entries.isEmpty() || event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) {
             false
         } else {
             if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN && event.nativeKeyEvent.repeatCount == 0) {
@@ -3889,7 +4321,7 @@ internal fun PlayerCheatsDialog(
                                 }
                             }
                             Spacer(Modifier.width(10.dp))
-                            ModalBackButton(onDismiss)
+                            ModalBackButton(onDismiss, backModifier)
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3906,7 +4338,7 @@ internal fun PlayerCheatsDialog(
                                 )
                             }
                             Spacer(Modifier.width(10.dp))
-                            ModalBackButton(onDismiss)
+                            ModalBackButton(onDismiss, backModifier)
                         }
                     }
                     Text(
@@ -3919,14 +4351,11 @@ internal fun PlayerCheatsDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MenuRow(
                             Icons.Rounded.Code,
-                            when {
-                                busy -> stringResource(R.string.player_cheats_busy)
-                                pack == null -> stringResource(R.string.player_cheats_find)
-                                else -> stringResource(R.string.player_cheats_find_again)
-                            },
-                            !busy,
+                            stringResource(if (searched || pack != null) R.string.player_cheats_find_again else R.string.player_cheats_find),
+                            !searching,
                             onFetch,
-                            modifier = Modifier.weight(1f).focusRequester(firstFocus).then(enterList),
+                            modifier = Modifier.weight(1f).focusRequester(firstFocus)
+                                .focusProperties { up = backFocus }.then(enterList),
                             compact = true
                         )
                         MenuRow(
@@ -3934,7 +4363,8 @@ internal fun PlayerCheatsDialog(
                             stringResource(R.string.cancel),
                             true,
                             onDismiss,
-                            modifier = Modifier.weight(1f).focusRequester(cancelFocus).then(enterList),
+                            modifier = Modifier.weight(1f).focusRequester(cancelFocus)
+                                .focusProperties { up = backFocus }.then(enterList),
                             compact = true
                         )
                     }
@@ -3947,14 +4377,26 @@ internal fun PlayerCheatsDialog(
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    if (entries.isEmpty()) {
-                        Text(
-                            stringResource(
-                                if (loaded) R.string.player_cheats_empty else R.string.player_cheats_hint
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    if (searching) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+                            Text(
+                                stringResource(R.string.player_cheats_busy),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (entries.isEmpty()) {
+                        if (error == null) {
+                            Text(
+                                stringResource(R.string.player_cheats_not_found),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     } else {
                         LazyColumn(
                             Modifier.fillMaxWidth().weight(1f),
@@ -3968,7 +4410,7 @@ internal fun PlayerCheatsDialog(
                                     onToggle = { onToggle(entry) },
                                     modifier = if (entry.index == entries.first().index) {
                                         Modifier.focusRequester(firstEntryFocus).focusProperties {
-                                            if (!busy) up = firstFocus
+                                            up = firstFocus
                                         }
                                     } else Modifier
                                 )
@@ -3985,19 +4427,13 @@ internal fun PlayerCheatsDialog(
             }
         }
     }
-    LaunchedEffect(padUse, busy, entryIds) {
-        if (!padUse) return@LaunchedEffect
-        if (!busy && entries.isNotEmpty()) listState.scrollToItem(0)
+    val entryFocus = if (!searching && entries.isNotEmpty()) firstEntryFocus else firstActionFocus
+    LaunchedEffect(entryFocus) {
+        if (entryFocus == firstEntryFocus) listState.scrollToItem(0)
         withFrameNanos { }
-        runCatching {
-            when {
-                busy -> cancelFocus
-                entries.isNotEmpty() -> firstEntryFocus
-                else -> firstFocus
-            }.requestFocus()
-        }
+        entryFocus.requestFocus()
     }
-    RequestFocusOnWindowFocus(if (busy || entries.isNotEmpty()) cancelFocus else firstFocus)
+    RequestFocusOnWindowFocus(firstActionFocus)
 }
 
 private fun isPairSwapped(mapping: Map<Int, Int>, a: Int, b: Int): Boolean =
@@ -4367,6 +4803,16 @@ private fun SaveSlotSelector(
 }
 
 @Composable
+private fun PhonePadMenuRow(onClick: () -> Unit) {
+    val count = PhonePadLan.peerSeats.count { it.value }
+    val title = stringResource(R.string.pad_title)
+    val label = if (count > 0) {
+        "$title · ${pluralStringResource(R.plurals.pad_lan_connected_count, count, count)}"
+    } else title
+    MenuRow(Icons.Rounded.Smartphone, label, true, onClick, compact = true)
+}
+
+@Composable
 private fun MenuRow(
     icon: ImageVector,
     label: String,
@@ -4629,51 +5075,93 @@ private fun GlassButton(
     }
 }
 
-/**
- * Supporter shader packs are tiled overlay patterns rather than engine shaders: LibretroDroid
- * 0.14 only exposes fixed presets. A tiny bitmap repeated as an ImageShader keeps the cost
- * independent of resolution.
- */
+/** Static, viewport-sized display list over the GL surface. No per-frame bitmap or path work. */
 @Composable
 private fun ShaderPackOverlay(packId: String, modifier: Modifier = Modifier) {
-    val image = remember(packId) { shaderPattern(packId)?.asImageBitmap() } ?: return
+    val crtPitch = if (packId == SettingsData.SHADER_CRT) {
+        with(LocalDensity.current) { 3.dp.roundToPx() }.coerceAtLeast(6)
+    } else 0
+    val image = remember(packId, crtPitch) { shaderPattern(packId, crtPitch)?.asImageBitmap() } ?: return
     val brush = remember(image) {
         ShaderBrush(ImageShader(image, TileMode.Repeated, TileMode.Repeated))
     }
-    val addVignette = packId == SettingsData.SHADER_CRT || packId == SettingsData.SHADER_APERTURE
-    Box(
-        modifier.drawBehind {
-            drawRect(brush)
-            if (addVignette) {
-                drawRect(
-                    Brush.radialGradient(
-                        0.68f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.28f),
-                        radius = maxOf(size.width, size.height) * 0.78f
-                    )
-                )
-            }
+    Box(modifier.drawWithCache {
+        val crt = packId == SettingsData.SHADER_CRT
+        if (!crt && packId != SettingsData.SHADER_APERTURE) {
+            return@drawWithCache onDrawBehind { drawRect(brush) }
         }
-    )
+        val w = size.width
+        val h = size.height
+        val vignette = Brush.radialGradient(
+            0.58f to Color.Transparent, 0.84f to Color(0x120F0805),
+            1f to Color(if (crt) 0x78080302 else 0x48000000),
+            radius = (Offset(w, h).getDistance() * 0.5f).coerceAtLeast(1f)
+        )
+        if (!crt) return@drawWithCache onDrawBehind {
+            drawRect(brush)
+            drawRect(vignette)
+        }
+        val r = size.minDimension * 0.042f
+        val lip = r * 0.24f
+        val glass = Path().apply {
+            moveTo(r, lip)
+            quadraticTo(w / 2f, -lip, w - r, lip)
+            quadraticTo(w - lip, lip, w - lip, r)
+            quadraticTo(w + lip, h / 2f, w - lip, h - r)
+            quadraticTo(w - lip, h - lip, w - r, h - lip)
+            quadraticTo(w / 2f, h + lip, r, h - lip)
+            quadraticTo(lip, h - lip, lip, h - r)
+            quadraticTo(-lip, h / 2f, lip, r)
+            quadraticTo(lip, lip, r, lip)
+            close()
+        }
+        val rim = Path().apply {
+            fillType = PathFillType.EvenOdd
+            addRect(Rect(Offset.Zero, size))
+            addPath(glass)
+        }
+        val sheen = Brush.verticalGradient(
+            0f to Color(0x23FFE3B8), 0.18f to Color(0x0CFFDEAB), 1f to Color.Transparent,
+            endY = (h * 0.12f).coerceAtLeast(1f)
+        )
+        val reflection = Stroke(width = (r * 0.07f).coerceAtLeast(1f))
+        val topBand = Size(w, h * 0.12f)
+        onDrawBehind {
+            drawRect(brush)
+            drawRect(vignette)
+            drawRect(sheen, size = topBand)
+            drawPath(rim, Color(0xD9080605))
+            drawPath(glass, Color(0x33FFE5C5), style = reflection)
+        }
+    })
 }
 
-private fun shaderPattern(packId: String): Bitmap? {
+private fun shaderPattern(packId: String, crtPitch: Int): Bitmap? {
     val size = when (packId) {
-        SettingsData.SHADER_CRT -> 4
+        SettingsData.SHADER_CRT -> 12
         SettingsData.SHADER_SHARP -> 4
         SettingsData.SHADER_LCD, SettingsData.SHADER_APERTURE, SettingsData.SHADER_DOTMATRIX -> 6
         SettingsData.SHADER_SCANLINE, SettingsData.SHADER_GHOST -> 8
         else -> return null
     }
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val bitmap = Bitmap.createBitmap(size, if (crtPitch > 0) crtPitch else size, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
     val paint = android.graphics.Paint()
     when (packId) {
         SettingsData.SHADER_CRT -> {
-            paint.color = 0x52000000
-            canvas.drawRect(0f, 0f, size.toFloat(), 1.6f, paint)
-            paint.color = 0x10FFFFFF
-            canvas.drawRect(0f, 2f, size.toFloat(), 2.8f, paint)
+            // Give the dark gap and the phosphor band several physical rows each.
+            val phosphors = intArrayOf(0xFF6444, 0x72FF83, 0x598CFF)
+            val gap = crtPitch / 3
+            for (y in 0 until crtPitch) for (x in 0 until size) {
+                val rgb = phosphors[x % 3]
+                val pixel = when {
+                    y < gap -> if (x / 3 % 2 == 0) 0x78050100 else 0x65050100
+                    y == gap -> 0x280A0300
+                    y == crtPitch - 1 -> 0x27000000 or ((rgb ushr 2) and 0x3F3F3F)
+                    else -> if (x / 3 % 2 == 0) 0x14FFF1D6 else 0x17000000 or rgb
+                }
+                bitmap.setPixel(x, y, pixel)
+            }
         }
         SettingsData.SHADER_LCD -> {
             paint.color = 0x3A000000

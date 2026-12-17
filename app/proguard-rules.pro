@@ -2,7 +2,12 @@
 # and crash traces readable.
 -dontobfuscate
 
--keep class com.retrobit.app.data.** { *; }
+# Preserve the data API and all members, but allow R8 to optimize method bodies.
+# Retain the stricter barrier for persisted models and generated serializer entry points.
+-keep,allowoptimization class com.retrobit.app.data.** { *; }
+-keep @kotlinx.serialization.Serializable class com.retrobit.app.data.** { *; }
+-keep class com.retrobit.app.data.**$$serializer { *; }
+-keep class com.retrobit.app.data.**$Companion { *; }
 
 # LibretroDroid's native bridge calls back into these classes by name over JNI and its AAR
 # ships no consumer rules.

@@ -7,8 +7,14 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.retrobit.app.data.AppContainer
-import com.retrobit.app.data.DeviceClass
+import coil.size.Precision
 import kotlinx.coroutines.Dispatchers
+import okhttp3.Dispatcher
+
+internal fun artworkDispatcher(constrained: Boolean) = Dispatcher().apply {
+    maxRequests = if (constrained) 16 else 48
+    maxRequestsPerHost = if (constrained) 6 else 12
+}
 
 class RetrobitApplication : Application(), ImageLoaderFactory {
 
@@ -24,11 +30,12 @@ class RetrobitApplication : Application(), ImageLoaderFactory {
         // TV boxes often ship 1-2 GB of RAM. Crossfade keeps two extra bitmaps alive per card
         // and the default cache can eat a fourth of the heap, which shows up as launcher jank.
         val activityManager = getSystemService(ActivityManager::class.java)
-        val constrained = DeviceClass.isConstrained(this)
+        val constrained = container.constrained
         val lowRam = activityManager?.isLowRamDevice == true ||
             (activityManager?.memoryClass ?: 256) <= 128
         return ImageLoader.Builder(this)
             .crossfade(!constrained)
+            .respectCacheHeaders(false)
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
@@ -37,9 +44,14 @@ class RetrobitApplication : Application(), ImageLoaderFactory {
             }
             .apply {
                 if (constrained) {
-                    val imageDispatcher = Dispatchers.IO.limitedParallelism(2)
-                    fetcherDispatcher(imageDispatcher)
-                    decoderDispatcher(imageDispatcher)
+                    // Coil 2.7 uses RGB_565 for JPEG only when the requested config is
+                    // software ARGB_8888. Transparent PNG/WebP retain their alpha channel.
+                    allowHardware(false)
+                    allowRgb565(true)
+                    precision(Precision.INEXACT)
+                    bitmapFactoryMaxParallelism(2)
+                    fetcherDispatcher(Dispatchers.IO.limitedParallelism(4))
+                    decoderDispatcher(Dispatchers.IO.limitedParallelism(2))
                 }
                 if (lowRam || constrained) {
                     memoryCache {
@@ -51,6 +63,8 @@ class RetrobitApplication : Application(), ImageLoaderFactory {
             }
             .okHttpClient {
                 container.httpClient.newBuilder()
+                    // Keep queued artwork independent of catalog/API traffic, sharing the TLS pool.
+                    .dispatcher(artworkDispatcher(constrained))
                     .addInterceptor { chain ->
                         chain.proceed(
                             chain.request().newBuilder()

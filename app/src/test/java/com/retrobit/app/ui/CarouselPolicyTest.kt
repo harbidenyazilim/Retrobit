@@ -10,6 +10,19 @@ import org.junit.Test
 
 class CarouselPolicyTest {
     @Test
+    fun keyRepeatMovesTheIdleDeadlinePastTheOriginalWakeup() {
+        val idle = AttractIdleClock()
+        idle.reset(100L)
+        assertEquals(90_000L, idle.remainingMs(100L))
+        repeat(1_000) { idle.reset(89_000L + it) }
+        assertEquals(89_899L, idle.remainingMs(90_100L))
+        assertEquals(0L, idle.remainingMs(179_999L))
+        assertEquals(0L, idle.remainingMs(200_000L))
+        idle.reset(210_000L)
+        assertEquals(90_000L, idle.remainingMs(210_000L))
+    }
+
+    @Test
     fun gameCornerIsAlwaysFirstAndExactlyOnce() {
         assertEquals(listOf(GAME_CORNER_ID), carouselDestinationIds(emptyList()))
         assertEquals(listOf(GAME_CORNER_ID, "nes", "snes"),

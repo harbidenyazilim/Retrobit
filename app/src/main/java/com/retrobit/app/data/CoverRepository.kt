@@ -2,7 +2,6 @@ package com.retrobit.app.data
 
 import android.content.Context
 import android.util.Log
-import com.retrobit.app.RetrobitApplication
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.Dispatchers
@@ -13,10 +12,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.serialization.encodeToString
 import java.io.BufferedReader
+import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
@@ -27,12 +31,18 @@ internal data class CoverMiss(
     val reason: String = CoverRepository.MISS_REASON_HEAD_404
 )
 
+// Cloud pendingEntry is a serialized catalog record, never a path or a search term.
+internal fun LibraryGame.coverFileName(): String =
+    if (isCloudRom) fileName else pendingEntry ?: fileName
+
+internal fun LibraryGame.directCover(): String? = coverUrl?.trim()?.takeIf { it.isNotEmpty() }
+
 internal fun libraryCoverNames(game: LibraryGame): List<String> {
     // Save-space entries keep the ROM inside the archive; a nested "Game.zip!/Game.z64" path must
     // contribute the inner ROM name only, never the outer container stem, or the probe never matches.
-    val inner = game.pendingEntry
-        ?.substringAfterLast("!/")
-        ?.takeUnless { it == NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER }
+    val inner = game.coverFileName()
+        .substringAfterLast("!/")
+        .takeUnless { it == NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER }
         ?.substringAfterLast('/')
         ?.substringAfterLast('\\')
         ?.substringBeforeLast('.')
@@ -66,10 +76,12 @@ class CoverRepository(
     private val misses = ConcurrentHashMap<String, CoverMiss>()
     private val probed = ConcurrentHashMap.newKeySet<String>()
     private val constrained by lazy { DeviceClass.isConstrained(context) }
-    private val semaphore by lazy { Semaphore(if (constrained) 2 else 4) }
+    private val networkProbes by lazy { Semaphore(if (constrained) 2 else 4) }
+    private val visibleIndex by lazy { Dispatchers.IO.limitedParallelism(if (constrained) 2 else 4) }
     private val headerCache by lazy { android.util.LruCache<String, String>(1024) }
 
     private fun headerFor(game: LibraryGame): String? {
+        if (game.isCloudRom) return null
         val cached = headerCache.get(game.id)
         if (cached != null) return cached.ifBlank { null }
         val value = RomHeaderReader.readTitle(context, game)
@@ -84,7 +96,8 @@ class CoverRepository(
         val exact: Map<String, IndexedEntry>,
         val base: Map<String, IndexedEntry>,
         val tokenSets: Map<String, IndexedEntry>,
-        val fuzzyBySequel: Map<String, List<FuzzyKey>>
+        val fuzzyBySequel: Map<String, List<FuzzyKey>>,
+        val boxartEditions: Map<String, List<IndexedEntry>>
     )
 
     @Volatile
@@ -105,6 +118,7 @@ class CoverRepository(
         val baseMaps = HashMap<String, HashMap<String, IndexedEntry>>()
         val tokenMaps = HashMap<String, HashMap<String, IndexedEntry>>()
         val fuzzyMaps = HashMap<String, HashMap<String, LinkedHashMap<String, IndexedEntry>>>()
+        val editions = HashMap<String, HashMap<String, MutableList<IndexedEntry>>>()
         runCatching {
             // Asset name avoids .gz suffix because Android aapt2 strips .gz and inflates it during packaging.
             context.assets.open("boxart_index.bin").use { raw ->
@@ -123,6 +137,10 @@ class CoverRepository(
                         val cleanStem = stripDecorations(stem)
                         val fullKey = compactKey(cleanStem)
                         val romanKey = canonicalRomanKey(cleanStem)
+                        if (hasCoverOrientationPreference(sysId) && gal == "Named_Boxarts") {
+                            editions.getOrPut(sysId) { HashMap() }
+                                .getOrPut(romanKey) { ArrayList() }.add(entry)
+                        }
                         if (fullKey.isNotEmpty()) exMap.putIfAbsent(fullKey, entry)
                         if (romanKey.isNotEmpty() && romanKey != fullKey) {
                             exMap.putIfAbsent(romanKey, entry)
@@ -157,7 +175,9 @@ class CoverRepository(
             val fuzzy = fuzzyMaps[sysId].orEmpty().mapValues { (_, byKey) ->
                 byKey.entries.map { (k, v) -> FuzzyKey(k, v) }
             }
-            sysId to SystemBoxartIndex(repo, ex, baseMaps[sysId].orEmpty(), tokenMaps[sysId].orEmpty(), fuzzy)
+            sysId to SystemBoxartIndex(
+                repo, ex, baseMaps[sysId].orEmpty(), tokenMaps[sysId].orEmpty(), fuzzy, editions[sysId].orEmpty()
+            )
         }.toMap()
         val totalExact = loaded.values.sumOf { it.exact.size }
         logInfo("index loaded: systems=${loaded.size} exactKeys=$totalExact")
@@ -258,21 +278,41 @@ class CoverRepository(
         return null
     }
 
-    /** Instant offline lookup against the bundled 24,262-title Libretro-Thumbnails index (zero HTTP HEADs). */
-    fun resolveFromIndex(game: LibraryGame): String? {
-        val sysKeys = indexKeysForConsole(game.consoleId, game.pendingEntry ?: game.fileName)
+    private fun libraryIndexCovers(game: LibraryGame): List<String> {
+        val sysKeys = indexKeysForConsole(game.consoleId, game.coverFileName())
         val rawNames = coverNames(game.consoleId, libraryCoverNames(game))
-        lookupInIndex(sysKeys, rawNames)?.let { (repo, hit) ->
-            return thumbnailUrl(repo, hit.gallery, hit.stem)
-        }
-        // Fallback: inspect internal cartridge ROM header when filename is garbled or misspelled.
-        val headerTitle = headerFor(game)
-        if (!headerTitle.isNullOrBlank()) {
-            lookupInIndex(sysKeys, listOf(headerTitle))?.let { (repo, hit) ->
-                return thumbnailUrl(repo, hit.gallery, hit.stem)
+        val matches = indexedCovers(sysKeys, rawNames)
+        if (matches.isNotEmpty()) return matches
+        // The cartridge header can recover a match when the filename is garbled.
+        return headerFor(game)?.takeIf { it.isNotBlank() }
+            ?.let { indexedCovers(sysKeys, listOf(it)) }.orEmpty()
+    }
+
+    private fun indexedCovers(sysKeys: List<String>, rawNames: List<String>): List<String> {
+        val (repo, hit) = lookupInIndex(sysKeys, rawNames) ?: return emptyList()
+        val system = sysKeys.firstOrNull { INDEX_REPOS[it] == repo && hasCoverOrientationPreference(it) }
+        val original = thumbnailUrl(repo, hit.gallery, hit.stem)
+        if (system == null) return listOf(original)
+        val index = ensureBoxartIndex().getValue(system)
+        val keys = buildList {
+            add(canonicalRomanKey(stripDecorations(hit.stem)))
+            for (name in rawNames) {
+                for (variant in indexLookupVariants(name)) {
+                    index.exact[variant]?.let { add(canonicalRomanKey(stripDecorations(it.stem))) }
+                    // Full and canonical keys give alternate names a chance without adding fuzzy neighbors.
+                    add(variant)
+                }
             }
         }
-        return null
+        return buildList {
+            if (hit.gallery == "Named_Boxarts") add(original)
+            for (key in keys.distinct()) {
+                for (entry in index.boxartEditions[key].orEmpty()) {
+                    add(thumbnailUrl(repo, entry.gallery, entry.stem))
+                }
+            }
+            if (hit.gallery != "Named_Boxarts") add(original)
+        }.distinct()
     }
 
     /**
@@ -303,26 +343,27 @@ class CoverRepository(
      * using the local index, persisting the cache map ONCE instead of once per game.
      */
     suspend fun resolveIndexedBatch(games: List<LibraryGame>): Map<String, String> = withContext(Dispatchers.Default) {
-        if (games.isEmpty()) return@withContext emptyMap()
+        if (games.all { it.directCover() != null }) return@withContext emptyMap()
         val started = System.currentTimeMillis()
         ensureCacheLoaded()
-        ensureBoxartIndex()
         val newlyResolved = HashMap<String, String>()
         var cacheHits = 0
         var indexHits = 0
         var unresolved = 0
         var cacheChanged = false
-        for (game in games) {
-            if (!game.coverUrl.isNullOrBlank()) continue
+        for ((index, game) in games.withIndex()) {
+            if (index % 32 == 0) yield()
+            if (game.directCover() != null) continue
             val key = libraryKey(game)
-            val existing = coverOf(key) ?: coverOf("l:${game.id}")
+            val existing = cachedLibraryCover(game, key)
             if (existing != null) {
                 newlyResolved["lib:${game.id}"] = existing
                 cacheHits++
                 continue
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val hit = resolveFromIndex(game)
+            // Keep bulk scans offline. Only visible games need to inspect competing editions.
+            val hit = libraryIndexCovers(game).singleOrNull()
             if (hit != null) {
                 cache[key] = hit
                 misses.remove(key)
@@ -366,27 +407,36 @@ class CoverRepository(
 
     suspend fun coverFor(game: CatalogGame): String? {
         game.cover?.let { return it }
-        withContext(Dispatchers.IO) { ensureCacheLoaded() }
-        val key = "c:${game.id}"
+        if (!cacheLoaded) withContext(Dispatchers.IO) { ensureCacheLoaded() }
+        val key = catalogKey(game)
         coverOf(key)?.let { return it }
         if (key in probed || recentMiss(key)) return null
-        return semaphore.withPermit { catalogCover(game) }
+        return networkProbes.withPermit { catalogCover(game) }
     }
 
     /** Shared by all aliases and the catalog fallback for a single user-visible lookup. */
     private class HeadBudget {
         private val seen = linkedSetOf<String>()
         var offline = false
-        fun take(urls: List<String>): List<String> {
+        fun take(urls: List<String>, prioritizeBoxart: Boolean): List<String> {
             if (offline || seen.size >= 24) return emptyList()
-            return urls.asSequence().filter { it !in seen }.distinct().take(24 - seen.size).toList()
-                .also { seen.addAll(it) }
+            val remaining = 24 - seen.size
+            val candidates = urls.distinct().filterNot { it in seen }
+            val batch = if (prioritizeBoxart && candidates.size > remaining) {
+                val (boxarts, other) = candidates.partition { "/Named_Boxarts/" in it }
+                // Preserve a few title/snapshot fallbacks even when the boxart filename search is large.
+                val reserve = minOf(4, remaining / 4, other.size)
+                val prioritized = boxarts.take(remaining - reserve)
+                prioritized + other.take(remaining - prioritized.size)
+            } else candidates.take(remaining)
+            seen.addAll(batch)
+            return batch
         }
     }
 
     private suspend fun catalogCover(game: CatalogGame, budget: HeadBudget = HeadBudget()): String? {
         game.cover?.let { return it }
-        val key = "c:${game.id}"
+        val key = catalogKey(game)
         coverOf(key)?.let { return it }
         if (key in probed || recentMiss(key)) return null
         val name = game.wiki ?: game.title
@@ -395,16 +445,30 @@ class CoverRepository(
         var offline = false
         var probedHead = false
         suspend fun probe(candidates: List<String>): String? {
-            val batch = budget.take(candidates)
+            val batch = budget.take(candidates, hasCoverOrientationPreference(game.consoleId))
             if (batch.isNotEmpty()) probedHead = true
-            val result = firstReachable(batch)
+            val result = firstReachable(batch, game.consoleId)
             budget.offline = budget.offline || result.networkError
             offline = offline || result.networkError
             return result.url
         }
-        var url = probe(libretroCandidates(system, name))
+        var url = if (hasCoverOrientationPreference(game.consoleId)) {
+            val indexed = withContext(visibleIndex) { indexedCovers(listOf(game.consoleId), listOf(game.title, name)) }
+            if (indexed.isNotEmpty()) {
+                val result = resolveIndexedEditions(indexed, game.consoleId)
+                result.url?.let {
+                    if (!result.networkError) store(key, it)
+                    return it
+                }
+            }
+            probe(libretroCandidates(system, name) + libretroCandidates(system, game.title))
+        } else {
+            probe(libretroCandidates(system, name))
+        }
         if (url == null) url = wikiApi.summary("en", name)?.imageUrl
-        if (url == null) url = probe(libretroCandidates(system, game.title))
+        if (url == null && !hasCoverOrientationPreference(game.consoleId)) {
+            url = probe(libretroCandidates(system, game.title))
+        }
         if (url == null) url = fallbackArt(game.title, consoleLabel)
         // An unreachable network is not proof the art does not exist; keep the retry for later.
         if (url == null && (offline || budget.offline)) {
@@ -423,96 +487,105 @@ class CoverRepository(
     }
 
     suspend fun coverForLibrary(game: LibraryGame): String? {
-        game.coverUrl?.let { return it }
-        withContext(Dispatchers.IO) { ensureCacheLoaded() }
+        game.directCover()?.let { return it }
+        if (!cacheLoaded) withContext(Dispatchers.IO) { ensureCacheLoaded() }
+        val (known, cached) = peekLibraryCover(game)
+        if (known) return cached
         val key = libraryKey(game)
-        (coverOf(key) ?: coverOf("l:${game.id}"))?.let { return it }
-        if (key in probed || recentMiss(key)) return null
-        return semaphore.withPermit {
-            (coverOf(key) ?: coverOf("l:${game.id}"))?.let { return@withPermit it }
-            if (key in probed || recentMiss(key)) return@withPermit null
-            val effectiveFile = game.pendingEntry ?: game.fileName
-            val indexedSystem = isIndexedSystem(game.consoleId, effectiveFile)
-            if (!indexedSystem) {
-                probed += key
-                logInfo("miss id=${game.id} sys=${game.consoleId} reason=$MISS_REASON_SYS_ABSENT")
-                return@withPermit null
-            }
-            // 1. Instant offline lookup against the 24,262-title Libretro-Thumbnails index (zero HTTP HEADs).
-            withContext(Dispatchers.IO) { resolveFromIndex(game) }?.let { indexedUrl ->
-                store(key, indexedUrl)
-                logInfo("hit id=${game.id} sys=${game.consoleId} src=index")
-                return@withPermit indexedUrl
-            }
-            val system = ConsoleCatalog.thumbnailSystem(game.consoleId, effectiveFile)
-            val consoleLabel = ConsoleCatalog.searchLabel(game.consoleId, effectiveFile)
-            val resolved = game.title
-            val budget = HeadBudget()
-            var offline = false
-            var probedHead = false
-            suspend fun probe(candidates: List<String>): String? {
-                if (candidates.isNotEmpty()) probedHead = true
-                val result = firstReachable(budget.take(candidates))
-                budget.offline = budget.offline || result.networkError
-                offline = offline || result.networkError
-                return result.url
-            }
-            var url: String? = null
-            var hitSource = ""
-            val probeNames = buildList {
-                addAll(coverNames(game.consoleId, libraryCoverNames(game)))
-                withContext(Dispatchers.IO) { headerFor(game) }?.let { add(it) }
-            }.distinct()
-            // Interleave names so the first regional spelling cannot consume the entire budget.
-            val alternatives = probeNames.map { libretroCandidates(system, it) }
-            val ranked = buildList {
-                for (rank in 0 until 24) for (urls in alternatives) urls.getOrNull(rank)?.let { add(it) }
-            }
-            if (ranked.isNotEmpty()) {
-                url = probe(ranked)
-                if (url != null) {
-                    hitSource = "libretro"
-                }
-            }
-            if (url == null) {
-                val catalog = gameRepository.findById(game.catalogId)
-                    ?: gameRepository.matchByTitle(resolved)
-                        ?.takeIf { it.consoleId == game.consoleId }
-                if (catalog != null) {
-                    url = catalogCover(catalog, budget)
-                    if (url != null) hitSource = "catalog"
-                }
-            }
-            val wikiCandidates = fallbackArtCandidates(resolved, consoleLabel)
-            if (url == null) {
-                url = fallbackArt(resolved, consoleLabel)
-                if (url != null) hitSource = "wiki"
-            }
-            if (url != null) {
-                store(key, url)
-                logInfo("hit id=${game.id} sys=${game.consoleId} src=$hitSource")
-                return@withPermit url
-            }
-            // Transient offline errors and systems absent from the bundled index must not lock out
-            // the game in the 30-day negative miss cache.
-            if (offline || budget.offline) {
-                logInfo("miss id=${game.id} sys=${game.consoleId} reason=$MISS_REASON_OFFLINE")
-                return@withPermit null
-            }
-            if (system == null) {
-                probed += key
-                logInfo("miss id=${game.id} sys=${game.consoleId} reason=$MISS_REASON_SYS_ABSENT")
-                return@withPermit null
-            }
-            val missReason = when {
-                probedHead -> MISS_REASON_HEAD_404
-                wikiCandidates.isNotEmpty() -> MISS_REASON_WIKI_REJECT
-                else -> MISS_REASON_INDEX_ABSENT
-            }
-            store(key, null, missReason)
-            logInfo("miss id=${game.id} sys=${game.consoleId} reason=$missReason")
-            null
+        val effectiveFile = game.coverFileName()
+        if (!isIndexedSystem(game.consoleId, effectiveFile)) {
+            probed += key
+            logInfo("miss id=${game.id} sys=${game.consoleId} reason=$MISS_REASON_SYS_ABSENT")
+            return null
         }
+        // A visible offline hit must never queue behind a miss doing HEAD or wiki requests.
+        val indexed = withContext(visibleIndex) { libraryIndexCovers(game) }
+        if (indexed.isNotEmpty()) {
+            val result = if (indexed.size == 1) Probe(indexed.first(), false) else {
+                networkProbes.withPermit { resolveIndexedEditions(indexed, game.consoleId) }
+            }
+            result.url?.let {
+                if (!result.networkError) store(key, it)
+                logInfo("hit id=${game.id} sys=${game.consoleId} src=index")
+                return it
+            }
+        }
+        return networkProbes.withPermit {
+            withContext(Dispatchers.IO) { probeLibraryCover(game, key, effectiveFile) }
+        }
+    }
+
+    private suspend fun probeLibraryCover(game: LibraryGame, key: String, effectiveFile: String): String? {
+        cachedLibraryCover(game, key)?.let { return it }
+        if (key in probed || recentMiss(key)) return null
+        val system = ConsoleCatalog.thumbnailSystem(game.consoleId, effectiveFile)
+        val consoleLabel = ConsoleCatalog.searchLabel(game.consoleId, effectiveFile)
+        val resolved = game.title
+        val budget = HeadBudget()
+        var offline = false
+        var probedHead = false
+        suspend fun probe(candidates: List<String>): String? {
+            if (candidates.isNotEmpty()) probedHead = true
+            val result = firstReachable(budget.take(candidates, hasCoverOrientationPreference(game.consoleId)), game.consoleId)
+            budget.offline = budget.offline || result.networkError
+            offline = offline || result.networkError
+            return result.url
+        }
+        var url: String? = null
+        var hitSource = ""
+        val probeNames = buildList {
+            addAll(coverNames(game.consoleId, libraryCoverNames(game)))
+            headerFor(game)?.let { add(it) }
+        }.distinct()
+        // Interleave names so the first regional spelling cannot consume the entire budget.
+        val alternatives = probeNames.map { libretroCandidates(system, it) }
+        val ranked = buildList {
+            for (rank in 0 until 24) for (urls in alternatives) urls.getOrNull(rank)?.let { add(it) }
+        }
+        if (ranked.isNotEmpty()) {
+            url = probe(ranked)
+            if (url != null) {
+                hitSource = "libretro"
+            }
+        }
+        if (url == null) {
+            val catalog = gameRepository.findById(game.catalogId)
+                ?: gameRepository.matchByTitle(resolved)
+                    ?.takeIf { it.consoleId == game.consoleId }
+            if (catalog != null) {
+                url = catalogCover(catalog, budget)
+                if (url != null) hitSource = "catalog"
+            }
+        }
+        val wikiCandidates = fallbackArtCandidates(resolved, consoleLabel)
+        if (url == null) {
+            url = fallbackArt(resolved, consoleLabel)
+            if (url != null) hitSource = "wiki"
+        }
+        if (url != null) {
+            if (!offline || !hasCoverOrientationPreference(game.consoleId)) store(key, url)
+            logInfo("hit id=${game.id} sys=${game.consoleId} src=$hitSource")
+            return url
+        }
+        // Transient offline errors and systems absent from the bundled index must not lock out
+        // the game in the 30-day negative miss cache.
+        if (offline || budget.offline) {
+            logInfo("miss id=${game.id} sys=${game.consoleId} reason=$MISS_REASON_OFFLINE")
+            return null
+        }
+        if (system == null) {
+            probed += key
+            logInfo("miss id=${game.id} sys=${game.consoleId} reason=$MISS_REASON_SYS_ABSENT")
+            return null
+        }
+        val missReason = when {
+            probedHead -> MISS_REASON_HEAD_404
+            wikiCandidates.isNotEmpty() -> MISS_REASON_WIKI_REJECT
+            else -> MISS_REASON_INDEX_ABSENT
+        }
+        store(key, null, missReason)
+        logInfo("miss id=${game.id} sys=${game.consoleId} reason=$missReason")
+        return null
     }
 
     /** Drops every remembered result for one library game (and any catalog key) so the next lookup probes again. */
@@ -522,8 +595,13 @@ class CoverRepository(
         val keys = buildList {
             add("l:$gameId")
             add("l2:$gameId")
+            add("l3:$gameId")
             add("c:$gameId")
-            catalogId?.takeIf { it.isNotBlank() }?.let { add("c:$it") }
+            add("c2:$gameId")
+            catalogId?.takeIf { it.isNotBlank() }?.let {
+                add("c:$it")
+                add("c2:$it")
+            }
         }
         var hadCover = false
         var hadMiss = false
@@ -538,15 +616,24 @@ class CoverRepository(
 
     /** Instant cache/miss-log lookup without network I/O: (known, urlOrNull). */
     fun peekLibraryCover(game: LibraryGame): Pair<Boolean, String?> {
-        game.coverUrl?.takeIf { it.isNotBlank() }?.let { return true to it }
+        game.directCover()?.let { return true to it }
         val key = libraryKey(game)
-        (coverOf(key) ?: coverOf("l:${game.id}"))?.let { return true to it }
+        cachedLibraryCover(game, key)?.let { return true to it }
         if (key in probed || recentMiss(key)) return true to null
         return false to null
     }
 
-    private fun libraryKey(game: LibraryGame): String =
-        if (game.filePath.startsWith("content://") && game.consoleId in setOf("ps1", "psp")) "l2:${game.id}" else "l:${game.id}"
+    private fun libraryKey(game: LibraryGame): String = when {
+        hasCoverOrientationPreference(game.consoleId) -> "l3:${game.id}"
+        game.filePath.startsWith("content://") && game.consoleId in setOf("ps1", "psp") -> "l2:${game.id}"
+        else -> "l:${game.id}"
+    }
+
+    private fun catalogKey(game: CatalogGame): String =
+        if (hasCoverOrientationPreference(game.consoleId)) "c2:${game.id}" else "c:${game.id}"
+
+    private fun cachedLibraryCover(game: LibraryGame, key: String): String? =
+        coverOf(key) ?: if (hasCoverOrientationPreference(game.consoleId)) null else coverOf("l:${game.id}")
 
     /** Every thumbnail URL worth probing for one ROM name, best guess first. */
     fun libretroCandidates(system: String?, name: String): List<String> {
@@ -682,19 +769,79 @@ class CoverRepository(
         return null
     }
 
-    private class Probe(val url: String?, val networkError: Boolean)
+    private class Probe(val url: String?, val networkError: Boolean, val preferred: Boolean = false)
 
-    private suspend fun firstReachable(urls: List<String>): Probe = coroutineScope {
+    private suspend fun resolveIndexedEditions(urls: List<String>, consoleId: String): Probe {
+        if (urls.size == 1) return Probe(urls.first(), false)
+        val boxarts = urls.filter { "/Named_Boxarts/" in it }
+        val result = rankBoxarts(boxarts, consoleId)
+        return when {
+            result.url != null -> result
+            result.networkError -> Probe(urls.first(), true)
+            else -> Probe(urls.firstOrNull { "/Named_Titles/" in it }, false)
+        }
+    }
+
+    private suspend fun rankBoxarts(urls: List<String>, consoleId: String): Probe = coroutineScope {
+        var fallback: String? = null
         var networkError = false
         for (chunk in urls.chunked(if (constrained) 2 else 6)) {
+            val results = chunk.map { url -> async(Dispatchers.IO) { probeBoxart(url, consoleId) } }.awaitAll()
+            results.firstOrNull { it.preferred }?.let { return@coroutineScope it }
+            if (fallback == null) fallback = results.firstNotNullOfOrNull { it.url }
+            networkError = networkError || results.any { it.networkError }
+            if (results.all { it.networkError }) break
+        }
+        Probe(fallback, networkError)
+    }
+
+    // Libretro boxart is PNG. A range request reads the dimensions without downloading or decoding it.
+    private fun probeBoxart(url: String, consoleId: String): Probe {
+        if (!url.startsWith("https://") || !url.endsWith(".png")) return Probe(null, false)
+        return try {
+            val connection = URL(url).openConnection() as HttpURLConnection
+            connection.connectTimeout = 1500
+            connection.readTimeout = 2000
+            connection.setRequestProperty("Range", "bytes=0-23")
+            try {
+                when (connection.responseCode) {
+                    200, 206 -> DataInputStream(connection.inputStream).use { header ->
+                        if (header.readInt() != 0x89504E47.toInt() || header.readInt() != 0x0D0A1A0A ||
+                            header.readInt() != 13 || header.readInt() != 0x49484452
+                        ) return Probe(null, false)
+                        val width = header.readInt()
+                        val height = header.readInt()
+                        if (width <= 0 || height <= 0) Probe(null, false)
+                        else Probe(url, false, preferredCoverDimensions(consoleId, width, height))
+                    }
+                    404, 410 -> Probe(null, false)
+                    else -> Probe(null, true)
+                }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (_: IOException) {
+            Probe(null, true)
+        }
+    }
+
+    private suspend fun firstReachable(urls: List<String>, consoleId: String): Probe = coroutineScope {
+        var networkError = false
+        val candidates = if (hasCoverOrientationPreference(consoleId)) {
+            val boxarts = rankBoxarts(urls.filter { "/Named_Boxarts/" in it }, consoleId)
+            if (boxarts.url != null) return@coroutineScope boxarts
+            networkError = boxarts.networkError
+            urls.filterNot { "/Named_Boxarts/" in it }
+        } else urls
+        for (chunk in candidates.chunked(if (constrained) 2 else 6)) {
             val results = chunk.map { url ->
                 async(Dispatchers.IO) {
                     if (!url.startsWith("https://", ignoreCase = true)) return@async Probe(null, false)
                     val code = runCatching {
-                        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                        val connection = URL(url).openConnection() as HttpURLConnection
                         connection.requestMethod = "HEAD"
-                        connection.connectTimeout = 4000
-                        connection.readTimeout = 4000
+                        connection.connectTimeout = 1500
+                        connection.readTimeout = 2000
                         connection.instanceFollowRedirects = true
                         try { connection.responseCode } finally { connection.disconnect() }
                     }.getOrNull()
@@ -723,6 +870,15 @@ class CoverRepository(
     }
 
     companion object {
+        private fun hasCoverOrientationPreference(consoleId: String): Boolean = consoleId == "snes" || consoleId == "nes"
+
+        internal fun preferredCoverDimensions(consoleId: String, width: Int, height: Int): Boolean =
+            when (consoleId) {
+                "snes" -> width > height
+                "nes" -> height >= width
+                else -> false
+            }
+
         private const val LOG_TAG = "CoverRepo"
         internal const val MISS_REASON_INDEX_ABSENT = "index-absent"
         internal const val MISS_REASON_SYS_ABSENT = "sys-absent"

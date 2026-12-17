@@ -49,6 +49,13 @@ data class LibraryGame(
     /** Only the explicit "(TR)" release tag counts; language guesses would mislabel games. */
     val isTurkishRelease: Boolean
         get() = listOf(title, fileName, pendingEntry.orEmpty()).any { it.contains("(TR)", ignoreCase = true) }
+
+    val isCloudRom: Boolean
+        get() = pendingEntry?.startsWith(CLOUD_ROM_PREFIX) == true
+
+    companion object {
+        const val CLOUD_ROM_PREFIX = "__CLOUD_ROM__:"
+    }
 }
 
 data class ConsoleInfo(
@@ -204,6 +211,7 @@ data class SettingsData(
     val gameDisplayOverrides: Map<String, GameDisplayPrefs> = emptyMap(),
     val supporterUnlocked: Boolean = false,
     val supporterSource: String = "",
+    val supporterViaCloudPass: Boolean = false,
     val supporterName: String = "",
     val supporterListed: Boolean = false,
     val libraryShelf: Boolean = true,
@@ -220,7 +228,7 @@ data class SettingsData(
     val uiSounds: Boolean = true,
     val autoSaveState: Boolean = true,
     val startupBehavior: String = STARTUP_RESUME,
-    val librarySort: String = SORT_TITLE,
+    val librarySort: String = SORT_DEFAULT,
     val consoleSort: String = CONSOLE_SORT_YEAR,
     val consoleCustomOrder: List<String> = emptyList(),
     val customCatalogSources: List<com.retrobit.app.data.external.CustomCatalogSource> = emptyList(),
@@ -261,6 +269,13 @@ data class SettingsData(
     val reviewLastPromptMs: Long = 0L,
     val reviewPendingPrompt: Boolean = false
 ) {
+    val supporterPackPurchased: Boolean
+        get() = supporterUnlocked && supporterSource == SUPPORTER_SOURCE_PLAY
+
+    internal fun withCloudPass(active: Boolean): SettingsData =
+        if (active && !supporterUnlocked) copy(supporterUnlocked = true, supporterViaCloudPass = true)
+        else this
+
     fun touchThemeFor(consoleId: String): String = if (supporterUnlocked) touchConsoleThemes[consoleId] ?: touchTheme else TOUCH_THEME_MINIMAL
 
     fun touchPreset(consoleId: String): String = touchLayoutPresets[consoleId] ?: TOUCH_PRESET_CLASSIC
@@ -509,6 +524,9 @@ data class SettingsData(
         const val SORT_RECENT = "recent"
         const val SORT_TITLE = "title"
         const val SORT_PLAYTIME = "playtime"
+
+        /** No active sort: favorites lead, then title. */
+        const val SORT_DEFAULT = "default"
 
         const val CONSOLE_SORT_COUNT = "count"
         const val CONSOLE_SORT_YEAR = "year"

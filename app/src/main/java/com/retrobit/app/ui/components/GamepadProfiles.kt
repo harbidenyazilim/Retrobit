@@ -59,7 +59,7 @@ object GamepadProfiles {
     fun presetsForConsole(consoleId: String?): List<String> = when (consoleId) {
         "n64" -> listOf(PRESET_N64_C_STICK, PRESET_N64_R_MOD)
         "psp" -> listOf(PRESET_DEFAULT, PRESET_PSP_RSTICK_DPAD, PRESET_PSP_RSTICK_FACE)
-        "ps1" -> listOf(PRESET_PS1_DUALSHOCK, PRESET_PS1_DIGITAL)
+        "ps1" -> listOf(PRESET_PS1_DIGITAL, PRESET_PS1_DUALSHOCK)
         "genesis" -> listOf(PRESET_GENESIS_6BTN, PRESET_GENESIS_3BTN)
         "mame" -> listOf(PRESET_MAME_6BTN, PRESET_MAME_4BTN)
         else -> listOf(PRESET_DEFAULT)

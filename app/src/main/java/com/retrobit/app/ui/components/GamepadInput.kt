@@ -414,15 +414,7 @@ class GamepadNavigation(
 
     fun onMotion(event: MotionEvent, joystick: Boolean = GamepadInput.isJoystick(event), includeHat: Boolean = true): Boolean {
         if (!joystick || event.action != MotionEvent.ACTION_MOVE) return false
-        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-        val next = if (includeHat && (abs(hatX) > 0.5f || abs(hatY) > 0.5f)) {
-            GamepadInput.direction(hatX, hatY)
-        } else {
-            GamepadInput.direction(
-                centered(event, MotionEvent.AXIS_X), centered(event, MotionEvent.AXIS_Y)
-            )
-        }
+        val next = directionFor(event, includeHat)
         if (next == 0 && (event.deviceId != deviceId || direction == 0)) return includeHat
         if (next != direction || event.deviceId != deviceId) {
             reset()
@@ -434,11 +426,6 @@ class GamepadNavigation(
             }
         }
         return true
-    }
-
-    private fun centered(event: MotionEvent, axis: Int): Float {
-        val range = event.device?.getMotionRange(axis, event.source) ?: return 0f
-        return GamepadInput.deadzone(event.getAxisValue(axis), range.flat)
     }
 
     private fun sendStep() {
@@ -472,6 +459,29 @@ class GamepadNavigation(
         downTime = 0L
         repeatCount = 0
         release?.let(dispatch)
+    }
+
+    companion object {
+        internal fun directionFor(event: MotionEvent, includeHat: Boolean = true): Int {
+            val hat = if (includeHat) GamepadInput.direction(
+                event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+            ) else 0
+            if (hat != 0) return hat
+
+            val left = GamepadInput.direction(centered(event, MotionEvent.AXIS_X), centered(event, MotionEvent.AXIS_Y))
+            if (left != 0) return left
+            val right = GamepadInput.direction(centered(event, MotionEvent.AXIS_RX), centered(event, MotionEvent.AXIS_RY))
+            if (right != 0) return right
+            return GamepadInput.direction(centered(event, MotionEvent.AXIS_Z), centered(event, MotionEvent.AXIS_RZ))
+        }
+
+        private fun centered(event: MotionEvent, axis: Int): Float {
+            val device = event.device ?: return 0f
+            val range = device.getMotionRange(axis, event.source) ?: device.getMotionRange(axis) ?: return 0f
+            // Z/RZ may be unipolar triggers on controllers that also report a right stick.
+            if (range.min >= 0f || range.max <= 0f) return 0f
+            return GamepadInput.deadzone(event.getAxisValue(axis), range.flat)
+        }
     }
 }
 

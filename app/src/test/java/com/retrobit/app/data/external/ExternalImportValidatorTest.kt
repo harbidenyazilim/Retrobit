@@ -141,16 +141,26 @@ class ExternalImportValidatorTest {
     }
 
     @Test
+    fun acceptsCatalogPageLimitOf500AndRejects501() {
+        fun feed(limit: Int) =
+            """{"schema":"retrobit-open-catalog/v1","name":"Archive","total":0,"limit":$limit}"""
+
+        assertEquals(500, validator.parseCatalog(feed(500)).limit)
+        assertThrows(IllegalArgumentException::class.java) { validator.parseCatalog(feed(501)) }
+    }
+
+    @Test
     fun allowsOnlyExplicitPrivateIpv4HttpOptIn() {
         val local = ExternalImportValidator(allowLocalNetwork = true)
-        listOf("10.0.0.7", "172.16.0.1", "172.31.255.254", "192.168.0.42").forEach { host ->
+        listOf("10.0.0.7", "172.16.0.1", "172.31.255.254", "192.168.0.42", "127.0.0.1", "localhost",
+            "LOCALHOST").forEach { host ->
             val address = "http://$host:8000/feed"
             val error = assertThrows(ExternalImportValidationException::class.java) { validator.validateUrl(address) }
             assertEquals(Reason.LOCAL_HTTP_DISABLED, error.reason)
             assertEquals(address, local.validateUrl(address))
         }
         listOf(
-            "http://172.15.0.1", "http://172.32.0.1", "http://127.0.0.1",
+            "http://172.15.0.1", "http://172.32.0.1", "http://localhost.source.test",
             "http://192.168.001.1", "http://192.168.1.1.source.test", "http://[::1]",
             "http://source.test", "https://user@source.test", "https:/source.test", "file:///sample"
         ).forEach { address -> assertThrows(IllegalArgumentException::class.java) { local.validateUrl(address) } }
@@ -270,7 +280,11 @@ class ExternalImportValidatorTest {
             }
             """.trimIndent()
         )
-        assertEquals(2, catalog.items.single().toPackItem().files.size)
+        val item = catalog.items.single().toPackItem()
+        assertEquals(listOf(900L, 124L), item.downloadParts().map { it.size })
+        val implicitCue = item.copy(parts = item.parts.take(1))
+        assertNull(implicitCue.downloadParts().first().size)
+        assertNull(validator.validateItem(item.copy(size = 0, parts = emptyList()), "rom").size)
         assertTrue(ExternalDownloadImporter.isAllowedRedirectHost("source.test", "cdn1.source.test"))
         assertTrue(ExternalDownloadImporter.isAllowedRedirectHost("source.test", "SOURCE.TEST"))
         assertFalse(ExternalDownloadImporter.isAllowedRedirectHost("source.test", "evilsource.test"))

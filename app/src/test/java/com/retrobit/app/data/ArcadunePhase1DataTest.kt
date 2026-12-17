@@ -18,6 +18,49 @@ import java.util.zip.ZipOutputStream
 class ArcadunePhase1DataTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test
+    fun constrainedCoreDefaultsPreserveAccuracyAndHonorValidatedOverrides() {
+        val manager = manager()
+        val n64 = manager.runtimeInitVariables("n64", constrained = true)
+        assertEquals("320x240", n64["mupen64plus-43screensize"])
+        assertEquals("dynamic_recompiler", n64["mupen64plus-cpucore"])
+        assertEquals("standard", n64["mupen64plus-BilinearMode"])
+        assertEquals("False", n64["mupen64plus-HybridFilter"])
+        assertEquals("True", n64["mupen64plus-FrameDuping"])
+        assertEquals("True", n64["mupen64plus-EnableFBEmulation"])
+        assertEquals("True", n64["mupen64plus-EnableLODEmulation"])
+        val specs = CoreManager.exposedOptionsFor("n64", constrained = true)
+        for (spec in specs.filter { it.key in n64 }) {
+            assertEquals(n64[spec.key], spec.defaultValue)
+        }
+        assertEquals("3point", manager.runtimeInitVariables("n64")["mupen64plus-BilinearMode"])
+        val settings = SettingsData(consoleCoreOptions = mapOf(
+            "n64" to mapOf("mupen64plus-43screensize" to "640x480"),
+            "psp" to mapOf("ppsspp_cpu_core" to "IR JIT", "ppsspp_internal_resolution" to "960x544")
+        ))
+        assertEquals("640x480", manager.runtimeInitVariables("n64", settings, constrained = true)["mupen64plus-43screensize"])
+        val psp = manager.runtimeInitVariables("psp", settings, constrained = true,
+            performanceMode = GamePerformancePolicy.PERFORMANCE,
+            userOptions = mapOf("ppsspp_internal_resolution" to "1440x816", "ppsspp_texture_scaling_level" to "invalid"))
+        assertEquals("IR JIT", psp["ppsspp_cpu_core"])
+        assertEquals("1440x816", psp["ppsspp_internal_resolution"])
+        assertEquals("disabled", psp["ppsspp_texture_scaling_level"])
+        assertEquals("1", psp["ppsspp_frameskip"])
+        val ps1 = manager.runtimeInitVariables("ps1", constrained = true)
+        assertEquals("auto", ps1["pcsx_rearmed_gpu_slow_llists"])
+        assertEquals("disabled", ps1["pcsx_rearmed_exception_emulation"])
+        assertEquals("enabled", ps1["pcsx_rearmed_icache_emulation"])
+        assertEquals("disabled", ps1["pcsx_rearmed_nosmccheck"])
+        assertEquals("disabled", ps1["pcsx_rearmed_frameskip_type"])
+        assertEquals("gaussian", ps1["pcsx_rearmed_spu_interpolation"])
+        val x86 = manager.runtimeInitVariables("ps1", constrained = true, armDynarec = false)
+        assertFalse(x86.containsKey("pcsx_rearmed_nosmccheck"))
+        assertEquals("auto", x86["pcsx_rearmed_gpu_slow_llists"])
+        assertEquals("enabled", manager.runtimeInitVariables("ps1")["pcsx_rearmed_gpu_slow_llists"])
+        assertEquals("0", manager.runtimeInitVariables("gba")["mgba_frameskip"])
+        assertEquals("96", manager.runtimeInitVariables("neogeo")["geolith_sprlimit"])
+    }
+
     private fun manager() = CoreManager(folder.root, folder.root) { error("Unexpected asset request") }
 
     @Test fun gbaHookFilterRecognizesDescriptionsAndPlaintextRecords() {

@@ -30,7 +30,9 @@ data class LibretroCore(
     /** ROM extensions routed to this core when a console card spans several cores. */
     val extensions: Set<String> = emptySet(),
     /** Core options exactly as the core declares them (key to value). */
-    val variables: Map<String, String> = emptyMap()
+    val variables: Map<String, String> = emptyMap(),
+    /** What the bundled binary reports from retro_get_system_info(), or its pinned revision. */
+    val version: String = ""
 )
 
 /**
@@ -79,9 +81,16 @@ class CoreManager internal constructor(
         consoleId: String?,
         settings: SettingsData = SettingsData(),
         userOptions: Map<String, String> = emptyMap(),
-        smoothSound: Boolean = settings.smoothSound
+        smoothSound: Boolean = settings.smoothSound,
+        constrained: Boolean = false,
+        performanceMode: String = GamePerformancePolicy.BALANCED,
+        // The bundled x86_64 build uses Lightrec and omits ARM dynarec options.
+        armDynarec: Boolean = true
     ): Map<String, String> {
-        val variables = sessionDefaults(consoleId, settings, smoothSound).toMutableMap()
+        val variables = sessionDefaults(consoleId, settings, smoothSound, constrained, performanceMode).toMutableMap()
+        if (consoleId == "ps1" && !armDynarec) {
+            variables.keys.removeAll(ARM_DYNAREC_OPTIONS)
+        }
         val overrides = settings.consoleCoreOptions[consoleId].orEmpty() + userOptions
         if (overrides.isEmpty() || consoleId == null) return variables
         val options = exposedOptionsFor(consoleId, GpuLimits.maxTextureSize())
@@ -100,7 +109,16 @@ class CoreManager internal constructor(
         return variables
     }
 
-    private fun sessionDefaults(consoleId: String?, settings: SettingsData, smoothSound: Boolean): Map<String, String> = when (consoleId) {
+    internal fun neoGeoVariables(firmware: NeoGeoFirmware, mode: String): Map<String, String> =
+        firmware.runtimeVariables(mode)
+
+    private fun sessionDefaults(
+        consoleId: String?,
+        settings: SettingsData,
+        smoothSound: Boolean,
+        constrained: Boolean,
+        performanceMode: String
+    ): Map<String, String> = when (consoleId) {
         "gb", "gbc" -> mapOf(
             "gambatte_audio_resampler" to "sinc",
             "gambatte_gb_colorization" to "internal",
@@ -109,18 +127,28 @@ class CoreManager internal constructor(
             "gambatte_mix_frames" to "disabled"
         )
         "nes" -> mapOf("fceumm_zapper_mode" to "clightgun")
-        "n64" -> mapOf("mupen64plus-FrameDuping" to "True", "mupen64plus-BilinearMode" to "3point")
-        "psp" -> mapOf("ppsspp_frame_duplication" to "enabled")
+        "n64" -> buildMap {
+            put("mupen64plus-cpucore", "dynamic_recompiler")
+            put("mupen64plus-FrameDuping", "True")
+            put("mupen64plus-BilinearMode", if (constrained) "standard" else "3point")
+            if (constrained) {
+                // Quarter the 640x480 pixel count. Retain LOD and framebuffer effects.
+                put("mupen64plus-43screensize", "320x240")
+                put("mupen64plus-HybridFilter", "False")
+                put("mupen64plus-EnableLODEmulation", "True")
+                put("mupen64plus-EnableFBEmulation", "True")
+            }
+        }
+        "psp" -> GamePerformancePolicy.variables(performanceMode, constrained)
         "gba" -> mapOf(
-            // Prevents GBA audio buffer underrun crackles and harsh 32 kHz resampling buzz.
+            // The pinned mGBA reads a numeric interval via strtol. Audio buffering is
+            // handled by LibretroDroid, and the core has no auto_threshold mode.
             "mgba_idle_optimization" to "Remove Known",
-            "mgba_frameskip" to "auto_threshold",
-            "mgba_frameskip_threshold" to "40",
-            "mgba_frameskip_interval" to "1",
+            "mgba_frameskip" to "0",
             "mgba_audio_low_pass_filter" to if (smoothSound) "enabled" else "disabled",
             "mgba_audio_low_pass_range" to "60"
         )
-        "neogeo" -> NeoGeoFirmware.read(systemDirectory).variables(settings.neogeoBiosMode)
+        "neogeo" -> neoGeoVariables(NeoGeoFirmware.read(systemDirectory), settings.neogeoBiosMode)
         "ps1" -> mapOf(
             "pcsx_rearmed_memcard2" to "none",
             // Maximum 2D/3D sprite accuracy for PCSX-ReARMed NEON GPU: disables speed hacks and
@@ -129,13 +157,15 @@ class CoreManager internal constructor(
             "pcsx_rearmed_neon_enhancement_no_main" to "disabled",
             "pcsx_rearmed_neon_enhancement_tex_adj_v2" to if (settings.ps1EnhancedRes) "enabled" else "disabled",
             "pcsx_rearmed_neon_interlace_enable_v2" to "disabled",
-            "pcsx_rearmed_gpu_slow_llists" to "enabled",
+            // Auto applies accurate DMA walking to games that need it. Keep I-cache,
+            // SMC checks, dithering and the NEON sprite path intact on ARM.
+            "pcsx_rearmed_gpu_slow_llists" to if (constrained) "auto" else "enabled",
             "pcsx_rearmed_gpu_thread_rendering" to "disabled",
             "pcsx_rearmed_frameskip_type" to "disabled",
             "pcsx_rearmed_scale_hires" to "disabled",
             "pcsx_rearmed_rgb32_output" to "disabled",
             "pcsx_rearmed_icache_emulation" to "enabled",
-            "pcsx_rearmed_exception_emulation" to "enabled",
+            "pcsx_rearmed_exception_emulation" to if (constrained) "disabled" else "enabled",
             "pcsx_rearmed_nosmccheck" to "disabled",
             "pcsx_rearmed_nocompathacks" to "disabled",
             "pcsx_rearmed_gteregsunneeded" to "disabled",
@@ -184,7 +214,7 @@ class CoreManager internal constructor(
             ?: emptyList()
 
     // Same size and two alternative signatures as PCSX-ReARMed frontend/libretro.c try_use_bios.
-    private fun isPs1Bios(file: File): Boolean {
+    internal fun isPs1Bios(file: File): Boolean {
         if (file.length() != 512L * 1024 || file.name.contains("unirom", ignoreCase = true)) return false
         return runCatching {
             java.io.RandomAccessFile(file, "r").use { input ->
@@ -298,6 +328,11 @@ class CoreManager internal constructor(
     }.getOrNull()
 
     companion object {
+        private val ARM_DYNAREC_OPTIONS = setOf(
+            "pcsx_rearmed_nosmccheck", "pcsx_rearmed_nocompathacks", "pcsx_rearmed_gteregsunneeded",
+            "pcsx_rearmed_nogteflags", "pcsx_rearmed_nolddelay"
+        )
+
         val RESTART_ONLY_VARIABLES: Set<String> = setOf(
             "ppsspp_internal_resolution", "ppsspp_texture_scaling_level", "ppsspp_cpu_core",
             "pcsx_rearmed_neon_enhancement_enable", "mupen64plus-43screensize", "mupen64plus-cpucore"
@@ -353,8 +388,17 @@ class CoreManager internal constructor(
             )
         )
 
-        fun exposedOptionsFor(consoleId: String, maxTextureSize: Int = 4096): List<CoreOptionSpec> =
-            optionsByConsole[if (consoleId == "gbc") "gb" else consoleId].orEmpty().mapNotNull { spec ->
+        fun exposedOptionsFor(
+            consoleId: String,
+            maxTextureSize: Int = 4096,
+            constrained: Boolean = false
+        ): List<CoreOptionSpec> =
+            optionsByConsole[if (consoleId == "gbc") "gb" else consoleId].orEmpty().mapNotNull { option ->
+                val spec = when {
+                    constrained && option.key == "mupen64plus-43screensize" -> option.copy(defaultValue = "320x240")
+                    constrained && option.key == "mupen64plus-BilinearMode" -> option.copy(defaultValue = "standard")
+                    else -> option
+                }
                 if (spec.gpuBaseSize == 0) return@mapNotNull spec
                 val allowed = spec.values.filter { value ->
                     val width = when {
@@ -382,17 +426,28 @@ class CoreManager internal constructor(
             val name = fileName.substringAfterLast('/').substringAfterLast('\\').trim().lowercase(Locale.ROOT)
             return KNOWN_BIOS.any { it.equals(name, ignoreCase = true) }
         }
+        /** LibretroDroid bridge version this package was built against. */
+        const val RUNTIME_VERSION = "0.14.0"
+
+        /**
+         * Versions are read from the bundled sources: the library_version each core reports,
+         * or the pinned upstream revision where the build injects no tag (PPSSPP generates its
+         * own describe string, and Geolith ships as an unverified Buildbot prebuilt).
+         */
         val CORES: List<LibretroCore> = listOf(
-            LibretroCore("nes", "fceumm", "FCEUmm", "Libretro"),
-            LibretroCore("snes", "bsnes_mercury_performance_openipl", "bsnes-mercury Performance", "Libretro / bsnes-mercury"),
-            LibretroCore("n64", "mupen64plus_next_gles3", "Mupen64Plus-Next", "Mupen64Plus"),
-            LibretroCore("gb", "gambatte", "Gambatte", "Gambatte Team"),
-            LibretroCore("gba", "mgba", "mGBA", "mGBA Team"),
-            LibretroCore("genesis", "blastem", "BlastEm", "BlastEm Team"),
-            LibretroCore("genesis", "gearsystem", "Gearsystem", "Ignacio Sanchez", extensions = setOf("sms", "gg", "sg")),
-            LibretroCore("ps1", "pcsx_rearmed", "PCSX-ReARMed", "PCSX-ReARMed Team"),
-            LibretroCore("psp", "ppsspp", "PPSSPP", "PPSSPP Team"),
-            LibretroCore("neogeo", "geolith", "Geolith", "Geolith Team")
+            LibretroCore("nes", "fceumm", "FCEUmm", "Libretro", version = "(SVN) 8997c2b"),
+            LibretroCore("snes", "bsnes_mercury_performance_openipl", "bsnes-mercury Performance", "Libretro / bsnes-mercury", version = "v094 (Performance) 79d7f9d"),
+            LibretroCore("n64", "mupen64plus_next_gles3", "Mupen64Plus-Next", "Mupen64Plus", version = "3.0-GLES3 15bada8"),
+            LibretroCore("gb", "gambatte", "Gambatte", "Gambatte Team", version = "v0.5.0-netlink 77f2567"),
+            LibretroCore("gba", "mgba", "mGBA", "mGBA Team", version = "0.11.0 6c062d140"),
+            // This route is cartridge-only. BlastEm's auto detector also accepts audio-only media
+            // and other machines. Its "gen" value selects the Mega Drive VDP explicitly.
+            LibretroCore("genesis", "blastem", "BlastEm", "BlastEm Team",
+                variables = mapOf("blastem_system_type" to "gen"), version = "1.0.1-pre 1935a96"),
+            LibretroCore("genesis", "gearsystem", "Gearsystem", "Ignacio Sanchez", extensions = setOf("sms", "gg", "sg"), version = "3.9.25-11-gf61994f"),
+            LibretroCore("ps1", "pcsx_rearmed", "PCSX-ReARMed", "PCSX-ReARMed Team", version = "r26 7b0e8f8f"),
+            LibretroCore("psp", "ppsspp", "PPSSPP", "PPSSPP Team", version = "rev 1cd06ff"),
+            LibretroCore("neogeo", "geolith", "Geolith", "Geolith Team", version = "Buildbot prebuilt, revision unverified")
         )
 
         /** An extension-specific core wins; otherwise the console's general core runs the ROM. */

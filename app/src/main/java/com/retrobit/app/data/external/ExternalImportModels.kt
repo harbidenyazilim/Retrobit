@@ -3,13 +3,41 @@ package com.retrobit.app.data.external
 import kotlinx.serialization.Serializable
 import java.net.URI
 
+// A run of encoded ampersands can prefix another entity, as in &amp;amp;quot;.
+private val htmlEntity = Regex("&(?:amp;)*+(?:(apos|#39|#x27|quot|lt|gt);)?", RegexOption.IGNORE_CASE)
+
+internal fun decodeHtmlEntities(raw: String): String {
+    if ('&' !in raw) return raw
+    return htmlEntity.replace(raw) { entity ->
+        when (entity.groupValues[1].lowercase()) {
+            "apos", "#39", "#x27" -> "'"
+            "quot" -> "\""
+            "lt" -> "<"
+            "gt" -> ">"
+            else -> "&"
+        }
+    }
+}
+
+@Serializable
+data class CloudRomPayload(
+    val item: RbPackItem,
+    val catalogUrl: String? = null,
+    val bios: List<RbPackItem> = emptyList()
+)
+
 sealed interface ExternalImportRequest {
-    data class Rom(val item: RbPackItem) : ExternalImportRequest
+    data class Rom(
+        val item: RbPackItem,
+        val catalogUrl: String? = null,
+        val catalogBios: List<RbPackItem> = emptyList()
+    ) : ExternalImportRequest
     data class Bios(val item: RbPackItem) : ExternalImportRequest
     data class Pack(
         val name: String,
         val manifestUrl: String? = null,
-        val manifest: RbPackManifest? = null
+        val manifest: RbPackManifest? = null,
+        val catalogUrl: String? = null
     ) : ExternalImportRequest
     data class CatalogFeed(val source: CustomCatalogSource) : ExternalImportRequest
 }
@@ -39,7 +67,10 @@ data class RbPackItem(
     val url: String,
     val parts: List<RbPackPart> = emptyList(),
     val set: String? = null,
-    val boxart: String? = null
+    val boxart: String? = null,
+    val genre: String? = null,
+    val year: Int? = null,
+    val region: String? = null
 ) {
     val files: List<RbPackPart> get() =
         if (parts.any { it.filename.equals(filename, ignoreCase = true) }) parts
@@ -86,8 +117,11 @@ data class OpenCatalogItem(
     val set: String? = null
 ) {
     fun toPackItem() = RbPackItem(
-        "rom", console, platform, title, filename, size, url, parts, set,
-        boxart = boxart?.takeIf(String::isNotBlank) ?: snap
+        "rom", console, platform, decodeHtmlEntities(title), filename, size, url, parts, set,
+        boxart = boxart?.takeIf(String::isNotBlank) ?: snap,
+        genre = genre,
+        year = year,
+        region = region
     )
 }
 
@@ -109,6 +143,14 @@ data class OpenCatalogBios(
 data class CustomCatalogSource(val url: String, val name: String? = null) {
     val displayName: String get() = name ?: URI(url).host
 }
+
+enum class CatalogShelfSyncMode { NONE, VERIFIED_ONLY, ALL_ARCHIVE }
+
+data class CatalogShelfSyncProgress(
+    val addedSoFar: Int,
+    val fetchedSoFar: Int,
+    val total: Int
+)
 
 data class ExternalImportProgress(
     val completedItems: Int,
