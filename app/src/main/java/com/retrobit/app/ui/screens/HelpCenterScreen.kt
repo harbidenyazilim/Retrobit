@@ -51,6 +51,8 @@ import com.retrobit.app.ui.components.retroOnSurface
 import com.retrobit.app.ui.components.tvFocus
 import com.retrobit.app.ui.theme.TechFont
 
+private val RequiredBiosFiles = setOf("neogeo.zip", "aes.zip", "neocd.zip", "neocdz.zip")
+
 /**
  * 100% offline native Compose Help Center inspired by Retrocean's bundled guide docs.
  * Adapts to every Retrobit theme and keeps every card D-pad focusable/scrollable on Android TV.
@@ -70,13 +72,20 @@ fun HelpCenterScreen(
 
     val topics = listOf(
         stringResource(R.string.help_topic_start),
+        stringResource(R.string.help_topic_troubleshoot),
         stringResource(R.string.help_topic_cores),
         stringResource(R.string.help_topic_controls),
         stringResource(R.string.help_topic_phonepad),
         stringResource(R.string.help_topic_saves),
-        stringResource(R.string.help_topic_troubleshoot),
+        stringResource(R.string.help_topic_troubleshoot_2),
         stringResource(R.string.help_topic_licenses)
     )
+
+    /** Only the BIOS files Settings actually asks the user to place, never optional ones. */
+    val guideBios = remember(checklist) {
+        checklist.filter { it.consoleId == "ps1" || it.fileName.lowercase() in RequiredBiosFiles }
+    }
+    val missingBios = remember(guideBios) { guideBios.filterNot { it.installed } }
 
     val licenseSummary = remember(context) {
         val emulators = runCatching {
@@ -151,18 +160,45 @@ fun HelpCenterScreen(
                 }
                 1 -> {
                     item {
-                        val coreLines = CoreManager.CORES.joinToString("\n") { core ->
-                            val status = if (core.consoleId in installedConsoles) "✓" else "—"
-                            "$status ${core.displayName} (${core.consoleId.uppercase()}) — ${core.author}"
-                        }
+                        val missingLines = missingBios.joinToString("\n") { "• ${it.fileName}" }
                         HelpCard(
-                            title = stringResource(R.string.help_cores_title),
-                            body = coreLines,
+                            title = stringResource(R.string.help_faq_black_title),
+                            body = stringResource(R.string.help_faq_black_body) +
+                                if (missingLines.isBlank()) "" else "\n\n" + missingLines,
                             padUse = padUse
                         )
                     }
                     item {
-                        val biosLines = checklist.joinToString("\n") { bios ->
+                        HelpCard(
+                            title = stringResource(R.string.help_faq_covers_title),
+                            body = stringResource(R.string.help_faq_covers_body),
+                            padUse = padUse
+                        )
+                    }
+                    item {
+                        HelpCard(
+                            title = stringResource(R.string.help_faq_tv_title),
+                            body = stringResource(R.string.help_faq_tv_body),
+                            padUse = padUse
+                        )
+                    }
+                }
+                2 -> {
+                    item {
+                        val runtime = stringResource(R.string.help_cores_runtime, CoreManager.RUNTIME_VERSION)
+                        val coreLines = CoreManager.CORES.joinToString("\n") { core ->
+                            val status = if (core.consoleId in installedConsoles) "✓" else "—"
+                            val version = if (core.version.isBlank()) "" else " ${core.version}"
+                            "$status ${core.displayName}$version (${core.consoleId.uppercase()}) — ${core.author}"
+                        }
+                        HelpCard(
+                            title = stringResource(R.string.help_cores_title),
+                            body = "$runtime\n\n$coreLines",
+                            padUse = padUse
+                        )
+                    }
+                    item {
+                        val biosLines = guideBios.joinToString("\n") { bios ->
                             "${if (bios.installed) "✓" else "•"} ${bios.fileName}"
                         }
                         HelpCard(
@@ -172,7 +208,7 @@ fun HelpCenterScreen(
                         )
                     }
                 }
-                2 -> {
+                3 -> {
                     item {
                         HelpCard(
                             title = stringResource(R.string.help_controls_shortcuts_title),
@@ -199,7 +235,7 @@ fun HelpCenterScreen(
                         )
                     }
                 }
-                3 -> {
+                4 -> {
                     item {
                         HelpCard(
                             title = stringResource(R.string.help_phonepad_wifi_title),
@@ -215,7 +251,7 @@ fun HelpCenterScreen(
                         )
                     }
                 }
-                4 -> {
+                5 -> {
                     item {
                         HelpCard(
                             title = stringResource(R.string.help_saves_title),
@@ -231,25 +267,43 @@ fun HelpCenterScreen(
                         )
                     }
                 }
-                5 -> {
+                6 -> {
                     item {
                         HelpCard(
-                            title = stringResource(R.string.help_faq_black_title),
-                            body = stringResource(R.string.help_faq_black_body),
+                            title = stringResource(R.string.help_faq_audio_title),
+                            body = stringResource(R.string.help_faq_audio_body),
                             padUse = padUse
                         )
                     }
                     item {
                         HelpCard(
-                            title = stringResource(R.string.help_faq_covers_title),
-                            body = stringResource(R.string.help_faq_covers_body),
+                            title = stringResource(R.string.help_faq_controller_title),
+                            body = stringResource(R.string.help_faq_controller_body),
+                            padUse = padUse,
+                            actionLabel = stringResource(R.string.gamepad_test),
+                            onAction = {
+                                context.startActivity(Intent(context, GamepadTestActivity::class.java))
+                            }
+                        )
+                    }
+                    item {
+                        HelpCard(
+                            title = stringResource(R.string.help_faq_phonepad_title),
+                            body = stringResource(R.string.help_faq_phonepad_body),
                             padUse = padUse
                         )
                     }
                     item {
                         HelpCard(
-                            title = stringResource(R.string.help_faq_tv_title),
-                            body = stringResource(R.string.help_faq_tv_body),
+                            title = stringResource(R.string.help_faq_storage_title),
+                            body = stringResource(R.string.help_faq_storage_body),
+                            padUse = padUse
+                        )
+                    }
+                    item {
+                        HelpCard(
+                            title = stringResource(R.string.help_faq_catalog_title),
+                            body = stringResource(R.string.help_faq_catalog_body),
                             padUse = padUse
                         )
                     }

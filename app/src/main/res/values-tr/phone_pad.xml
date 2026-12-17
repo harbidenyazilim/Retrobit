@@ -77,4 +77,5 @@
     <string name="pad_float_on">Hareketli yön: Açık</string>
     <string name="pad_float_off">Hareketli yön: Kapalı</string>
     <string name="pad_back_again">Çıkmak için tekrar geri bas</string>
+    <string name="pad_disconnect">Bağlantıyı kes</string>
 </resources>

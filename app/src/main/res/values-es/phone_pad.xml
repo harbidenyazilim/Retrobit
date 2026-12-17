@@ -78,4 +78,5 @@
     <string name="pad_float_on">Cruceta flotante: Activada</string>
     <string name="pad_float_off">Cruceta flotante: Desactivada</string>
     <string name="pad_back_again">Pulsa atrás otra vez para salir</string>
+    <string name="pad_disconnect">Desconectar</string>
 </resources>

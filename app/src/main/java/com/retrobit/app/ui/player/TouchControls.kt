@@ -25,6 +25,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -83,6 +91,7 @@ import com.retrobit.app.data.TouchScreenBounds
 import com.retrobit.app.data.touchScreenBounds
 import com.swordfish.libretrodroid.GLRetroView
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.atan2
 
 /** A face button placed at a fraction of its cluster; [axis] buttons drive the right stick. */
@@ -273,6 +282,18 @@ private fun touchTuningFor(setting: String) = when (setting) {
 
 private fun contrastOn(color: Color) = if (color.luminance() > 0.5f) Color(0xFF111111) else Color.White
 
+internal fun readableTouchGlyph(glyph: Color, fill: Color): Color =
+    if (abs(glyph.luminance() - fill.luminance()) < 0.25f) contrastOn(fill) else glyph
+
+internal fun touchUtilityIcon(id: String): ImageVector? = when (id) {
+    TouchElementIds.MENU -> Icons.Rounded.Menu
+    "hide_touch" -> Icons.Rounded.VisibilityOff
+    TouchElementIds.EXIT -> Icons.Rounded.Close
+    TouchElementIds.QUICK_SAVE -> Icons.Rounded.Save
+    TouchElementIds.QUICK_LOAD -> Icons.Rounded.Restore
+    else -> null
+}
+
 private val SELECT = TouchKeySpec("SELECT", KeyEvent.KEYCODE_BUTTON_SELECT)
 private val START = TouchKeySpec("START", KeyEvent.KEYCODE_BUTTON_START)
 private val L1 = TouchKeySpec("L", KeyEvent.KEYCODE_BUTTON_L1)
@@ -377,8 +398,8 @@ private fun touchLayoutFor(consoleId: String, romName: String, profile: String =
         // Mupen64Plus reads the right stick as the C buttons.
         "n64" -> TouchLayout(
             listOf(
-                TouchButton("A", 0.36f, 0.76f, 58.dp, Blue, KeyEvent.KEYCODE_BUTTON_B),
-                TouchButton("B", 0.12f, 0.5f, 48.dp, Green, KeyEvent.KEYCODE_BUTTON_Y),
+                TouchButton("A", 0.40f, 0.82f, 56.dp, Blue, KeyEvent.KEYCODE_BUTTON_B),
+                TouchButton("B", 0.13f, 0.45f, 48.dp, Green, KeyEvent.KEYCODE_BUTTON_Y),
                 TouchButton("C▲", 0.74f, 0.14f, 36.dp, Yellow, axis = Offset(0f, -1f)),
                 TouchButton("C◀", 0.58f, 0.4f, 36.dp, Yellow, axis = Offset(-1f, 0f)),
                 TouchButton("C▶", 0.9f, 0.4f, 36.dp, Yellow, axis = Offset(1f, 0f)),
@@ -564,7 +585,8 @@ fun TouchControlsOverlay(
     remoteEdit: TouchPadEdit? = null,
     remoteInputEnabled: Boolean = true,
     remoteFloatingDpad: Boolean = true,
-    localFloatingDpad: Boolean = false
+    localFloatingDpad: Boolean = false,
+    ps1Digital: Boolean = true
 ) {
     val tuning = remember(sensitivitySetting) { touchTuningFor(sensitivitySetting) }
     val host = LocalView.current
@@ -603,14 +625,15 @@ fun TouchControlsOverlay(
         player?.touchPointerDispatch(true)
         onDispose { player?.touchPointerDispatch(false) }
     }
+    val playerLayout = custom.forPlayer(consoleId, ps1Digital)
     ControlDeck(consoleId, romName, preset, sizeSetting, opacitySetting, themeSetting, portrait,
-        custom, modifier, null, view, tuning, press, release, onKey, onMotion, onMenu, onExit,
+        playerLayout, modifier, null, view, tuning, press, release, onKey, onMotion, onMenu, onExit,
         onQuickSave, onQuickLoad, onHideTouch, localFloatingDpad, speed, onCycleSpeed)
 }
 
 @Composable
 private fun HoldTouchButton(
-    symbol: String, description: String, theme: TouchTheme,
+    icon: ImageVector, description: String, theme: TouchTheme,
     onStart: () -> Unit, onEnd: () -> Unit, portrait: Boolean,
     width: Dp, height: Dp, modifier: Modifier = Modifier, depth: Boolean = false
 ) {
@@ -637,13 +660,21 @@ private fun HoldTouchButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        PreviewKey(TouchKeySpec(symbol, 0), width, height, RoundedCornerShape(50), theme, down, depth)
+        PreviewKey(TouchKeySpec("", 0), width, height, RoundedCornerShape(50), theme, down, depth, icon = icon)
     }
+}
+
+/** The studio uses an empty profile for dual analog. Keep that convention out of the player default. */
+internal fun TouchOrientationLayout.forPlayer(consoleId: String, ps1Digital: Boolean = true): TouchOrientationLayout {
+    if (consoleId != "ps1") return this
+    val active = if (ps1Digital) TouchLayoutProfiles.DIGITAL else ""
+    return if (profile == active) this else copy(profile = active)
 }
 
 /** Parts the console pad actually draws, so the studio does not list invisible elements. */
 fun touchPadElementIds(
-    consoleId: String, romName: String, enabledButtons: Set<String> = emptySet(), profile: String = ""
+    consoleId: String, romName: String, enabledButtons: Set<String> = emptySet(),
+    profile: String = if (consoleId == "ps1") TouchLayoutProfiles.DIGITAL else ""
 ): Set<String> {
     val layout = touchLayoutFor(consoleId, romName, profile)
     return buildSet {
@@ -834,7 +865,8 @@ private fun remoteLayout(consoleId: String, romName: String, navigation: Boolean
     confirm: String = "", back: String = ""): TouchLayout {
     val base = if (navigation) navigationLayout(confirm, back) else touchLayoutFor(consoleId, romName)
     return TouchLayout(base.face.map { button ->
-        TouchButton(button.label, button.x, button.y, maxOf(52.dp, button.size), button.color,
+        val size = if (button.axis != null) button.size else maxOf(52.dp, button.size)
+        TouchButton(button.label, button.x, button.y, size, button.color,
             button.key, button.axis, button.additionalKeys, button.hint)
     }, base.faceWidth, base.faceHeight, base.left, base.right, base.center, base.analog, base.dpad)
 }
@@ -843,6 +875,53 @@ private fun remoteUnion(rects: Collection<RemotePadRect>): RemotePadRect {
     val x = rects.minOf { it.x }
     val y = rects.minOf { it.y }
     return RemotePadRect(x, y, rects.maxOf { it.x + it.width } - x, rects.maxOf { it.y + it.height } - y)
+}
+
+private const val REMOTE_FACE_HIT_SCALE = 1.06f
+private const val REMOTE_FACE_HIT_PADDING = 4f
+
+private fun remoteFaceTargets(layout: TouchLayout): Map<String, RemotePadRect> {
+    val caps = layout.face.associate { button ->
+        val d = button.size.value * REMOTE_FACE_HIT_SCALE + REMOTE_FACE_HIT_PADDING
+        TouchElementIds.face(button.label) to RemotePadRect(
+            layout.faceWidth.value * button.x - d / 2f,
+            layout.faceHeight.value * button.y - d / 2f, d, d)
+    }
+    val rects = caps.values.toList()
+    // Keep the existing thumb arc while fitting the hit targets of tight diamonds and rows.
+    val scale = rects.indices.fold(1f) { limit, index ->
+        rects.drop(index + 1).fold(limit) { pairLimit, b ->
+            val a = rects[index]
+            val distance = maxOf(abs(a.cx - b.cx), abs(a.cy - b.cy))
+            minOf(pairLimit, (distance - 2f) / ((a.width + b.width) / 2f))
+        }
+    }
+    return caps.mapValues { (_, rect) ->
+        val d = rect.width * scale
+        RemotePadRect(rect.cx - d / 2f, rect.cy - d / 2f, d, d)
+    }
+}
+
+private fun remoteGroupScales(
+    groups: Map<String, RemotePadRect>, width: Float, height: Float, requested: Float
+): Map<String, Float> {
+    if (requested <= 1f) return groups.mapValues { requested }
+    val scales = groups.mapValues { (_, rect) ->
+        minOf(requested, 2f * minOf(rect.cx, width - rect.cx) / rect.width,
+            2f * minOf(rect.cy, height - rect.cy) / rect.height).coerceAtLeast(1f)
+    }.toMutableMap()
+    val entries = groups.entries.toList()
+    entries.forEachIndexed { index, (id, a) ->
+        entries.drop(index + 1).forEach { (otherId, b) ->
+            // Use whichever axis leaves more room. Preserve part of the stock gutter for rounding.
+            val x = (abs(a.cx - b.cx) - 2f) / ((a.width + b.width) / 2f)
+            val y = (abs(a.cy - b.cy) - 2f) / ((a.height + b.height) / 2f)
+            val limit = maxOf(1f, x, y)
+            scales[id] = minOf(scales.getValue(id), limit)
+            scales[otherId] = minOf(scales.getValue(otherId), limit)
+        }
+    }
+    return scales
 }
 
 internal fun remotePadBounds(
@@ -872,70 +951,61 @@ private fun remotePadBounds(
     layout: TouchLayout, consoleId: String, navigation: Boolean, width: Float, height: Float,
     custom: TouchOrientationLayout
 ): Map<String, RemotePadRect> {
-    val hit = 1.06f
-    val left = layout.face.minOf { layout.faceWidth.value * it.x - it.size.value * hit / 2f - 2f }
-    val right = layout.face.maxOf { layout.faceWidth.value * it.x + it.size.value * hit / 2f + 2f }
-    val top = layout.face.minOf { layout.faceHeight.value * it.y - it.size.value * hit / 2f - 2f }
-    val bottom = layout.face.maxOf { layout.faceHeight.value * it.y + it.size.value * hit / 2f + 2f }
-    val g = remotePadGeometry(width, height, right - left, bottom - top, layout.analog,
+    val faceTargets = remoteFaceTargets(layout)
+    val faceBounds = remoteUnion(faceTargets.values)
+    val g = remotePadGeometry(width, height, faceBounds.width, faceBounds.height, layout.analog,
         !navigation && consoleId == "ps1" && layout.analog, consoleId == "n64",
         layout.left.size, layout.right.size, layout.center.size, utilities = !navigation, dpad = layout.dpad)
     val prefs = custom.forPhonePad()
-    var faceScale = prefs.buttonScale
-    var rightStickScale = prefs.buttonScale
-    if (g.rightStick != null && prefs.buttonScale > 1f) {
-        val stick = g.rightStick
-        val portrait = width < height
-        val viewport = if (portrait) height else width
-        val first = if (portrait) g.face else stick
-        val second = if (portrait) stick else g.face
-        val firstCenter = if (portrait) first.cy else first.cx
-        val secondCenter = if (portrait) second.cy else second.cx
-        val firstSize = if (portrait) first.height else first.width
-        val secondSize = if (portrait) second.height else second.width
-        val midpoint = (firstCenter + firstSize / 2f + secondCenter - secondSize / 2f) / 2f
-        // Keep half the stock gap on each side of the split, even when viewport clamping shifts a target.
-        val firstEdge = (firstCenter + firstSize / 2f + midpoint) / 2f
-        val secondEdge = (secondCenter - secondSize / 2f + midpoint) / 2f
-        val firstScale = minOf(prefs.buttonScale, 2f * (firstEdge - firstCenter) / firstSize, firstEdge / firstSize)
-        val secondScale = minOf(prefs.buttonScale, 2f * (secondCenter - secondEdge) / secondSize,
-            (viewport - secondEdge) / secondSize)
-        faceScale = if (portrait) firstScale else secondScale
-        rightStickScale = if (portrait) secondScale else firstScale
-    }
-    val result = mutableMapOf<String, RemotePadRect>()
-    fun single(id: String, rect: RemotePadRect, scale: Float = prefs.buttonScale) {
-        result[id] = remotePadPlacement(rect, prefs.pref(id), width, height, scale)
-    }
-    g.direction?.let { single(TouchElementIds.DPAD, it) }
-    g.stick?.let { single(TouchElementIds.STICK, it) }
-    g.rightStick?.let { single(TouchElementIds.RIGHT_STICK, it, rightStickScale) }
-    g.menu?.let { single(TouchElementIds.MENU, it) }
-    fun group(id: String, children: Map<String, RemotePadRect>, scale: Float = prefs.buttonScale) {
-        if (children.isEmpty()) return
-        val original = remoteUnion(children.values)
-        val moved = remotePadPlacement(original, prefs.pref(id), width, height, scale)
-        val sx = moved.width / original.width
-        val sy = moved.height / original.height
-        children.forEach { (child, rect) ->
-            val transformed = RemotePadRect(moved.x + (rect.x - original.x) * sx,
-                moved.y + (rect.y - original.y) * sy, rect.width * sx, rect.height * sy)
-            result[child] = remotePadPlacement(transformed, prefs.pref(child), width, height)
+    val singles = listOfNotNull(
+        g.direction?.let { TouchElementIds.DPAD to it },
+        g.stick?.let { TouchElementIds.STICK to it },
+        g.rightStick?.let { TouchElementIds.RIGHT_STICK to it },
+        g.menu?.let { TouchElementIds.MENU to it }
+    ).toMap()
+    fun keyTargets(specs: List<TouchKeySpec>, rects: List<RemotePadRect>) =
+        specs.zip(rects).associate { (spec, rect) -> TouchElementIds.key(spec.label) to rect }
+    val groups = mapOf(
+        TouchElementIds.FACE to faceTargets.mapValues { (_, rect) ->
+            RemotePadRect(g.face.x + (rect.x - faceBounds.x) * g.faceScale,
+                g.face.y + (rect.y - faceBounds.y) * g.faceScale,
+                rect.width * g.faceScale, rect.height * g.faceScale)
+        },
+        TouchElementIds.LEFT to keyTargets(layout.left, g.leftKeys),
+        TouchElementIds.RIGHT to keyTargets(layout.right, g.rightKeys),
+        TouchElementIds.CENTER to keyTargets(layout.center, g.centerKeys)
+    ).filterValues { it.isNotEmpty() }
+    val groupBounds = groups.mapValues { (_, children) -> remoteUnion(children.values) }
+    val placed = buildMap {
+        singles.forEach { (id, rect) ->
+            put(id, mapOf(id to remotePadPlacement(rect, prefs.pref(id), width, height)))
         }
-        result[id] = remoteUnion(children.keys.map { result.getValue(it) })
+        groups.forEach { (id, children) ->
+            val original = groupBounds.getValue(id)
+            val moved = remotePadPlacement(original, prefs.pref(id), width, height)
+            val scale = moved.width / original.width
+            put(id, children.mapValues { (child, rect) ->
+                val transformed = RemotePadRect(moved.x + (rect.x - original.x) * scale,
+                    moved.y + (rect.y - original.y) * scale, rect.width * scale, rect.height * scale)
+                remotePadPlacement(transformed, prefs.pref(child), width, height)
+            })
+        }
     }
-    group(TouchElementIds.FACE, layout.face.associate { button ->
-        val d = button.size.value * hit * g.faceScale + 4f * g.faceScale
-        TouchElementIds.face(button.label) to RemotePadRect(
-            g.face.x + (layout.faceWidth.value * button.x - left) * g.faceScale - d / 2f,
-            g.face.y + (layout.faceHeight.value * button.y - top) * g.faceScale - d / 2f, d, d)
-    }, faceScale)
-    fun keys(id: String, specs: List<TouchKeySpec>, rects: List<RemotePadRect>) =
-        group(id, specs.zip(rects).associate { (spec, rect) -> TouchElementIds.key(spec.label) to rect })
-    keys(TouchElementIds.LEFT, layout.left, g.leftKeys)
-    keys(TouchElementIds.RIGHT, layout.right, g.rightKeys)
-    keys(TouchElementIds.CENTER, layout.center, g.centerKeys)
-    return result
+    val placedBounds = placed.mapValues { (_, children) -> remoteUnion(children.values) }
+    val stockScales = remoteGroupScales(singles + groupBounds, width, height, prefs.buttonScale)
+    val editedScales = remoteGroupScales(placedBounds, width, height, prefs.buttonScale)
+    return buildMap {
+        placed.forEach { (id, children) ->
+            val bounds = placedBounds.getValue(id)
+            val scale = minOf(stockScales.getValue(id), editedScales.getValue(id))
+            val scaled = if (scale == 1f) children else children.mapValues { (_, rect) ->
+                RemotePadRect(bounds.cx + (rect.x - bounds.cx) * scale, bounds.cy + (rect.y - bounds.cy) * scale,
+                    rect.width * scale, rect.height * scale)
+            }
+            putAll(scaled)
+            if (id in groups) put(id, remoteUnion(scaled.values))
+        }
+    }
 }
 
 @Composable
@@ -988,7 +1058,9 @@ private fun RemoteControlDeck(
                 }
             }
             if (maxWidth >= 200.dp && maxHeight >= (if (edit != null) 100.dp else 150.dp)) {
-                val bounds = remotePadBounds(layout, consoleId, navigation, maxWidth.value, maxHeight.value, custom)
+                val bounds = remember(layout, consoleId, navigation, maxWidth, maxHeight, custom) {
+                    remotePadBounds(layout, consoleId, navigation, maxWidth.value, maxHeight.value, custom)
+                }
                 Box(Modifier.fillMaxSize().drawBehind {
                     drawRemoteBackdrop(consoleId, romName, navigation || themeSetting == SettingsData.TOUCH_THEME_MINIMAL)
                 })
@@ -1023,7 +1095,8 @@ private fun RemoteControlDeck(
                 val caps = layout.face.map { button ->
                     val rect = bounds.getValue(TouchElementIds.face(button.label))
                     FaceCap(button, rect.cx.dp, rect.cy.dp,
-                        (minOf(rect.width, rect.height) / (1.06f + 4f / button.size.value)).dp, 1f)
+                        (minOf(rect.width, rect.height) /
+                            (REMOTE_FACE_HIT_SCALE + REMOTE_FACE_HIT_PADDING / button.size.value)).dp, 1f)
                 }
                 TouchFace(caps, face.x.dp, face.y.dp, theme, tuning, inputView, buzz, release,
                     { action, code -> key("face", action, code) }, onMotion,
@@ -1055,19 +1128,19 @@ private fun RemoteControlDeck(
                     bounds[selectedGroup]?.let { rect -> Box(position(selectedGroup).size(rect.width.dp, rect.height.dp)) }
                 }
                 @Composable
-                fun utility(id: String, symbol: String, description: String) {
+                fun utility(id: String, icon: ImageVector, description: String) {
                     bounds[id]?.let { rect ->
                         val pos = position(id)
                         if (inputView == null) Box(pos.semantics { contentDescription = description }) {
-                            PreviewKey(TouchKeySpec(symbol, 0), rect.width.dp, rect.height.dp,
-                                RoundedCornerShape(50), theme, depth = true)
-                        } else HoldTouchButton(symbol, description, theme,
+                            PreviewKey(TouchKeySpec("", 0), rect.width.dp, rect.height.dp,
+                                RoundedCornerShape(50), theme, depth = true, icon = icon)
+                        } else HoldTouchButton(icon, description, theme,
                             onStart = { keys(id, remoteUtilityKeys(id)); buzz() },
                             onEnd = { keys(id, emptySet()); release() }, portrait = false,
                             width = rect.width.dp, height = rect.height.dp, modifier = pos, depth = true)
                     }
                 }
-                utility(TouchElementIds.MENU, "≡", stringResource(R.string.pad_hold_menu))
+                utility(TouchElementIds.MENU, Icons.Rounded.Menu, stringResource(R.string.pad_hold_menu))
             }
         }
     }
@@ -1109,9 +1182,7 @@ private fun ControlDeck(
     speed: Int = 1,
     onCycleSpeed: (() -> Unit)? = null
 ) {
-    val effectiveProfile = custom.profile.ifBlank {
-        if (preset in setOf(SettingsData.TOUCH_PRESET_RADIAL, SettingsData.TOUCH_PRESET_ARCADE4, SettingsData.TOUCH_PRESET_ARCADE6)) preset else ""
-    }
+    val effectiveProfile = effectiveTouchProfile(custom, preset)
     val layout = remember(consoleId, romName, effectiveProfile) { touchLayoutFor(consoleId, romName, effectiveProfile) }
     val rawTheme = remember(consoleId, romName, themeSetting) { touchThemeFor(consoleId, romName, themeSetting) }
     val scheme = MaterialTheme.colorScheme
@@ -1122,15 +1193,14 @@ private fun ControlDeck(
                 dpad = scheme.surfaceContainerHigh,
                 key = scheme.surfaceContainerHigh,
                 edge = scheme.primary.copy(alpha = 0.78f),
+                faceFill = scheme.surfaceContainerHigh,
                 glyph = scheme.onSurface,
                 fillAlpha = 0.68f
             )
         } else rawTheme
     }
     val railInset = if (portrait) 0f else touchLandscapeInset(consoleId, romName, themeSetting)
-    val rails = railInset > 0f
-    val shell = rawTheme !== MinimalTheme && (portrait || rails)
-    val directionTheme = if (!portrait && !rails) theme else theme
+    val shell = rawTheme !== MinimalTheme && (portrait || railInset > 0f)
     BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
         val w = maxWidth
         val h = maxHeight
@@ -1139,19 +1209,12 @@ private fun ControlDeck(
         val top = h - deckH
         val screen = touchScreenBounds(w.value, h.value, portrait, custom,
             touchScreenAspect(consoleId, romName), railInset)
-        val shortLandscape = !portrait && h < 430.dp
-        val mirror = preset == SettingsData.TOUCH_PRESET_MIRROR
-        val inset = if (preset == SettingsData.TOUCH_PRESET_INSET) { if (rails) 0.012f else 0.065f } else 0f
-        // Ergonomic thumb reach: slightly wider edge spacing in portrait and lower-mid arc in landscape.
-        val left = if (portrait) 0.24f else if (rails) railInset / 2f else 0.135f
-        fun anchor(x: Float) = w * (if (mirror) 1f - x else x)
-        val lx = anchor(left + inset)
-        val rx = anchor((if (portrait) 0.76f else 1f - left) - inset)
-        val viewportScale = (if (portrait) w else h) / 400.dp
-        val desired = touchScaleFor(sizeSetting) * custom.buttonScale * viewportScale
-        val scale = minOf(desired, w * (if (rails) railInset * 0.94f else 0.46f) / layout.faceWidth,
-            deckH * (if (rails && consoleId == "ps1") 0.28f else if (portrait && consoleId == "ps1") 0.36f
-                else if (layout.analog && shortLandscape) 0.36f else if (layout.analog) 0.43f else 0.57f) / layout.faceHeight).coerceAtLeast(0.15f)
+
+        val plan = remember(layout, w, h, consoleId, preset, sizeSetting, portrait, railInset, shell,
+            custom, tuning, onHideTouch != null, onCycleSpeed != null) {
+            controlDeckPlan(layout, consoleId, w, h, portrait, railInset, shell, preset, sizeSetting, custom,
+                tuning.keyPad, onHideTouch != null, onCycleSpeed != null)
+        }
         val alpha = touchAlphaFor(opacitySetting) * custom.opacity
         val keyShape = RoundedCornerShape(50)
         Box(Modifier.fillMaxSize().drawBehind {
@@ -1159,240 +1222,249 @@ private fun ControlDeck(
         })
         if (view == null) ScreenPlaceholder(consoleId, romName, screen,
             custom.pref(TouchElementIds.SCREEN).alpha, edit)
-        @Composable
-        fun Controls(collect: MutableList<SkinBox>?, fitted: Map<String, SkinBox>) {
-            // Keep control centres inside the viewport even after rotation or loading a tablet's layout.
-            @Composable
-            fun place(id: String, cx: Dp, cy: Dp, width: Dp, height: Dp, group: String = id): Modifier {
-                val pref = custom.pref(id)
-                val halfW = minOf(w / 2, width * pref.scale / 2)
-                val halfH = minOf(h / 2, height * pref.scale / 2)
-                val x = (cx + pref.dx.dp).coerceIn(halfW, w - halfW)
-                val y = (cy + pref.dy.dp).coerceIn(halfH, h - halfH)
-                if (collect != null) {
-                    collect += SkinBox(id, (cx + pref.dx.dp).value, (cy + pref.dy.dp).value,
-                        width.value * pref.scale, height.value * pref.scale, group)
-                    return Modifier
-                }
-                val box = fitted[id]
-                val actualScale = box?.let { it.w / width.value } ?: pref.scale
-                return Modifier.offset((box?.cx?.dp ?: x) - width / 2, (box?.cy?.dp ?: y) - height / 2)
-                    .graphicsLayer { scaleX = actualScale; scaleY = actualScale; this.alpha = alpha * pref.alpha }
-                    .editableElement(id, edit)
-            }
-            val dualLeftControls = layout.dpad && layout.analog
-            val footerRow = if (portrait && !dualLeftControls) 0.84f else if (rails) 0.93f else 0.91f
-            val mainY = top + deckH * (if (portrait) 0.48f else if (rails) 0.58f else 0.66f)
-            val dirSize = minOf((if (shell) 164.dp else 146.dp) * scale,
-                w * (if (rails) railInset * 0.84f else 0.34f),
-                deckH * (if (dualLeftControls && rails) 0.25f else if (dualLeftControls && shortLandscape) 0.27f else if (dualLeftControls) 0.31f else 0.49f))
-            val stickSize = if (!layout.dpad && layout.analog) {
-                minOf(dirSize, 152.dp * scale, deckH * (if (portrait) 0.42f else 0.46f))
-            } else {
-                minOf(dirSize, 112.dp * scale, deckH * (if (portrait) 0.24f else 0.30f))
-            }
-            // N64 prioritizes the analog stick. Sony pads put the directional cross above the thumbstick.
-            val stickAbove = consoleId == "n64"
-            val upperRow = if (rails) 0.40f else if (shortLandscape) 0.46f else 0.37f
-            val lowerRow = if (rails) 0.75f else if (shortLandscape) 0.81f else 0.72f
-            val dirY = if (!dualLeftControls) mainY else top + deckH * (if (stickAbove) lowerRow else upperRow)
-            if (layout.dpad) {
-                val dirBounds = dirSize + EDGE_REACH
-                val dpad = place(TouchElementIds.DPAD, lx - EDGE_REACH / 2, dirY + EDGE_REACH / 2, dirBounds, dirBounds)
-                if (collect == null && view == null) DpadVisual(dirSize, directionTheme, dpad)
-                else if (collect == null && view != null) TouchDpad(view, dirSize, directionTheme, tuning, buzz, release, onKey, dpad, floating = floatingDpad)
-            }
-            if (layout.analog) {
-                val stickY = if (!layout.dpad) mainY else top + deckH * (if (stickAbove) upperRow else lowerRow)
-                val pos = place(TouchElementIds.STICK, lx, stickY, stickSize, stickSize)
-                if (collect == null && view == null) StickVisual(stickSize, theme, pos)
-                else if (collect == null && view != null) TouchStick(
-                    view, stickSize, theme, tuning, onMotion, pos,
-                    onDigitalKey = if (!layout.dpad) onKey else null,
-                    buzz = if (!layout.dpad) buzz else ({}),
-                    buzzRelease = if (!layout.dpad) release else ({}),
-                    floating = !layout.dpad && floatingDpad
-                )
-            }
-            if (consoleId in setOf("ps1", "generic") && layout.analog) {
-                val pos = place(TouchElementIds.RIGHT_STICK, rx, top + deckH * lowerRow, stickSize, stickSize)
-                if (collect == null && view == null) StickVisual(stickSize, theme, pos)
-                else if (collect == null && view != null) TouchStick(view, stickSize, theme, tuning, onMotion, pos, GLRetroView.MOTION_SOURCE_ANALOG_RIGHT)
-            }
-            val face = custom.pref(TouchElementIds.FACE)
-            val fw = layout.faceWidth * scale * face.scale
-            val fh = layout.faceHeight * scale * face.scale
-            val faceX = (rx + face.dx.dp).coerceIn(minOf(fw / 2, w / 2), w - minOf(fw / 2, w / 2))
-            val faceBaseY = when {
-                rails -> h * when (consoleId) {
-                    "ps1", "psp" -> 0.48f
-                    "n64" -> 0.51f
-                    else -> 0.53f
-                }
-                consoleId == "ps1" -> top + deckH * (if (shortLandscape) upperRow else 0.40f)
-                else -> mainY
-            }
-            val faceY = (faceBaseY + face.dy.dp).coerceIn(minOf(fh / 2, h / 2), h - minOf(fh / 2, h / 2))
-            val caps = layout.face.map { button ->
-                val pref = custom.pref(TouchElementIds.face(button.label))
-                val diameter = minOf(button.size * scale * face.scale * pref.scale, w, h)
-                val radius = diameter / 2
-                val id = TouchElementIds.face(button.label)
-                val x = faceX + fw * (button.x - 0.5f) + pref.dx.dp
-                val y = faceY + fh * (button.y - 0.5f) + pref.dy.dp
-                collect?.add(SkinBox(id, x.value, y.value, diameter.value, diameter.value, TouchElementIds.FACE))
-                val box = fitted[id]
-                FaceCap(button, box?.cx?.dp ?: x.coerceIn(radius, w - radius),
-                    box?.cy?.dp ?: y.coerceIn(radius, h - radius), box?.w?.dp ?: diameter, pref.alpha)
-            }
-            if (collect == null) {
-                val x0 = (caps.minOf { it.x - it.d / 2 } - EDGE_REACH).coerceAtLeast(0.dp)
-                val y0 = (caps.minOf { it.y - it.d / 2 } - EDGE_REACH).coerceAtLeast(0.dp)
-                val x1 = (caps.maxOf { it.x + it.d / 2 } + EDGE_REACH).coerceAtMost(w)
-                val visibleBottom = caps.maxOf { it.y + it.d / 2 }
-                val stockRightControls = custom.elements.keys.none {
-                    it == TouchElementIds.FACE || it == TouchElementIds.RIGHT_STICK || it.startsWith("face.")
-                }
-                val faceReachBottom = if (consoleId == "ps1" && portrait && layout.analog && stockRightControls) {
-                    val halfStick = stickSize / 2
-                    val stickTop = (top + deckH * lowerRow).coerceIn(halfStick, h - halfStick) - halfStick
-                    // The face layer must not steal a touch from the top of the stock right stick.
-                    minOf(visibleBottom + EDGE_REACH, maxOf(visibleBottom, stickTop))
-                } else visibleBottom + EDGE_REACH
-                val y1 = faceReachBottom.coerceAtMost(h)
-                val faceModifier = Modifier.offset(x0, y0).size(x1 - x0, y1 - y0)
-                    .graphicsLayer { this.alpha = alpha * face.alpha }.editableElement(TouchElementIds.FACE, edit)
-                TouchFace(caps, x0, y0, theme, tuning, view, buzz, release, onKey, onMotion, faceModifier, edit)
-            }
 
-            val shoulderY = if (portrait) top + deckH * 0.09f else if (rails) h * 0.085f else 34.dp
-            val keyH = 26.dp * scale
-            @Composable
-            fun Keys(id: String, keys: List<TouchKeySpec>, cx: Dp, cy: Dp, keyWidth: Dp) {
-                if (keys.isEmpty()) return
-                val pad = tuning.keyPad
-                val group = custom.pref(id)
-                val kw = keyWidth * group.scale
-                val kh = keyH * group.scale
-                val stride = kw + pad * 2
-                keys.forEachIndexed { index, key ->
-                    val keyId = TouchElementIds.key(key.label)
-                    val x = cx + group.dx.dp + stride * (index - (keys.size - 1) / 2f)
-                    val keyModifier = place(keyId, x, cy + group.dy.dp, stride, kh + pad * 2, id)
-                        .graphicsLayer { this.alpha = group.alpha }
-                    if (collect == null) Box(keyModifier) {
-                        if (view == null) Box(Modifier.padding(pad)) { PreviewKey(key, kw, kh, keyShape, theme) }
-                        else TouchKey(key, kw, kh, keyShape, theme, tuning, view, buzz, release, onKey)
-                    }
+        fun position(box: SkinBox): Modifier {
+            val groupAlpha = if (box.groupId == box.id) 1f else custom.pref(box.groupId).alpha
+            return Modifier.offset((box.cx - box.w / 2f).dp, (box.cy - box.h / 2f).dp)
+                .graphicsLayer { this.alpha = alpha * custom.pref(box.id).alpha * groupAlpha }
+        }
+
+        val face = custom.pref(TouchElementIds.FACE)
+        val caps = layout.face.map { button ->
+            val box = plan.getValue(TouchElementIds.face(button.label))
+            FaceCap(button, box.cx.dp, box.cy.dp, box.w.dp, custom.pref(box.id).alpha)
+        }
+        val x0 = (caps.minOf { it.x - it.d / 2 } - EDGE_REACH).coerceAtLeast(0.dp)
+        val y0 = (caps.minOf { it.y - it.d / 2 } - EDGE_REACH).coerceAtLeast(0.dp)
+        val x1 = (caps.maxOf { it.x + it.d / 2 } + EDGE_REACH).coerceAtMost(w)
+        val y1 = (caps.maxOf { it.y + it.d / 2 } + EDGE_REACH).coerceAtMost(h)
+        // Give the individual controls precedence over the face layer's generous swipe envelope.
+        TouchFace(caps, x0, y0, theme, tuning, view, buzz, release, onKey, onMotion,
+            Modifier.offset(x0, y0).size(x1 - x0, y1 - y0)
+                .graphicsLayer { this.alpha = alpha * face.alpha }.editableElement(TouchElementIds.FACE, edit), edit)
+
+        plan[TouchElementIds.DPAD]?.let { box ->
+            val reach = minOf(EDGE_REACH, box.w.dp * 0.35f)
+            val extent = box.w.dp - reach
+            val pos = position(box).editableElement(box.id, edit)
+            if (view == null) DpadVisual(extent, theme, pos, reach)
+            else TouchDpad(view, extent, theme, tuning, buzz, release, onKey, pos,
+                edgeReach = reach, floating = floatingDpad)
+        }
+        plan[TouchElementIds.STICK]?.let { box ->
+            val pos = position(box).editableElement(box.id, edit)
+            if (view == null) StickVisual(box.w.dp, theme, pos)
+            else TouchStick(view, box.w.dp, theme, tuning, onMotion, pos,
+                onDigitalKey = if (!layout.dpad) onKey else null,
+                buzz = if (!layout.dpad) buzz else ({}),
+                buzzRelease = if (!layout.dpad) release else ({}),
+                floating = !layout.dpad && floatingDpad)
+        }
+        plan[TouchElementIds.RIGHT_STICK]?.let { box ->
+            val pos = position(box).editableElement(box.id, edit)
+            if (view == null) StickVisual(box.w.dp, theme, pos)
+            else TouchStick(view, box.w.dp, theme, tuning, onMotion, pos, GLRetroView.MOTION_SOURCE_ANALOG_RIGHT)
+        }
+
+        @Composable
+        fun Keys(keys: List<TouchKeySpec>) {
+            keys.forEach { key ->
+                val box = plan.getValue(TouchElementIds.key(key.label))
+                val pad = minOf(tuning.keyPad, box.w.dp / 4, box.h.dp / 4)
+                val kw = box.w.dp - pad * 2
+                val kh = box.h.dp - pad * 2
+                val keyTuning = TouchTuning(tuning.hit, tuning.snap, tuning.dpadDeadZone, tuning.stickTravel,
+                    tuning.stickDeadZone, tuning.floatingStick, pad)
+                Box(position(box).editableElement(box.id, edit)) {
+                    if (view == null) Box(Modifier.padding(pad)) { PreviewKey(key, kw, kh, keyShape, theme) }
+                    else TouchKey(key, kw, kh, keyShape, theme, keyTuning, view, buzz, release, onKey)
                 }
-            }
-            val shoulderCount = maxOf(layout.left.size, layout.right.size, 1)
-            val shoulderW = minOf(68.dp * scale,
-                (w * (if (rails) railInset else 0.30f) / shoulderCount - tuning.keyPad * 2).coerceAtLeast(12.dp))
-            Keys(TouchElementIds.LEFT, layout.left, if (portrait) anchor(0.15f) else lx, shoulderY, shoulderW)
-            Keys(TouchElementIds.RIGHT, layout.right, if (portrait) anchor(0.85f) else rx, shoulderY, shoulderW)
-            val centerW = minOf(56.dp * scale,
-                (w * (if (rails) railInset else 0.42f) / layout.center.size.coerceAtLeast(1) - tuning.keyPad * 2).coerceAtLeast(12.dp))
-            Keys(TouchElementIds.CENTER, layout.center, if (rails) rx else w / 2,
-                top + deckH * footerRow, centerW)
-            val utilityW = minOf(46.dp * viewportScale, w * (if (rails) 0.078f else 0.125f))
-            val utilityH = minOf(32.dp, deckH * (if (portrait) 0.105f else 0.08f))
-            @Composable
-            fun Utility(id: String, symbol: String, description: String, x: Dp, y: Dp,
-                action: (() -> Unit)?, hold: Boolean = false, active: Boolean = false) {
-                val pos = place(id, x, y, utilityW, utilityH)
-                if (collect != null) return
-                val gesture = when {
-                    action == null || edit != null -> Modifier
-                    hold -> Modifier.pointerInput(action) {
-                        // The × exit must never fire on a stray tap: require a deliberate press-and-hold.
-                        detectTapGestures(onLongPress = { buzz(); action() })
-                    }
-                    else -> Modifier.clickable(onClick = { buzz(); action() })
-                }
-                Box(pos.semantics { contentDescription = description }.then(gesture)) {
-                    PreviewKey(TouchKeySpec(symbol, 0), utilityW, utilityH, keyShape, theme, down = active)
-                }
-            }
-            val menuX = anchor(
-                when {
-                    portrait -> 0.40f
-                    rails -> 0.055f
-                    else -> 0.43f
-                }
-            )
-            val menuY = if (portrait) top + deckH * 0.09f else if (rails) h * 0.92f else 28.dp
-            Utility(TouchElementIds.MENU, "≡", stringResource(R.string.hint_menu), menuX, menuY, onMenu)
-            if (onCycleSpeed != null) {
-                val speedX = anchor(
-                    when {
-                        portrait -> 0.60f
-                        rails -> 0.145f
-                        else -> 0.56f
-                    }
-                )
-                val speedY = if (portrait) top + deckH * 0.09f else if (rails) h * 0.92f else 28.dp
-                Utility(
-                    id = "speed_toggle",
-                    symbol = "${speed}×",
-                    description = stringResource(R.string.player_speed_row, "${speed}×"),
-                    x = speedX,
-                    y = speedY,
-                    action = onCycleSpeed,
-                    active = speed > 1
-                )
-            }
-            if (onHideTouch != null) {
-                val hideX = anchor(
-                    when {
-                        portrait -> 0.08f
-                        rails -> 0.055f
-                        else -> 0.31f
-                    }
-                )
-                val hideY = when {
-                    portrait -> 26.dp
-                    rails -> h * 0.20f
-                    else -> 28.dp
-                }
-                Utility("hide_touch", "⊘", stringResource(R.string.player_hide_controls), hideX, hideY, onHideTouch)
-            }
-            // Exit (×) is placed far outside every thumb and shoulder zone (top-right corner above
-            // the viewport in portrait, top-center-right dead zone in landscape) and requires hold.
-            Utility(
-                TouchElementIds.EXIT,
-                "×",
-                stringResource(R.string.player_exit),
-                anchor(if (portrait) 0.92f else if (rails) 0.945f else 0.69f),
-                if (portrait) 26.dp else if (rails) h * 0.92f else 28.dp,
-                hold = true,
-                action = onExit
-            )
-            if (TouchElementIds.QUICK_SAVE in custom.enabledButtons) {
-                Utility(TouchElementIds.QUICK_SAVE, "S↓", stringResource(R.string.player_save_state),
-                    anchor(if (portrait) { if (layout.analog) 0.50f else 0.48f } else if (rails) 0.145f else 0.50f),
-                    if (portrait) top + deckH * (if (layout.analog) 0.28f else 0.18f) else h * 0.20f, onQuickSave)
-            }
-            if (TouchElementIds.QUICK_LOAD in custom.enabledButtons) {
-                Utility(TouchElementIds.QUICK_LOAD, "L↑", stringResource(R.string.player_load_state),
-                    anchor(if (portrait) { if (layout.analog) 0.50f else 0.60f } else if (rails) 0.86f else 0.60f),
-                    if (portrait) top + deckH * (if (layout.analog) 0.70f else 0.18f) else h * 0.20f, onQuickLoad)
             }
         }
-        val enlarged = touchScaleFor(sizeSetting) * custom.buttonScale > 1f ||
-            custom.elements.values.any { it.scale > 1f }
-        val fitted = if (view != null && enlarged) {
-            val controls = mutableListOf<SkinBox>()
-            Controls(controls, emptyMap())
-            remember(controls, w, h) { fitTouchControls(controls, w, h) }
-        } else emptyMap()
-        Controls(null, fitted)
+        Keys(layout.left)
+        Keys(layout.right)
+        Keys(layout.center)
+
+        @Composable
+        fun Utility(id: String, description: String, action: (() -> Unit)?,
+            label: String = "", hold: Boolean = false, active: Boolean = false) {
+            val box = plan[id] ?: return
+            val gesture = when {
+                action == null || edit != null -> Modifier
+                hold -> Modifier.pointerInput(action) {
+                    detectTapGestures(onLongPress = { buzz(); action() })
+                }
+                else -> Modifier.clickable(onClick = { buzz(); action() })
+            }
+            Box(position(box).editableElement(id, edit).semantics { contentDescription = description }.then(gesture)) {
+                PreviewKey(TouchKeySpec(label, 0), box.w.dp, box.h.dp, keyShape, theme,
+                    down = active, icon = touchUtilityIcon(id))
+            }
+        }
+        Utility(TouchElementIds.MENU, stringResource(R.string.hint_menu), onMenu)
+        val speedLabel = "${speed}x"
+        Utility("speed_toggle", stringResource(R.string.player_speed_row, speedLabel), onCycleSpeed,
+            label = speedLabel, active = speed > 1)
+        Utility("hide_touch", stringResource(R.string.player_hide_controls), onHideTouch)
+        Utility(TouchElementIds.EXIT, stringResource(R.string.player_exit), onExit, hold = true)
+        Utility(TouchElementIds.QUICK_SAVE, stringResource(R.string.player_save_state), onQuickSave)
+        Utility(TouchElementIds.QUICK_LOAD, stringResource(R.string.player_load_state), onQuickLoad)
     }
 }
 
-private fun fitTouchControls(controls: List<SkinBox>, width: Dp, height: Dp): Map<String, SkinBox> {
-    // Inputs already include viewport, group and individual scales. Start at that requested size.
-    return SkinSpread.fit(controls, width.value, height.value, 1f).orEmpty().associateBy { it.id }
+private fun effectiveTouchProfile(custom: TouchOrientationLayout, preset: String): String = custom.profile.ifBlank {
+    if (preset in setOf(SettingsData.TOUCH_PRESET_RADIAL, SettingsData.TOUCH_PRESET_ARCADE4,
+            SettingsData.TOUCH_PRESET_ARCADE6)) preset else ""
+}
+
+/** Uses the same dimensions and hit targets that ControlDeck renders. */
+internal fun controlDeckBounds(
+    consoleId: String, romName: String, width: Float, height: Float, portrait: Boolean,
+    theme: String, custom: TouchOrientationLayout = TouchOrientationLayout(),
+    preset: String = SettingsData.TOUCH_PRESET_CLASSIC, size: String = SettingsData.TOUCH_SIZE_MEDIUM
+): Map<String, SkinBox> {
+    val railInset = if (portrait) 0f else touchLandscapeInset(consoleId, romName, theme)
+    val layout = custom.forPlayer(consoleId)
+    return controlDeckPlan(touchLayoutFor(consoleId, romName, effectiveTouchProfile(layout, preset)),
+        consoleId, width.dp, height.dp, portrait, railInset,
+        touchThemeFor(consoleId, romName, theme) !== MinimalTheme && (portrait || railInset > 0f),
+        preset, size, layout, touchTuningFor(SettingsData.TOUCH_SENS_HIGH).keyPad, showHide = true, showSpeed = true)
+}
+
+private fun controlDeckPlan(
+    layout: TouchLayout, consoleId: String, w: Dp, h: Dp, portrait: Boolean, railInset: Float,
+    shell: Boolean, preset: String, sizeSetting: String, custom: TouchOrientationLayout, keyPad: Dp,
+    showHide: Boolean, showSpeed: Boolean
+): Map<String, SkinBox> {
+    fun boxes(prefs: TouchOrientationLayout): List<SkinBox> = buildList {
+        val rails = railInset > 0f
+        val deckH = if (portrait) h * prefs.deckFraction else h
+        val top = h - deckH
+        val shortLandscape = !portrait && h < 430.dp
+        val mirror = preset == SettingsData.TOUCH_PRESET_MIRROR
+        val inset = if (preset == SettingsData.TOUCH_PRESET_INSET) { if (rails) 0.012f else 0.065f } else 0f
+        val left = if (portrait) 0.24f else if (rails) railInset / 2f else 0.135f
+        fun anchor(x: Float) = w * (if (mirror) 1f - x else x)
+        val lx = anchor(left + inset)
+        val rx = anchor((if (portrait) 0.76f else 1f - left) - inset)
+        val viewportScale = (if (portrait) w else h) / 400.dp
+        val desired = touchScaleFor(sizeSetting) * prefs.buttonScale * viewportScale
+        val scale = minOf(desired, w * (if (rails) railInset * 0.94f else 0.46f) / layout.faceWidth,
+            deckH * (if (rails && consoleId == "ps1") 0.28f else if (portrait && consoleId == "ps1") 0.36f
+                else if (layout.analog && shortLandscape) 0.36f else if (layout.analog) 0.43f else 0.57f) / layout.faceHeight)
+        fun place(id: String, cx: Dp, cy: Dp, width: Dp, height: Dp, group: String = id) {
+            val pref = prefs.pref(id)
+            add(SkinBox(id, (cx + pref.dx.dp).value, (cy + pref.dy.dp).value,
+                width.value * pref.scale, height.value * pref.scale, group))
+        }
+
+        val dualLeftControls = layout.dpad && layout.analog
+        val footerRow = if (portrait && !dualLeftControls) 0.84f else if (rails) 0.93f else 0.91f
+        val mainY = top + deckH * (if (portrait) 0.48f else if (rails) 0.58f else 0.66f)
+        val edgeReach = minOf(EDGE_REACH, h * 0.06f)
+        val utilityW = minOf(46.dp * viewportScale, w * (if (rails) 0.078f else 0.125f))
+        val utilityH = minOf(32.dp, deckH * (if (portrait) 0.105f else 0.08f))
+        val menuY = if (portrait) top + deckH * 0.09f else if (rails) h * 0.94f else minOf(28.dp, h * 0.13f)
+        val upperRow = if (rails) 0.40f else if (shortLandscape) 0.46f else 0.37f
+        val lowerRow = if (rails) 0.72f else if (shortLandscape) 0.81f else 0.72f
+        val stickAbove = consoleId == "n64"
+        val dirY = if (!dualLeftControls) mainY else top + deckH * (if (stickAbove) lowerRow else upperRow)
+        val dirSize = minOf((if (shell) 164.dp else 146.dp) * scale,
+            w * (if (rails) railInset * 0.84f else 0.34f),
+            deckH * (if (dualLeftControls && rails) 0.25f else if (dualLeftControls && shortLandscape) 0.27f
+                else if (dualLeftControls) 0.31f else 0.49f))
+        val stickSize = if (!layout.dpad && layout.analog) {
+            minOf(dirSize, 152.dp * scale, deckH * (if (portrait) 0.42f else 0.46f))
+        } else {
+            minOf(dirSize, 112.dp * scale, deckH * (if (portrait) 0.24f else 0.30f))
+        }
+        if (layout.dpad) {
+            val dirBounds = dirSize + edgeReach
+            place(TouchElementIds.DPAD, lx - edgeReach / 2, dirY + edgeReach / 2, dirBounds, dirBounds)
+        }
+        if (layout.analog) {
+            val stickY = if (!layout.dpad) mainY else top + deckH * (if (stickAbove) upperRow else lowerRow)
+            place(TouchElementIds.STICK, lx, stickY, stickSize, stickSize)
+        }
+        if (consoleId in setOf("ps1", "generic") && layout.analog) {
+            place(TouchElementIds.RIGHT_STICK, rx, top + deckH * lowerRow, stickSize, stickSize)
+        }
+
+        val face = prefs.pref(TouchElementIds.FACE)
+        val fw = layout.faceWidth * scale * face.scale
+        val fh = layout.faceHeight * scale * face.scale
+        val faceY = when {
+            rails -> h * when (consoleId) {
+                "ps1", "psp" -> 0.48f
+                "n64" -> 0.51f
+                else -> 0.53f
+            }
+            consoleId == "ps1" -> top + deckH * (if (shortLandscape) upperRow else 0.40f)
+            else -> mainY
+        }
+        layout.face.forEach { button ->
+            val d = button.size * scale * face.scale
+            place(TouchElementIds.face(button.label), rx + fw * (button.x - 0.5f) + face.dx.dp,
+                faceY + fh * (button.y - 0.5f) + face.dy.dp, d, d, TouchElementIds.FACE)
+        }
+
+        val shoulderY = if (portrait) top + deckH * 0.09f else if (rails) h * 0.085f else minOf(34.dp, h * 0.16f)
+        val keyH = 26.dp * scale
+        fun keys(id: String, keys: List<TouchKeySpec>, cx: Dp, cy: Dp, width: Dp) {
+            val group = prefs.pref(id)
+            val stride = width * group.scale + keyPad * 2
+            keys.forEachIndexed { index, key ->
+                place(TouchElementIds.key(key.label), cx + group.dx.dp + (stride + 2.dp) * (index - (keys.size - 1) / 2f),
+                    cy + group.dy.dp, stride, keyH * group.scale + keyPad * 2, id)
+            }
+        }
+        val shoulderCount = maxOf(layout.left.size, layout.right.size, 1)
+        val shoulderW = minOf(68.dp * scale,
+            (w * (if (rails) railInset else 0.30f) / shoulderCount - keyPad * 2).coerceAtLeast(12.dp))
+        keys(TouchElementIds.LEFT, layout.left, if (portrait) anchor(0.15f) else lx, shoulderY, shoulderW)
+        keys(TouchElementIds.RIGHT, layout.right, if (portrait) anchor(0.85f) else rx, shoulderY, shoulderW)
+        val centerW = minOf(56.dp * scale,
+            (w * (if (rails) railInset else 0.42f) / layout.center.size.coerceAtLeast(1) - keyPad * 2).coerceAtLeast(12.dp))
+        keys(TouchElementIds.CENTER, layout.center, if (rails) rx else w / 2, top + deckH * footerRow, centerW)
+
+        fun utility(id: String, x: Float, y: Dp) = place(id, anchor(x), y, utilityW, utilityH)
+        utility(TouchElementIds.MENU, if (portrait) 0.40f else if (rails) 0.055f else 0.43f, menuY)
+        if (showSpeed) utility("speed_toggle", if (portrait) 0.60f else if (rails) 0.145f else 0.56f, menuY)
+        val upperUtilityY = minOf(28.dp, h * 0.13f)
+        if (showHide) utility("hide_touch", if (portrait) 0.08f else if (rails) 0.055f else 0.31f,
+            if (rails) h * 0.20f else upperUtilityY)
+        // In rails mode, the shoulder row is on the outside of the screen at its top edge.
+        utility(TouchElementIds.EXIT, if (portrait) 0.92f else if (rails) 0.74f else 0.69f, upperUtilityY)
+        if (TouchElementIds.QUICK_SAVE in prefs.enabledButtons) {
+            utility(TouchElementIds.QUICK_SAVE,
+                if (portrait) { if (layout.analog) 0.50f else 0.48f } else if (rails) 0.145f else 0.50f,
+                if (portrait) top + deckH * (if (layout.analog) 0.28f else 0.18f) else h * 0.20f)
+        }
+        if (TouchElementIds.QUICK_LOAD in prefs.enabledButtons) {
+            utility(TouchElementIds.QUICK_LOAD,
+                if (portrait) { if (layout.analog) 0.50f else 0.60f } else if (rails) 0.86f else 0.60f,
+                if (portrait) top + deckH * (if (layout.analog) 0.70f else 0.18f) else h * 0.20f)
+        }
+    }
+
+    val requested = boxes(custom)
+    val fitted = SkinSpread.fit(requested, w.value, h.value, 1f)
+        // Legacy editor layouts can put two controls at exactly the same coordinates.
+        ?: SkinSpread.fit(requested.map { it.copy(groupId = it.id) }, w.value, h.value, 1f)
+            ?.mapIndexed { index, box -> box.copy(groupId = requested[index].groupId) }
+        ?: boxes(custom.copy(elements = emptyMap())).map { box ->
+            val halfW = minOf(box.w, w.value) / 2f
+            val halfH = minOf(box.h, h.value) / 2f
+            box.copy(cx = box.cx.coerceIn(halfW, w.value - halfW), cy = box.cy.coerceIn(halfH, h.value - halfH),
+                w = halfW * 2f, h = halfH * 2f)
+        }
+    val exit = fitted.first { it.id == TouchElementIds.EXIT }
+    // Never expose a hold-to-exit hit target over a system or shoulder key, even on a fallback layout.
+    val blocked = fitted.any { box ->
+        box.groupId in setOf(TouchElementIds.CENTER, TouchElementIds.LEFT, TouchElementIds.RIGHT) &&
+            abs(exit.cx - box.cx) < (exit.w + box.w) / 2f && abs(exit.cy - box.cy) < (exit.h + box.h) / 2f
+    }
+    return fitted.filterNot { blocked && it.id == TouchElementIds.EXIT }.associateBy { it.id }
 }
 
 private fun DrawScope.drawDeckBackdrop(
@@ -1513,17 +1585,20 @@ private fun Modifier.keySurface(theme: TouchTheme, shape: Shape, down: Boolean =
 
 @Composable
 private fun PreviewKey(spec: TouchKeySpec, width: Dp, height: Dp, shape: Shape, theme: TouchTheme,
-    down: Boolean = false, depth: Boolean = false) {
+    down: Boolean = false, depth: Boolean = false, icon: ImageVector? = null) {
     Box(
         Modifier
             .size(width, height)
             .keySurface(theme, shape, down, depth),
         contentAlignment = Alignment.Center
     ) {
-        Text(
+        val tint = (theme.glyph ?: contrastOn(theme.key)).copy(alpha = 0.92f)
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(minOf(width, height) * 0.65f), tint = tint)
+        } else Text(
             spec.label,
             style = MaterialTheme.typography.labelSmall,
-            color = (theme.glyph ?: contrastOn(theme.key)).copy(alpha = 0.92f),
+            color = tint,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
@@ -1719,7 +1794,7 @@ private fun FaceVisual(button: TouchButton, theme: TouchTheme, diameter: Dp, dow
             .border(if (down) 2.5.dp else 2.dp, ring.copy(alpha = if (down) 1f else 0.85f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        val tint = if (down && theme === MinimalTheme) Color.White else glyph
+        val tint = readableTouchGlyph(if (down && theme === MinimalTheme) Color.White else glyph, fill)
         when (button.label) {
             PS_TRIANGLE, PS_CIRCLE, PS_CROSS, PS_SQUARE -> Box(
                 Modifier

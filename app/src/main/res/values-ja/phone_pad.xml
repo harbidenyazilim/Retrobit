@@ -76,4 +76,5 @@
     <string name="pad_float_on">フローティングD-pad: オン</string>
     <string name="pad_float_off">フローティングD-pad: オフ</string>
     <string name="pad_back_again">もう一度戻るを押すと終了します</string>
+    <string name="pad_disconnect">接続を解除</string>
 </resources>

@@ -123,7 +123,10 @@ object NeoGeoZipConverter {
      * Streams a multi-chip Neo Geo `.zip` into a Geolith-compatible `.neo` file.
      * Returns true if conversion produced a valid non-empty `.neo` file.
      */
-    fun convertZipToNeo(zipFile: File, outputNeo: File, title: String): Boolean {
+    fun convertZipToNeo(
+        zipFile: File, outputNeo: File, title: String,
+        reserve: (Long) -> Unit = {}, checkActive: () -> Unit = {}
+    ): Boolean {
         return runCatching {
             ZipFile.builder().setFile(zipFile).get().use { zip ->
                 val byName = LinkedHashMap<String, ZipArchiveEntry>()
@@ -147,8 +150,36 @@ object NeoGeoZipConverter {
                     return false
                 }
 
+                // Bound allocations and streaming even if a chip's declared size is forged.
+                val chips = pEntries + sEntries + mEntries + vEntries + cEntries
+                if (chips.any { it.size > 128L * 1024 * 1024 } ||
+                    chips.sumOf { it.size } > 192L * 1024 * 1024 || pEntries.first().size > 16L * 1024 * 1024
+                ) return false
+                fun chip(entry: ZipArchiveEntry): InputStream = object : java.io.FilterInputStream(zip.getInputStream(entry)) {
+                    private var remaining = entry.size
+                    private val crc = CRC32()
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        checkActive()
+                        val count = super.read(b, off, len)
+                        if (count < 0) {
+                            check(remaining == 0L && crc.value == entry.crc)
+                        } else {
+                            remaining -= count
+                            check(remaining >= 0)
+                            crc.update(b, off, count)
+                        }
+                        return count
+                    }
+                }
+                fun chipBytes(entry: ZipArchiveEntry): ByteArray = chip(entry).use { stream ->
+                    ByteArray(entry.size.toInt()).also {
+                        check(readFullyChunk(stream, it) == it.size)
+                        check(stream.read(it, 0, 1) == -1)
+                    }
+                }
+
                 // Read P1 first to detect A20 swap (2 MB P1 with header at 0x100100) and byte order.
-                val p1Raw = zip.getInputStream(pEntries[0]).use { it.readBytes() }
+                val p1Raw = chipBytes(pEntries[0])
                 val p1Info = normalizeP1(p1Raw)
                 val needByteSwapAllP = p1Info.wasBigEndian
                 val ngh = p1Info.ngh
@@ -162,6 +193,7 @@ object NeoGeoZipConverter {
                 val cSize = cEntries.sumOf { it.size }.toInt()
                 if (pSize <= 0 || cSize <= 0) return false
 
+                reserve(HEADER_SIZE.toLong() + pSize + sSize + mSize + v1Size + cSize)
                 outputNeo.parentFile?.mkdirs()
                 BufferedOutputStream(FileOutputStream(outputNeo), CHUNK_SIZE).use { out ->
                     // 1. 4096-byte TerraOnion NEO\x01 header
@@ -170,7 +202,7 @@ object NeoGeoZipConverter {
                     // 2. P-ROMs (P1 normalized + remaining P2..Pn in matching byte order)
                     out.write(p1Info.data)
                     for (i in 1 until pEntries.size) {
-                        zip.getInputStream(pEntries[i]).use { input ->
+                        chip(pEntries[i]).use { input ->
                             copyStream(input, out, byteSwap16 = needByteSwapAllP)
                         }
                     }
@@ -178,18 +210,18 @@ object NeoGeoZipConverter {
                     // 3. S-ROM (Fix tiles)
                     repeat(banks) {
                         for (entry in sEntries) {
-                            zip.getInputStream(entry).use { copyStream(it, out, byteSwap16 = false) }
+                            chip(entry).use { copyStream(it, out, byteSwap16 = false) }
                         }
                     }
 
                     // 4. M-ROM (Z80 sound CPU)
                     for (entry in mEntries) {
-                        zip.getInputStream(entry).use { copyStream(it, out, byteSwap16 = false) }
+                        chip(entry).use { copyStream(it, out, byteSwap16 = false) }
                     }
 
                     // 5. V1-ROM (ADPCM audio samples)
                     for (entry in vEntries) {
-                        zip.getInputStream(entry).use { copyStream(it, out, byteSwap16 = false) }
+                        chip(entry).use { copyStream(it, out, byteSwap16 = false) }
                     }
 
                     // 6. C-ROMs (Interleaved odd/even pairs: c1+c2, c3+c4, ...)
@@ -200,14 +232,14 @@ object NeoGeoZipConverter {
                         val oddEntry = cEntries[idx]
                         val evenEntry = cEntries[idx + 1]
                         if (oddEntry.size == FOUR_MIB.toLong() && evenEntry.size == FOUR_MIB.toLong()) {
-                            val oddBytes = zip.getInputStream(oddEntry).use { it.readBytes() }
-                            val evenBytes = zip.getInputStream(evenEntry).use { it.readBytes() }
+                            val oddBytes = chipBytes(oddEntry)
+                            val evenBytes = chipBytes(evenEntry)
                             val oddSwap = needsHalfSwap4M(oddBytes)
                             val evenSwap = needsHalfSwap4M(evenBytes)
                             interleaveByteArrays(oddBytes, oddSwap, evenBytes, evenSwap, out)
                         } else {
-                            zip.getInputStream(oddEntry).use { oddIn ->
-                                zip.getInputStream(evenEntry).use { evenIn ->
+                            chip(oddEntry).use { oddIn ->
+                                chip(evenEntry).use { evenIn ->
                                     interleavePair(oddIn, evenIn, out)
                                 }
                             }
@@ -220,6 +252,7 @@ object NeoGeoZipConverter {
             }
         }.getOrElse {
             runCatching { outputNeo.delete() }
+            if (it is kotlinx.coroutines.CancellationException || it is RomCacheLimitException) throw it
             false
         }
     }
@@ -291,7 +324,7 @@ object NeoGeoZipConverter {
         if ((ngh == 0x263 || ngh == 0x271) && size == 0x20000) 4 else 1
 
     /** Older conversions and directly supplied .neo files keep their original bytes and save IDs. */
-    fun forPlayback(source: File, cacheDir: File): File {
+    fun forPlayback(source: File, cacheDir: File, reserve: (Long) -> Unit = {}): File {
         if (!source.extension.equals("neo", true) || source.length() <= HEADER_SIZE) return source
         return try {
             RandomAccessFile(source, "r").use { input ->
@@ -307,6 +340,12 @@ object NeoGeoZipConverter {
                 if (sizes.any { it < 0 } || sizes.sum() + HEADER_SIZE != input.length()) return source
                 header.putInt(8, banks * fixSize)
                 val target = File(cacheDir, "neo-banked.neo")
+                val expected = input.length() + (banks - 1) * fixSize
+                if (target.isFile && target.length() == expected && target.lastModified() >= source.lastModified()) {
+                    reserve(0)
+                    return target
+                }
+                reserve(expected)
                 AtomicFiles.write(target) { out ->
                     out.write(bytes)
                     val buffer = ByteArray(CHUNK_SIZE)
@@ -327,7 +366,8 @@ object NeoGeoZipConverter {
                 }
                 target
             }
-        } catch (_: java.io.IOException) {
+        } catch (error: java.io.IOException) {
+            if (error is RomCacheLimitException) throw error
             runCatching { android.util.Log.w("NeoGeoZip", "fix_bank_cache_unavailable") }
             source
         }

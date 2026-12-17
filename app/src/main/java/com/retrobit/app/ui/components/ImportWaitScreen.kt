@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +70,12 @@ fun ImportProgressDetails(progress: ImportProgress?, accent: Color, modifier: Mo
 }
 
 @Composable
-fun ImportWaitScreen(progress: ImportProgress?, onArcade: () -> Unit, onBack: () -> Unit) {
+fun ImportWaitScreen(
+    progress: ImportProgress?,
+    onArcade: () -> Unit,
+    onBack: () -> Unit,
+    onCancel: (() -> Unit)? = null
+) {
     val focus = remember { FocusRequester() }
     val accent = Color(0xFFF5C518)
     BackHandler(onBack = onBack)
@@ -92,6 +98,9 @@ fun ImportWaitScreen(progress: ImportProgress?, onArcade: () -> Unit, onBack: ()
             Spacer(Modifier.height(4.dp))
             RetroNavButton(Icons.Rounded.SportsEsports, stringResource(R.string.wait_play), accent, onArcade,
                 modifier = Modifier.focusRequester(focus))
+            if (onCancel != null) {
+                RetroNavButton(Icons.Rounded.Close, stringResource(R.string.cancel), HintRed, onCancel)
+            }
             RetroNavButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.hint_back), accent, onBack)
         }
     }

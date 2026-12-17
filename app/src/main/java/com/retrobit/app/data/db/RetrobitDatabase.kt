@@ -217,6 +217,16 @@ class RetrobitDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NA
         }
     }
 
+    fun updateGameStorage(id: String, filePath: String, pendingEntry: String?) {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put(COL_FILE_PATH, filePath)
+            if (pendingEntry != null) put(COL_PENDING_ENTRY, pendingEntry) else putNull(COL_PENDING_ENTRY)
+            putNull(COL_UNPACKED_PATH)
+        }
+        db.update(TABLE_GAMES, cv, "$COL_ID = ?", arrayOf(id))
+    }
+
     fun getAllFavorites(): Set<String> {
         val set = mutableSetOf<String>()
         val db = readableDatabase

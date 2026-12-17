@@ -54,12 +54,14 @@ import android.app.Activity
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -72,6 +74,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Favorite
@@ -83,7 +86,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -121,6 +124,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -265,6 +269,7 @@ private fun SettingsTabChip(
     val activeBg = if (accent != null) tint else cs.primaryContainer
     val activeInk = if (accent != null) onAccent(tint) else cs.onPrimaryContainer
     val ink = if (selected) activeInk else cs.onSurfaceVariant
+    val isSelected = selected
     Row(
         modifier
             .settingsFocus(shape, if (selected) Color.White else tint)
@@ -275,6 +280,11 @@ private fun SettingsTabChip(
                 if (selected) tint.copy(alpha = 0.7f) else cs.outlineVariant.copy(alpha = 0.55f),
                 shape
             )
+            // Without merging, the label stays its own clickable=false node in the a11y tree.
+            .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                this.selected = isSelected
+            }
             .selectable(selected = selected, role = Role.Tab) {
                 sounds.play(UiSound.TabSwitch)
                 onClick()
@@ -318,6 +328,7 @@ fun SettingsScreen(
     onCoverManager: () -> Unit,
     onCustomCatalog: () -> Unit,
     onTouchStudio: () -> Unit,
+    onSelectRomFolder: (() -> Unit)?,
     onHelp: () -> Unit = {}
 ) {
     val library by vm.library.collectAsStateWithLifecycle()
@@ -327,7 +338,7 @@ fun SettingsScreen(
     val accent = if (LocalRetroTheme.current) consoleStyle(ConsoleCatalog.get(lastConsole)).accent else null
     CompositionLocalProvider(LocalSectionAccent provides accent) {
         SettingsContent(vm, isTr, onBack, onStats, onSupporters, onShowcase, onCoverManager,
-            onCustomCatalog, onTouchStudio, onHelp)
+            onCustomCatalog, onTouchStudio, onSelectRomFolder, onHelp)
     }
 }
 
@@ -527,7 +538,7 @@ private fun ConnectedControllerSettings(settings: SettingsData, vm: AppViewModel
     Spacer(Modifier.height(10.dp))
     SettingLabel(stringResource(R.string.settings_gamepad_console_presets))
     ChipFlowRow {
-        val ps1Preset = settings.gamepadConsolePresets["ps1"] ?: com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DUALSHOCK
+        val ps1Preset = settings.gamepadConsolePresets["ps1"] ?: com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL
         ChoiceChip(
             label = "PS1: " + if (ps1Preset == com.retrobit.app.ui.components.GamepadProfiles.PRESET_PS1_DIGITAL) "Digital" else "DualShock",
             selected = true,
@@ -605,6 +616,67 @@ private fun TouchControlsSettingsSection(
 ) {
     val unlocked = settings.supporterUnlocked
     SettingsSection(title = stringResource(R.string.settings_touch_controls)) {
+        // Studio first: it is the entry point to this whole section, and on TV it must be the
+        // first stop of the focus search instead of a row below every size slider.
+        val studioShape = RoundedCornerShape(14.dp)
+        val studioInk = MaterialTheme.colorScheme.onPrimaryContainer
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(studioShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            MaterialTheme.colorScheme.secondaryContainer
+                        )
+                    )
+                )
+                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f), studioShape)
+                .settingsFocus(studioShape)
+                .semantics(mergeDescendants = true) { role = Role.Button }
+                .clickable(onClick = onTouchStudio)
+                .focusRequester(studioFocus)
+                .onFocusChanged { onStudioFocused(it.isFocused) }
+                .padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Palette,
+                    null,
+                    Modifier.size(21.dp),
+                    tint = if (unlocked) studioInk else studioInk.copy(alpha = 0.6f)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.touch_studio_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = studioInk
+                )
+                Text(
+                    stringResource(R.string.touch_studio_desc),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = studioInk.copy(alpha = 0.78f)
+                )
+            }
+            Icon(
+                Icons.Rounded.ChevronRight,
+                null,
+                Modifier.size(22.dp),
+                tint = studioInk.copy(alpha = 0.7f)
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         SettingLabel(stringResource(R.string.settings_touch_size))
         ChipFlowRow {
             listOf(
@@ -723,14 +795,6 @@ private fun TouchControlsSettingsSection(
             checked = settings.touchFloatingDpad,
             onCheckedChange = vm::setTouchFloatingDpad
         )
-        Spacer(Modifier.height(10.dp))
-        SettingsActionRow(
-            icon = Icons.Rounded.Palette,
-            label = stringResource(R.string.touch_studio_title),
-            locked = false,
-            modifier = Modifier.focusRequester(studioFocus).onFocusChanged { onStudioFocused(it.isFocused) },
-            onClick = onTouchStudio
-        )
     }
 }
 
@@ -746,6 +810,7 @@ private fun SettingsContent(
     onCoverManager: () -> Unit,
     onCustomCatalog: () -> Unit,
     onTouchStudio: () -> Unit,
+    onSelectRomFolder: (() -> Unit)?,
     onHelp: () -> Unit
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -784,6 +849,7 @@ private fun SettingsContent(
     val firmware by vm.neoFirmware.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshBiosFiles() }
     val importing by vm.importing.collectAsStateWithLifecycle()
+    val compacting by vm.compactingStorage.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val isTv = LocalIsTv.current
@@ -794,6 +860,10 @@ private fun SettingsContent(
     fun showLockedHint() {
         previewHighlight = null
         showPremiumPreview = true
+    }
+    /** A firmware choice whose archive is missing explains itself instead of swallowing the tap. */
+    fun showBiosImportToast() {
+        Toast.makeText(context, R.string.bios_import_required_toast, Toast.LENGTH_SHORT).show()
     }
     val pickFiles = rememberImportLauncher(vm)
     val pickZip = rememberRomZipLauncher(vm)
@@ -1013,12 +1083,38 @@ private fun SettingsContent(
                 library.count { vm.isMissingCover(it, settings, covers) }
             }
             SettingsSection(title = stringResource(R.string.library)) {
-                SettingsActionRow(
-                    icon = Icons.Rounded.Collections,
-                    label = stringResource(R.string.catalog_sources),
-                    locked = false,
-                    onClick = onCustomCatalog
-                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                        .settingsFocus(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onCustomCatalog)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Public, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.catalog_sources),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            stringResource(R.string.catalog_sources_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.Rounded.OpenInNew,
+                        null,
+                        Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1072,6 +1168,18 @@ private fun SettingsContent(
                     Icon(Icons.Rounded.FileDownload, null, Modifier.size(15.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(stringResource(R.string.import_files), style = MaterialTheme.typography.labelMedium)
+                }
+                if (!isTv && onSelectRomFolder != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onSelectRomFolder,
+                        enabled = !importing,
+                        modifier = Modifier.fillMaxWidth().settingsFocus(RoundedCornerShape(12.dp), enabled = !importing),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Text(stringResource(R.string.import_rom_folder), style = MaterialTheme.typography.labelMedium)
+                    }
                 }
                 if (migrationWarning) {
                     Spacer(Modifier.height(12.dp))
@@ -1436,6 +1544,17 @@ private fun SettingsContent(
                     }
                     Spacer(Modifier.height(14.dp))
                     val biosTitle = stringResource(R.string.settings_neogeo_bios_mode)
+                    val lockedBiosHint = stringResource(R.string.bios_lock_hint)
+                    /** Firmware archive directory keyed by the stored preference value. */
+                    val firmwareMode = mapOf(
+                        SettingsData.NEOGEO_BIOS_AES to "aes",
+                        SettingsData.NEOGEO_BIOS_MVS to "mvs"
+                    )
+                    // A stored mode whose archive went missing cannot run, so Auto is what is in effect.
+                    val storedNeoGeoReady =
+                        firmwareMode[settings.neogeoBiosMode]?.let { it in firmware.ready } ?: true
+                    val effectiveNeoGeoMode =
+                        if (storedNeoGeoReady) settings.neogeoBiosMode else SettingsData.NEOGEO_BIOS_AUTO
                     SettingLabel(biosTitle)
                     ChipFlowRow {
                         listOf(
@@ -1444,22 +1563,37 @@ private fun SettingsContent(
                             SettingsData.NEOGEO_BIOS_MVS to R.string.neogeo_bios_mvs,
                         ).forEach { (mode, label) ->
                             val modeName = stringResource(label)
+                            // A mode without its BIOS archive would only fail at boot, so it stays visible
+                            // but locked, and confirming it says what is missing instead of doing nothing.
+                            val ready = firmwareMode[mode]?.let { it in firmware.ready } ?: true
                             ChoiceChip(
                                 label = modeName,
-                                selected = settings.neogeoBiosMode == mode,
-                                modifier = Modifier.semantics { contentDescription = "$biosTitle · $modeName" },
+                                selected = effectiveNeoGeoMode == mode,
+                                locked = !ready,
+                                lockedHint = lockedBiosHint,
+                                onLockedClick = ::showBiosImportToast,
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (ready) "$biosTitle · $modeName"
+                                    else "$biosTitle · $modeName · $lockedBiosHint"
+                                },
                                 onClick = { vm.setNeoGeoBiosMode(mode) }
                             )
                         }
                     }
                     Text(
-                        stringResource(R.string.settings_neogeo_bios_mode_desc),
+                        stringResource(R.string.settings_neogeo_bios_mode_desc) +
+                            if (firmware.ready.size == 2) "" else " $lockedBiosHint",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp)
                     )
                     Spacer(Modifier.height(14.dp))
                     val ps1Title = stringResource(R.string.settings_ps1_bios_mode)
+                    val ps1BiosInstalled = checklist.any { it.consoleId == "ps1" && it.installed }
+                    // Without a real BIOS, PCSX-ReARMed runs HLE anyway, so HLE is what is in effect and
+                    // stays selectable; the real-BIOS choice reads as locked rather than silently dead.
+                    val effectivePs1Mode =
+                        if (ps1BiosInstalled) settings.ps1BiosMode else SettingsData.PS1_BIOS_HLE
                     SettingLabel(ps1Title)
                     ChipFlowRow {
                         listOf(
@@ -1467,16 +1601,24 @@ private fun SettingsContent(
                             SettingsData.PS1_BIOS_HLE to R.string.ps1_bios_hle
                         ).forEach { (mode, label) ->
                             val modeName = stringResource(label)
+                            val ready = mode != SettingsData.PS1_BIOS_AUTO || ps1BiosInstalled
                             ChoiceChip(
                                 label = modeName,
-                                selected = settings.ps1BiosMode == mode,
-                                modifier = Modifier.semantics { contentDescription = "$ps1Title · $modeName" },
+                                selected = effectivePs1Mode == mode,
+                                locked = !ready,
+                                lockedHint = lockedBiosHint,
+                                onLockedClick = ::showBiosImportToast,
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (ready) "$ps1Title · $modeName"
+                                    else "$ps1Title · $modeName · $lockedBiosHint"
+                                },
                                 onClick = { vm.setPs1BiosMode(mode) }
                             )
                         }
                     }
                     Text(
-                        stringResource(R.string.settings_ps1_bios_mode_desc),
+                        stringResource(R.string.settings_ps1_bios_mode_desc) +
+                            if (ps1BiosInstalled) "" else " $lockedBiosHint",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp)
@@ -1548,37 +1690,17 @@ private fun SettingsContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(6.dp))
-                    for (mode in firmware.modes) {
-                        val archive = if (mode == "aes") firmware.aes else firmware.mvs
-                        val name = if (mode == "aes") "aes.zip" else "neogeo.zip"
-                        val label = mode.uppercase(java.util.Locale.ROOT)
-                        val missing = firmware.missing(mode)
-                        val status = if (missing.isEmpty()) stringResource(R.string.bios_entries_ready)
-                        else stringResource(R.string.bios_entries_missing, missing.joinToString(", "))
-                        Text(
-                            stringResource(R.string.bios_archive_status, label, name, archive.entries.size, archive.bytes, status),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (missing.isEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 3.dp)
-                        )
+                    OutlinedButton(
+                        onClick = openBiosPicker,
+                        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Icon(Icons.Rounded.FileDownload, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.bios_import_button), style = MaterialTheme.typography.labelMedium)
                     }
-                    for (bios in checklist) {
-                        val system = when {
-                            bios.fileName == "neocd.zip" -> "Neo Geo CD"
-                            bios.fileName == "neocdz.zip" -> "Neo Geo CDZ"
-                            bios.consoleId == "ps1" -> "PS1"
-                            else -> continue
-                        }
-                        val status = stringResource(
-                            if (bios.installed) R.string.bios_status_installed else R.string.bios_status_missing
-                        )
-                        Text(
-                            "$system · ${bios.fileName} · $status",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (bios.installed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 3.dp)
-                        )
-                    }
+                    Spacer(Modifier.height(8.dp))
                     if (biosFiles.isEmpty()) {
                         Text(
                             stringResource(R.string.bios_files_none),
@@ -1586,15 +1708,9 @@ private fun SettingsContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        Text(
-                            stringResource(R.string.bios_files_desc, biosFiles.joinToString(", ")),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(6.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
                         ) {
                             biosFiles.forEach { fileName ->
                                 ChoiceChip(
@@ -1605,16 +1721,41 @@ private fun SettingsContent(
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = openBiosPicker,
-                        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
-                    ) {
-                        Icon(Icons.Rounded.FileDownload, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.bios_import_button), style = MaterialTheme.typography.labelMedium)
+                    val archiveCards = firmware.modes.map { mode ->
+                        val archive = if (mode == "aes") firmware.aes else firmware.mvs
+                        val missing = firmware.missing(mode)
+                        BiosCard(
+                            system = mode.uppercase(java.util.Locale.ROOT),
+                            file = if (mode == "aes") "aes.zip" else "neogeo.zip",
+                            installed = missing.isEmpty(),
+                            entries = archive.entries.size,
+                            bytes = archive.bytes,
+                            missing = missing
+                        )
+                    }
+                    val fileCards = checklist.mapNotNull { bios ->
+                        val system = when {
+                            bios.fileName == "neocd.zip" -> "Neo Geo CD"
+                            bios.fileName == "neocdz.zip" -> "Neo Geo CDZ"
+                            bios.consoleId == "ps1" -> "PS1"
+                            else -> null
+                        }
+                        system?.let {
+                            BiosCard(it, bios.fileName, bios.installed, 0, 0L, emptyList())
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.bios_status_list_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(archiveCards + fileCards) { card ->
+                            BiosStatusCard(card)
+                        }
                     }
                 } else {
                     Spacer(Modifier.height(14.dp))
@@ -1784,6 +1925,69 @@ private fun SettingsContent(
                         Icon(Icons.Rounded.Delete, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(stringResource(R.string.storage_clean_unused_roms))
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                )
+                val compactBusy = compacting || importing
+                Text(
+                    stringResource(R.string.storage_compact_title),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    stringResource(R.string.storage_compact_desc),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { vm.compactLibraryStorage() },
+                        enabled = !compactBusy,
+                        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp), enabled = !compactBusy),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        if (compacting) {
+                            CircularProgressIndicator(
+                                Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Save, null, Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(
+                                if (compacting) R.string.storage_compact_running
+                                else R.string.storage_compact_action
+                            ),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { vm.clearRomCache() },
+                        enabled = !compactBusy,
+                        modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp), enabled = !compactBusy),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Icon(Icons.Rounded.Delete, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.storage_clear_rom_cache),
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
                 Box(
@@ -2305,22 +2509,16 @@ private fun SettingsContent(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        FilterChip(
+                        ChoiceChip(
+                            label = stringResource(R.string.all_consoles),
                             selected = selectedConsoleId == null,
-                            onClick = { selectedConsoleId = null },
-                            modifier = Modifier
-                                .semantics { this.selected = selectedConsoleId == null }
-                                .settingsFocus(RoundedCornerShape(8.dp)),
-                            label = { Text(stringResource(R.string.all_consoles)) }
+                            onClick = { selectedConsoleId = null }
                         )
                         ConsoleCatalog.consoles.forEach { c ->
-                            FilterChip(
+                            ChoiceChip(
+                                label = c.shortName,
                                 selected = selectedConsoleId == c.id,
-                                onClick = { selectedConsoleId = c.id },
-                                modifier = Modifier
-                                    .semantics { this.selected = selectedConsoleId == c.id }
-                                    .settingsFocus(RoundedCornerShape(8.dp)),
-                                label = { Text(c.shortName) }
+                                onClick = { selectedConsoleId = c.id }
                             )
                         }
                     }
@@ -2364,17 +2562,13 @@ private fun SettingsContent(
                                     pendingFirst = null
                                 }
                             }
-                            FilterChip(
+                            ChoiceChip(
+                                label = if (isModified) "$label → $mappedLabel" else label,
                                 selected = isSelected || isModified,
                                 onClick = onTap,
                                 modifier = Modifier
-                                    .semantics { this.selected = isSelected || isModified }
                                     .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
                                     .remapDialogConfirm(true, onTap)
-                                    .settingsFocus(RoundedCornerShape(8.dp)),
-                                label = {
-                                    Text(if (isModified) "$label → $mappedLabel" else label)
-                                }
                             )
                         }
                     }
@@ -2575,6 +2769,7 @@ private fun SettingsActionRow(
             .fillMaxWidth()
             .settingsFocus(RoundedCornerShape(10.dp))
             .clip(RoundedCornerShape(10.dp))
+            .semantics(mergeDescendants = true) { }
             .clickable(onClick = if (locked) onLockedClick else onClick)
             .padding(horizontal = 2.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -2623,7 +2818,7 @@ private fun SettingSwitchRow(
             .fillMaxWidth()
             .settingsFocus(RoundedCornerShape(16.dp), enabled = enabled || locked)
             .clip(RoundedCornerShape(16.dp))
-            .semantics {
+            .semantics(mergeDescendants = true) {
                 selected = checked
                 if (locked) stateDescription = lockedDescription
             }
@@ -2838,13 +3033,18 @@ private fun SupporterPitchSection(
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(
                     stringResource(
-                        if (unlocked) R.string.supporter_active else R.string.supporter_section
+                        when {
+                            settings.supporterViaCloudPass -> R.string.arcade_supporter_via_cloud
+                            unlocked -> R.string.supporter_active
+                            else -> R.string.supporter_section
+                        }
                     ),
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
                     stringResource(
-                        if (unlocked) R.string.supporter_thanks else R.string.supporter_intro
+                        if (unlocked && !settings.supporterViaCloudPass) R.string.supporter_thanks
+                        else R.string.supporter_intro
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2862,8 +3062,22 @@ private fun SupporterPitchSection(
                 }
             }
         }
-        if (!unlocked) {
-            Spacer(Modifier.height(12.dp))
+        if (!unlocked || settings.supporterViaCloudPass) {
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFFFBBF24).copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.65f))
+            ) {
+                Text(
+                    stringResource(R.string.arcade_badge_campaign),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFFFBBF24),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             if (BuildConfig.PLAY_BILLING) {
                 FlowRow(
                     Modifier.fillMaxWidth(),
@@ -2882,6 +3096,19 @@ private fun SupporterPitchSection(
                             } ?: stringResource(R.string.supporter_buy),
                             style = MaterialTheme.typography.labelMedium
                         )
+                    }
+                    if (settings.customCatalogSources.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = vm::openArcadeShop,
+                            modifier = Modifier.settingsFocus(RoundedCornerShape(12.dp)),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                stringResource(R.string.arcade_shop_title),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                     OutlinedButton(
                         onClick = { vm.restoreSupporter() },
@@ -3255,20 +3482,17 @@ private fun SupporterBackdropsSection(
             consoles.forEach { console ->
                 val isSelected = console.id == selectedConsole.id
                 val chipAccent = consoleStyle(console).accent
-                FilterChip(
+                ChoiceChip(
+                    label = console.shortName,
                     selected = isSelected,
                     onClick = { selectedConsoleId = console.id },
-                    modifier = Modifier
-                        .semantics { this.selected = isSelected }
-                        .settingsFocus(RoundedCornerShape(8.dp)),
-                    leadingIcon = {
+                    glyph = {
                         ConsoleIcon(
                             id = console.id,
                             tint = if (isSelected) chipAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
-                    },
-                    label = { Text(console.shortName) }
+                    }
                 )
             }
         }
@@ -3545,21 +3769,25 @@ private fun SpecialStyleChip(
     )?.value ?: 0.7f
     val shape = RoundedCornerShape(50)
     val lockedDescription = stringResource(R.string.supporter_feature)
+    val isSelected = selected
     val selectedBrush = Brush.linearGradient(listOf(SupporterGold, SupporterRose, SupporterViolet))
     val idleBrush = Brush.linearGradient(
         listOf(SupporterRose.copy(alpha = 0.16f), SupporterViolet.copy(alpha = 0.16f))
     )
     Row(
         Modifier
+            .heightIn(min = 36.dp)
             .clip(shape)
-            .background(if (selected) selectedBrush else idleBrush)
+            .background(if (isSelected) selectedBrush else idleBrush)
             .border(
                 1.4.dp,
-                if (selected) Color.White.copy(alpha = glow) else SupporterRose.copy(alpha = glow),
+                if (isSelected) Color.White.copy(alpha = glow) else SupporterRose.copy(alpha = glow),
                 shape
             )
-            .semantics {
-                this.selected = selected
+            // Unqualified `selected` here would resolve to the semantics property, not the argument.
+            .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                this.selected = isSelected
                 if (locked) stateDescription = lockedDescription
             }
             .settingsFocus(shape, SupporterGold)
@@ -3608,11 +3836,17 @@ private fun PremiumPreviewMock() {
     }
     var index by remember { mutableIntStateOf(0) }
     val reducedMotion = LocalReducedMotion.current
-    val localeLang = LocalConfiguration.current.locales[0].language
-    LaunchedEffect(reducedMotion, index) {
-        if (reducedMotion) return@LaunchedEffect
-        delay(2800)
-        index = (index + 1) % consoles.size
+    val config = LocalConfiguration.current
+    val localeLang = config.locales[0].language
+    // A short landscape phone or a 1080p TV dialog has far less vertical room than a portrait phone.
+    val shortDialog = config.screenHeightDp < 520
+    // The showcase is a display, not a control: it keeps cycling on its own, even with reduced motion,
+    // so nothing inside the preview can hold D-pad focus away from the dialog's purchase button.
+    LaunchedEffect(consoles.size) {
+        while (consoles.size > 1) {
+            delay(1300)
+            index = (index + 1) % consoles.size
+        }
     }
     val current = consoles[index]
     val currentStyle = consoleStyle(current)
@@ -3643,7 +3877,7 @@ private fun PremiumPreviewMock() {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(198.dp)
+                .height(if (shortDialog) 248.dp else 336.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(RetroInk)
                 .border(
@@ -3661,7 +3895,7 @@ private fun PremiumPreviewMock() {
             AnimatedContent(
                 targetState = index,
                 transitionSpec = {
-                    val ms = if (reducedMotion) 0 else 650
+                    val ms = if (reducedMotion) 120 else 260
                     fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
                 },
                 label = "previewWorld",
@@ -3753,7 +3987,7 @@ private fun PremiumPreviewMock() {
                 AnimatedContent(
                     targetState = index,
                     transitionSpec = {
-                        val ms = if (reducedMotion) 0 else 420
+                        val ms = if (reducedMotion) 0 else 200
                         fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
                     },
                     label = "previewHeroMark"
@@ -3788,11 +4022,13 @@ private fun PremiumPreviewMock() {
                     }
                 }
             }
-            // Interactive bottom console selector cards
+            // Passive progress strip: it marks which world is showing but takes no input at all,
+            // so the dialog's purchase button keeps the only focusable slot in this dialog.
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .focusProperties { canFocus = false }
                     .padding(horizontal = 10.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -3800,7 +4036,6 @@ private fun PremiumPreviewMock() {
                     MiniConsoleCard(
                         console = console,
                         selected = i == index,
-                        onClick = { index = i },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -3815,12 +4050,11 @@ private fun PremiumPreviewMock() {
     }
 }
 
-/** One interactive carousel slot in the preview, echoing the home system cards. */
+/** One slot of the preview's progress strip, echoing the home system cards. */
 @Composable
 private fun MiniConsoleCard(
     console: ConsoleInfo,
     selected: Boolean,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val style = consoleStyle(console)
@@ -3834,6 +4068,7 @@ private fun MiniConsoleCard(
     Box(
         modifier
             .height(60.dp)
+            .focusProperties { canFocus = false }
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
             .background(Color.Black)
@@ -3842,7 +4077,6 @@ private fun MiniConsoleCard(
                 if (selected) style.accent else Color.White.copy(alpha = 0.16f),
                 shape
             )
-            .clickable(onClick = onClick)
     ) {
         BackdropImage(console.id, Modifier.fillMaxSize(), widthPx = 320)
         Box(
@@ -3895,6 +4129,11 @@ private fun StorageLine(label: String, bytes: Long) {
         )
     }
 }
+/**
+ * Stock Material3 chips report their state through `toggleable`, which UIAutomator sees as
+ * checkable/checked with selected always false, and they keep the label as a separate
+ * clickable=false node. This pill merges its descendants and publishes the real state instead.
+ */
 @Composable
 private fun ChoiceChip(
     label: String,
@@ -3903,56 +4142,75 @@ private fun ChoiceChip(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     locked: Boolean = false,
-    onLockedClick: () -> Unit = {}
+    onLockedClick: () -> Unit = {},
+    lockedHint: String? = null,
+    glyph: @Composable (() -> Unit)? = null
 ) {
     val lockedDescription = stringResource(R.string.supporter_feature)
     val sounds = LocalUiSounds.current
-    FilterChip(
-        selected = selected,
-        onClick = {
-            if (locked) {
-                sounds.play(UiSound.Blocked)
-                onLockedClick()
-            } else if (enabled) {
-                sounds.play(UiSound.Confirm)
-                onClick()
-            }
-        },
-        // Locked choices stay in the D-pad focus chain without invoking the setting callback.
-        enabled = enabled || locked,
-        shape = OrionPill,
-        // The stock chip only tints when focused, which is invisible on an already selected chip.
+    val scheme = MaterialTheme.colorScheme
+    val isSelected = selected
+    val interactive = enabled || locked
+    val shape = OrionPill
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
-            .settingsFocus(OrionPill, enabled = enabled || locked)
-            // The inner chip clickable never reaches uiautomator as a selected state.
-            .semantics {
-                this.selected = selected
-                if (locked) stateDescription = lockedDescription
-            },
-        label = {
-            Text(
-                label,
-                color = if (locked) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                else Color.Unspecified
+            .heightIn(min = 36.dp)
+            // The stock chip only tints when focused, which is invisible on an already selected chip.
+            .settingsFocus(shape, enabled = interactive)
+            .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                this.selected = isSelected
+                if (locked) stateDescription = lockedHint ?: lockedDescription
+            }
+            .clip(shape)
+            .background(
+                when {
+                    isSelected && !locked -> scheme.secondaryContainer
+                    else -> scheme.surfaceVariant.copy(alpha = 0.55f)
+                }
             )
-        },
-        leadingIcon = when {
-            locked -> {
-                {
-                    Icon(
-                        Icons.Rounded.Lock,
-                        null,
-                        Modifier.size(13.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                    )
+            .border(
+                width = 1.dp,
+                color = if (isSelected && !locked) scheme.onSecondaryContainer.copy(alpha = 0.35f)
+                else scheme.outlineVariant.copy(alpha = 0.5f),
+                shape = shape
+            )
+            // Locked choices stay in the D-pad focus chain without invoking the setting callback.
+            .clickable(enabled = interactive) {
+                if (locked) {
+                    sounds.play(UiSound.Blocked)
+                    onLockedClick()
+                } else if (enabled) {
+                    sounds.play(UiSound.Confirm)
+                    onClick()
                 }
             }
-            selected -> {
-                { Icon(Icons.Rounded.Check, null, Modifier.size(15.dp)) }
-            }
-            else -> null
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        if (glyph != null) {
+            glyph()
+        } else if (locked) {
+            Icon(
+                Icons.Rounded.Lock,
+                null,
+                Modifier.size(13.dp),
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.5f)
+            )
+        } else if (isSelected) {
+            Icon(Icons.Rounded.Check, null, Modifier.size(15.dp), tint = scheme.onSecondaryContainer)
         }
-    )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = when {
+                locked -> scheme.onSurfaceVariant.copy(alpha = 0.5f)
+                isSelected -> scheme.onSecondaryContainer
+                else -> scheme.onSurface
+            }
+        )
+    }
 }
 
 @Composable
@@ -4083,9 +4341,71 @@ private fun ChipFlowRow(modifier: Modifier = Modifier, content: @Composable Flow
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        // Mixed chip heights otherwise sit on different baselines within one wrapped lane.
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
         content = content
     )
+}
+
+/** One detected BIOS archive or file, shown as a compact card in the horizontal BIOS status row. */
+private data class BiosCard(
+    val system: String,
+    val file: String,
+    val installed: Boolean,
+    val entries: Int,
+    val bytes: Long,
+    val missing: List<String>
+)
+
+@Composable
+private fun BiosStatusCard(card: BiosCard) {
+    val scheme = MaterialTheme.colorScheme
+    val state = stringResource(
+        if (card.installed) R.string.bios_status_installed else R.string.bios_status_missing
+    )
+    val shape = RoundedCornerShape(12.dp)
+    val tone = if (card.installed) scheme.primary else scheme.error
+    Surface(
+        shape = shape,
+        color = scheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, tone.copy(alpha = 0.4f)),
+        modifier = Modifier
+            .widthIn(min = 168.dp, max = 230.dp)
+            .settingsFocus(shape, tone)
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                "${card.system} · ${card.file}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                state,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = tone
+            )
+            if (card.entries > 0) {
+                Text(
+                    "${card.entries} · ${formatBytes(card.bytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant
+                )
+            }
+            if (card.missing.isNotEmpty()) {
+                Text(
+                    card.missing.joinToString(", "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -4160,6 +4480,7 @@ private fun EmulatorRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .settingsFocus(RoundedCornerShape(12.dp))
+            .semantics(mergeDescendants = true) { role = Role.RadioButton }
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically

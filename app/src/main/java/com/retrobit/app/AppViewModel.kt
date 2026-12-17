@@ -20,6 +20,7 @@ import com.retrobit.app.data.CorruptSettingsBackup
 import com.retrobit.app.data.DeviceClass
 import com.retrobit.app.data.EmulatorInfo
 import com.retrobit.app.data.EmulatorManager
+import com.retrobit.app.data.GameMetadata
 import com.retrobit.app.data.ImportProgress
 import com.retrobit.app.data.ImportIssue
 import com.retrobit.app.data.ImportResult
@@ -39,12 +40,20 @@ import com.retrobit.app.data.external.ExternalImportValidationException
 import com.retrobit.app.data.external.ExternalImportValidator
 import com.retrobit.app.data.external.OpenCatalogPack
 import com.retrobit.app.data.external.RbPackItem
-import com.retrobit.app.billing.SupporterPurchase
-import com.retrobit.app.billing.SupporterPurchaseGateway
+import com.retrobit.app.billing.ArcadePrice
+import com.retrobit.app.billing.ArcadeProducts
+import com.retrobit.app.billing.ArcadeReviewTrigger
+import com.retrobit.app.billing.ArcadeShopNavigator
+import com.retrobit.app.billing.ArcadeStore
+import com.retrobit.app.billing.ArcadeStoreResult
+import com.retrobit.app.billing.SupporterInventory
 import com.retrobit.app.billing.SupporterPurchaseResult
+import com.retrobit.app.data.ArcadeWalletRepository
+import com.retrobit.app.data.ArcadeWalletState
 import com.retrobit.app.ui.player.RetroPlayerActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -78,6 +87,7 @@ import java.net.URLEncoder
 import java.util.Locale
 
 private const val PREFETCH_GAP_MS = 25L
+private const val OPEN_CATALOG_METADATA = "open_catalog"
 private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Retrobit/1.0"
 
@@ -114,7 +124,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<SettingsData> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsData())
 
-    val settingsLoaded: StateFlow<Boolean> = settingsRepository.settings
+    val settingsLoaded: StateFlow<Boolean> = settingsRepository.storedSettings
         .map { true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -218,40 +228,73 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val livePreview: StateFlow<SupporterLivePreview?> = _livePreview.asStateFlow()
     private var livePreviewJob: Job? = null
 
-    private val billingGateway: SupporterPurchaseGateway =
-        SupporterPurchase.create(app) { result -> handlePurchaseResult(result) }
+    private val wallet = ArcadeWalletRepository.get(app)
+    val arcadeWallet: StateFlow<ArcadeWalletState> = wallet.state
+    private val _arcadePrices = MutableStateFlow<Map<String, ArcadePrice>>(emptyMap())
+    val arcadePrices: StateFlow<Map<String, ArcadePrice>> = _arcadePrices.asStateFlow()
+    private val _arcadeShopVisible = MutableStateFlow(false)
+    val arcadeShopVisible: StateFlow<Boolean> = _arcadeShopVisible.asStateFlow()
+    val pendingInAppReview: StateFlow<Boolean> = ArcadeReviewTrigger.pending
+
+    private val arcadeStore = ArcadeStore.create(app, ::handleArcadeResult).also { gateway ->
+        (gateway as? SupporterInventory)?.onSupporterAbsent = {
+            handlePurchaseResult(SupporterPurchaseResult.EntitlementSynced(active = false))
+        }
+    }
 
     private val coverLoading = mutableSetOf<String>()
     private var prefetchJob: Job? = null
 
-    private val _gameMetadata = MutableStateFlow<Map<String, com.retrobit.app.data.GameMetadata>>(emptyMap())
-    val gameMetadata: StateFlow<Map<String, com.retrobit.app.data.GameMetadata>> = _gameMetadata.asStateFlow()
-    fun metadataFor(game: LibraryGame): com.retrobit.app.data.GameMetadata? =
+    private val _gameMetadata = MutableStateFlow<Map<String, GameMetadata>>(emptyMap())
+    val gameMetadata: StateFlow<Map<String, GameMetadata>> = _gameMetadata.asStateFlow()
+
+    private fun catalogItemFor(game: LibraryGame): RbPackItem? =
+        if (game.isCloudRom) externalImporter.decodeCloudPayload(game.pendingEntry)?.item else null
+
+    fun catalogRegionFor(game: LibraryGame): String? =
+        catalogItemFor(game)?.region?.takeIf(String::isNotBlank)
+
+    private fun RbPackItem?.mergeMetadata(metadata: GameMetadata?): GameMetadata? {
+        val genre = this?.genre?.takeIf(String::isNotBlank)
+        val year = this?.year
+        if (genre == null && year == null) return metadata
+        if (metadata == null) return GameMetadata(year = year, genre = genre, source = OPEN_CATALOG_METADATA)
+        if ((genre == null || genre == metadata.genre) && (year == null || year == metadata.year)) return metadata
+        return metadata.copy(year = year ?: metadata.year, genre = genre ?: metadata.genre)
+    }
+
+    fun metadataFor(game: LibraryGame): GameMetadata? = catalogItemFor(game).mergeMetadata(
         _gameMetadata.value[game.id] ?: container.gameMetadataRepository.localFor(game)
+    )
 
     /** Preloads local, cached, and known-multiplayer metadata for the visible console list off the UI thread. */
     fun preloadConsoleMetadata(games: List<LibraryGame>) {
         if (_importing.value || games.isEmpty()) return
         viewModelScope.launch(Dispatchers.Default) {
             val loaded = container.gameMetadataRepository.preloadLocalAndCached(games)
-            if (loaded.isNotEmpty()) {
-                _gameMetadata.update { current ->
-                    val merged = HashMap(current)
-                    loaded.forEach { (id, meta) ->
-                        val prev = merged[id]
-                        merged[id] = when {
-                            prev == null -> meta
-                            prev.source == "catalog_hint" && meta.source != "catalog_hint" -> {
-                                if (meta.players.isNullOrBlank() && !prev.players.isNullOrBlank()) {
-                                    meta.copy(players = prev.players)
-                                } else meta
-                            }
-                            meta.players.isNullOrBlank() && !prev.players.isNullOrBlank() -> prev
-                            else -> prev
-                        }
-                    }
-                    merged
+            val catalogItems = buildMap {
+                games.forEach { game ->
+                    catalogItemFor(game)?.let { put(game.id, it) }
                 }
+            }
+            _gameMetadata.update { current ->
+                val merged = HashMap(current)
+                for (id in loaded.keys + catalogItems.keys) {
+                    val meta = loaded[id]
+                    val prev = current[id]
+                    val base = when {
+                        meta == null -> prev
+                        prev == null || prev.source == OPEN_CATALOG_METADATA -> meta
+                        prev.source == "catalog_hint" && meta.source != "catalog_hint" -> {
+                            if (meta.players.isNullOrBlank() && !prev.players.isNullOrBlank()) {
+                                meta.copy(players = prev.players)
+                            } else meta
+                        }
+                        else -> prev
+                    }
+                    catalogItems[id].mergeMetadata(base)?.let { merged[id] = it }
+                }
+                merged
             }
         }
     }
@@ -262,16 +305,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Only the selected preview/detail requests remote metadata, never every row in a ROM set. */
     suspend fun ensureMetadata(game: LibraryGame) {
+        val item = catalogItemFor(game)
         val existing = _gameMetadata.value[game.id] ?: container.gameMetadataRepository.localFor(game)
-        if (_importing.value || (existing != null && existing.source != "catalog_hint")) return
+        if (item != null) {
+            _gameMetadata.update { current ->
+                val merged = item.mergeMetadata(current[game.id] ?: existing)
+                if (merged != null) current + (game.id to merged) else current
+            }
+        }
+        if (_importing.value || (existing != null &&
+                existing.source != "catalog_hint" && existing.source != OPEN_CATALOG_METADATA)
+        ) return
         // Called from the selection's LaunchedEffect: scrolling away cancels queued work.
         kotlinx.coroutines.delay(180)
         val metadata = container.gameMetadataRepository.metadataForLibrary(game)
         if (metadata != null) {
-            val resolved = if (metadata.players.isNullOrBlank() && !existing?.players.isNullOrBlank()) {
-                metadata.copy(players = existing?.players)
-            } else metadata
-            _gameMetadata.update { it + (game.id to resolved) }
+            _gameMetadata.update { current ->
+                val players = (current[game.id] ?: existing)?.players
+                val resolved = if (metadata.players.isNullOrBlank() && !players.isNullOrBlank()) {
+                    metadata.copy(players = players)
+                } else metadata
+                current + (game.id to checkNotNull(item.mergeMetadata(resolved)))
+            }
         }
     }
 
@@ -284,7 +339,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshEmulators()
         refreshStorage()
         refreshCorruptSettings()
-        runCatching { billingGateway.start() }
+        runCatching { arcadeStore.start() }
+        viewModelScope.launch(vmErrorHandler) {
+            while (isActive) {
+                wallet.refreshDailyRefill()
+                delay((arcadeWallet.value.nextRefillEpochMs - System.currentTimeMillis()).coerceIn(1000L, 86_400_000L))
+            }
+        }
         viewModelScope.launch(Dispatchers.IO + vmErrorHandler) {
             runCatching { coreManager.ensureSavesRecovered() }
             runCatching { coverRepository.ensureCacheLoaded() }
@@ -298,7 +359,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // The test toggle may have unlocked the same package before this build was installed;
         // a non-test build must never inherit that state (no billing event is required).
         viewModelScope.launch {
-            val current = settingsRepository.settings.first()
+            val current = settingsRepository.storedSettings.first()
             if (current.supporterUnlocked &&
                 current.supporterSource == SettingsData.SUPPORTER_SOURCE_TEST &&
                 !BuildConfig.SUPPORTER_TEST_UNLOCK
@@ -310,7 +371,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        runCatching { billingGateway.close() }
+        runCatching { arcadeStore.close() }
     }
 
     // region library
@@ -333,7 +394,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        if (_coverUrls.value.containsKey(key) || !coverLoading.add(key)) return
+        if (!coverLoading.add(key)) return
         viewModelScope.launch(vmErrorHandler) {
             try {
                 val url = coverRepository.coverForLibrary(game)
@@ -691,12 +752,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestCatalogPack(source: CustomCatalogSource, pack: OpenCatalogPack) = prepareExternalImport {
         val manifest = externalImporter.fetchCatalogPack(source, pack, settings.value.allowExternalLocalNetwork)
-        ExternalImportRequest.Pack(manifest.name, manifest = manifest)
+        ExternalImportRequest.Pack(manifest.name, manifest = manifest, catalogUrl = source.url)
     }
 
-    fun requestCatalogItem(item: RbPackItem) = prepareExternalImport {
+    fun requestCatalogItem(
+        item: RbPackItem,
+        catalogUrl: String? = null,
+        catalogBios: List<RbPackItem> = emptyList()
+    ) = prepareExternalImport {
         val validated = ExternalImportValidator(settings.value.allowExternalLocalNetwork).validateItem(item, item.type)
-        if (validated.type == "bios") ExternalImportRequest.Bios(validated) else ExternalImportRequest.Rom(validated)
+        if (validated.type == "bios") ExternalImportRequest.Bios(validated)
+        else ExternalImportRequest.Rom(validated, catalogUrl = catalogUrl, catalogBios = catalogBios)
     }
 
     private var preparingExternalCount = 0
@@ -727,7 +793,284 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (_pendingExternalImport.value === request) _pendingExternalImport.value = externalRequests.removeFirstOrNull()
     }
 
-    fun confirmExternalImport(request: ExternalImportRequest) {
+    fun addCloudExternalImport(request: ExternalImportRequest) {
+        if (_pendingExternalImport.value !== request || _importing.value) return
+        cancelExternalImport(request)
+        val entries: List<Triple<RbPackItem, String?, List<RbPackItem>>> = when (request) {
+            is ExternalImportRequest.Rom -> listOf(Triple(request.item, request.catalogUrl, request.catalogBios))
+            is ExternalImportRequest.Pack -> {
+                val manifest = request.manifest ?: return
+                manifest.items.map { Triple(it, request.catalogUrl, manifest.bios) }
+            }
+            else -> return
+        }
+        if (entries.isEmpty()) return
+        completeOnboarding()
+        viewModelScope.launch(vmErrorHandler) {
+            val games = withContext(Dispatchers.IO) {
+                val validator = ExternalImportValidator(settings.value.allowExternalLocalNetwork)
+                entries.mapNotNull { (rawItem, catalogUrl, catalogBios) ->
+                    runCatching {
+                        val item = validator.validateItem(rawItem, "rom")
+                        val payload = com.retrobit.app.data.external.CloudRomPayload(
+                            item = item,
+                            catalogUrl = catalogUrl,
+                            bios = catalogBios.filter { it.console == item.console }
+                        )
+                        val title = item.title?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: item.filename.substringBeforeLast('.')
+                        val cloudPath = "cloud://${item.console}/${item.filename.lowercase(java.util.Locale.ROOT)}:${item.url.hashCode()}"
+                        val id = "cloud_" + java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(cloudPath.toByteArray())
+                            .take(8).joinToString("") { "%02x".format(it) }
+                        LibraryGame(
+                            id = id,
+                            title = title,
+                            consoleId = item.console,
+                            filePath = cloudPath,
+                            fileName = item.filename,
+                            coverUrl = item.boxart,
+                            pendingEntry = externalImporter.encodeCloudPayload(payload)
+                        )
+                    }.getOrNull()
+                }
+            }
+            if (games.isNotEmpty()) {
+                val added = libraryRepository.addLibraryGames(games)
+                val targetGame = added.firstOrNull() ?: games.first()
+                emit(R.string.cloud_game_added, if (added.isNotEmpty()) added.size else games.size)
+                refreshStorage()
+                prefetchCovers()
+                if (request is ExternalImportRequest.Rom) {
+                    playLibrary(targetGame)
+                }
+            } else {
+                emit(R.string.external_import_invalid)
+            }
+        }
+    }
+
+    fun addCloudItemsBulk(
+        items: List<RbPackItem>,
+        catalogUrl: String?,
+        catalogBios: List<RbPackItem>
+    ) {
+        if (items.isEmpty() || _importing.value) return
+        completeOnboarding()
+        viewModelScope.launch(vmErrorHandler) {
+            val games = withContext(Dispatchers.IO) {
+                val validator = ExternalImportValidator(settings.value.allowExternalLocalNetwork)
+                items.mapNotNull { rawItem ->
+                    runCatching {
+                        val item = validator.validateItem(rawItem, "rom")
+                        val payload = com.retrobit.app.data.external.CloudRomPayload(
+                            item = item,
+                            catalogUrl = catalogUrl,
+                            bios = catalogBios.filter { it.console == item.console }
+                        )
+                        val title = item.title?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: item.filename.substringBeforeLast('.')
+                        val cloudPath = "cloud://${item.console}/${item.filename.lowercase(java.util.Locale.ROOT)}:${item.url.hashCode()}"
+                        val id = "cloud_" + java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(cloudPath.toByteArray())
+                            .take(8).joinToString("") { "%02x".format(it) }
+                        LibraryGame(
+                            id = id,
+                            title = title,
+                            consoleId = item.console,
+                            filePath = cloudPath,
+                            fileName = item.filename,
+                            coverUrl = item.boxart,
+                            pendingEntry = externalImporter.encodeCloudPayload(payload)
+                        )
+                    }.getOrNull()
+                }
+            }
+            if (games.isNotEmpty()) {
+                val added = libraryRepository.addLibraryGames(games)
+                emit(R.string.cloud_game_added, if (added.isNotEmpty()) added.size else games.size)
+                refreshStorage()
+                prefetchCovers()
+            } else {
+                emit(R.string.external_import_invalid)
+            }
+        }
+    }
+
+    private val _savingCloudGameId = MutableStateFlow<String?>(null)
+    val savingCloudGameId: StateFlow<String?> = _savingCloudGameId.asStateFlow()
+
+    private val _savingCloudProgress = MutableStateFlow<com.retrobit.app.data.external.CloudLoadProgress?>(null)
+    val savingCloudProgress: StateFlow<com.retrobit.app.data.external.CloudLoadProgress?> = _savingCloudProgress.asStateFlow()
+
+    fun cloudRomSize(game: LibraryGame): Long? {
+        if (!game.isCloudRom) return null
+        val payload = externalImporter.decodeCloudPayload(game.pendingEntry) ?: return null
+        val partSizes = payload.item.files.mapNotNull { it.size?.takeIf { s -> s > 0L } }
+        return when {
+            partSizes.isNotEmpty() -> partSizes.sum()
+            payload.item.size != null && payload.item.size > 0L -> payload.item.size
+            else -> null
+        }
+    }
+
+    fun saveCloudGamePermanently(game: LibraryGame) {
+        if (!game.isCloudRom || _savingCloudGameId.value != null || _importing.value) return
+        _savingCloudGameId.value = game.id
+        _savingCloudProgress.value = com.retrobit.app.data.external.CloudLoadProgress(
+            stage = com.retrobit.app.data.external.CloudLoadStage.GAME,
+            filename = game.fileName,
+            downloadedBytes = 0L,
+            totalBytes = cloudRomSize(game)
+        )
+        viewModelScope.launch(vmErrorHandler) {
+            try {
+                wallet.refreshDailyRefill()
+                val cost = if (arcadeWallet.value.hasUnlimitedPass) 0 else ArcadeWalletRepository.COST_CLOUD_SAVE
+                val allowed = wallet.withCharge(cost) { commit ->
+                    val permanent = externalImporter.persistCloudRomToLibrary(
+                        game = game,
+                        allowLocalNetwork = settings.value.allowExternalLocalNetwork,
+                        onProgress = { _savingCloudProgress.value = it }
+                    )
+                    libraryRepository.updateGameStorage(game.id, permanent.absolutePath, null)
+                    commit()
+                }
+                if (!allowed) {
+                    showInsufficientTokens(cost)
+                    return@launch
+                }
+                refreshStorage()
+                emit(R.string.cloud_save_permanent_done)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: com.retrobit.app.data.external.CloudOfflineException) {
+                emit(R.string.cloud_error_offline)
+            } catch (_: Exception) {
+                emit(R.string.import_error)
+            } finally {
+                _savingCloudGameId.value = null
+                _savingCloudProgress.value = null
+            }
+        }
+    }
+
+    private val _compactingStorage = MutableStateFlow(false)
+    val compactingStorage: StateFlow<Boolean> = _compactingStorage.asStateFlow()
+
+    fun compactLibraryStorage() {
+        if (_compactingStorage.value || _importing.value) return
+        _compactingStorage.value = true
+        activeImportJob = viewModelScope.launch(vmErrorHandler) {
+            try {
+                val result = importer.compactLibraryRoms { _importProgress.value = it }
+                if (result.compacted > 0) {
+                    val freed = android.text.format.Formatter.formatShortFileSize(app, result.bytesSaved)
+                    emit(R.string.storage_compact_result, result.compacted, freed)
+                } else {
+                    emit(R.string.storage_compact_none)
+                }
+            } catch (error: CancellationException) {
+                if (importCancelledByUser) emit(R.string.import_cancelled)
+                throw error
+            } catch (_: Exception) {
+                emit(R.string.import_error)
+            } finally {
+                importCancelledByUser = false
+                activeImportJob = null
+                _importProgress.value = null
+                _compactingStorage.value = false
+                refreshStorage()
+            }
+        }
+    }
+
+    fun clearRomCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            importer.clearUnpackedRomCache()
+            externalImporter.clearCloudRomCache()
+            refreshStorage()
+            emit(R.string.storage_cache_cleared)
+        }
+    }
+
+    private val _catalogSyncProgress = MutableStateFlow<com.retrobit.app.data.external.CatalogShelfSyncProgress?>(null)
+    val catalogSyncProgress: StateFlow<com.retrobit.app.data.external.CatalogShelfSyncProgress?> = _catalogSyncProgress.asStateFlow()
+
+    private val _syncingCatalog = MutableStateFlow(false)
+    val syncingCatalog: StateFlow<Boolean> = _syncingCatalog.asStateFlow()
+
+    private var catalogSyncJob: kotlinx.coroutines.Job? = null
+    private var catalogSyncCancelledByUser = false
+
+    fun syncCatalogToShelf(
+        source: CustomCatalogSource,
+        mode: com.retrobit.app.data.external.CatalogShelfSyncMode
+    ) {
+        if (mode == com.retrobit.app.data.external.CatalogShelfSyncMode.NONE || _syncingCatalog.value) return
+        _syncingCatalog.value = true
+        catalogSyncCancelledByUser = false
+        _catalogSyncProgress.value = com.retrobit.app.data.external.CatalogShelfSyncProgress(0, 0, 0)
+        catalogSyncJob = viewModelScope.launch(vmErrorHandler) {
+            var totalAdded = 0
+            try {
+                externalImporter.fetchCatalogShelfPages(
+                    source = source,
+                    allowLocalNetwork = settings.value.allowExternalLocalNetwork,
+                    verifiedOnly = mode == com.retrobit.app.data.external.CatalogShelfSyncMode.VERIFIED_ONLY
+                ) { batch, fetchedSoFar, total ->
+                    val added = if (batch.isNotEmpty()) libraryRepository.addLibraryGames(batch) else emptyList()
+                    totalAdded += added.size
+                    _catalogSyncProgress.value = com.retrobit.app.data.external.CatalogShelfSyncProgress(
+                        addedSoFar = totalAdded,
+                        fetchedSoFar = fetchedSoFar,
+                        total = total
+                    )
+                }
+                if (totalAdded > 0) {
+                    completeOnboarding()
+                    refreshStorage()
+                    emit(R.string.catalog_sync_done, totalAdded)
+                } else {
+                    emit(R.string.catalog_sync_already_added)
+                }
+            } catch (error: CancellationException) {
+                if (catalogSyncCancelledByUser) {
+                    if (totalAdded > 0) {
+                        completeOnboarding()
+                        refreshStorage()
+                        emit(R.string.catalog_sync_done, totalAdded)
+                    } else {
+                        emit(R.string.catalog_sync_cancelled)
+                    }
+                }
+                throw error
+            } catch (_: Exception) {
+                if (totalAdded > 0) {
+                    completeOnboarding()
+                    refreshStorage()
+                    emit(R.string.catalog_sync_done, totalAdded)
+                } else {
+                    emit(R.string.catalog_sync_failed)
+                }
+            } finally {
+                catalogSyncCancelledByUser = false
+                catalogSyncJob = null
+                _catalogSyncProgress.value = null
+                _syncingCatalog.value = false
+            }
+        }
+    }
+
+    fun cancelCatalogSync() {
+        catalogSyncCancelledByUser = true
+        catalogSyncJob?.cancel()
+    }
+
+    fun confirmExternalImport(
+        request: ExternalImportRequest,
+        catalogSyncMode: com.retrobit.app.data.external.CatalogShelfSyncMode = com.retrobit.app.data.external.CatalogShelfSyncMode.NONE
+    ) {
         if (_pendingExternalImport.value !== request || _importing.value) return
         cancelExternalImport(request)
         if (request is ExternalImportRequest.CatalogFeed) {
@@ -735,6 +1078,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val saved = addCustomCatalogSource(request.source.url, request.source.name.orEmpty())
                 _openCatalogSource.value = saved
                 emit(R.string.catalog_source_added)
+                if (catalogSyncMode != com.retrobit.app.data.external.CatalogShelfSyncMode.NONE) {
+                    syncCatalogToShelf(saved, catalogSyncMode)
+                }
             }
             return
         }
@@ -750,27 +1096,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         completeOnboarding()
         _importing.value = true
         _importProgress.value = ImportProgress(scanning = true)
-        viewModelScope.launch {
+        activeImportJob = viewModelScope.launch {
             try {
-                val result = externalImporter.import(request, settings.value.allowExternalLocalNetwork) { progress ->
-                    _externalImportProgress.value = progress
-                    // Byte updates only affect the catalog's download bar.
-                    val current = _importProgress.value
-                    if (current?.current != progress.completedItems || current.fileName != progress.filename ||
-                        current.total != progress.totalItems) {
-                        _importProgress.value = ImportProgress(
-                            progress.completedItems, progress.totalItems, progress.filename
-                        )
+                val cost = if (request is ExternalImportRequest.Rom || request is ExternalImportRequest.Pack) {
+                    wallet.refreshDailyRefill()
+                    wallet.externalImportCost(request, arcadeWallet.value.hasUnlimitedPass)
+                } else 0
+                val allowed = wallet.withCharge(cost) { commit ->
+                    val result = externalImporter.import(
+                        request, settings.value.allowExternalLocalNetwork, onFirstImported = commit
+                    ) { progress ->
+                        _externalImportProgress.value = progress
+                        // Byte updates only affect the catalog's download bar.
+                        val current = _importProgress.value
+                        if (current?.current != progress.completedItems || current.fileName != progress.filename ||
+                            current.total != progress.totalItems) {
+                            _importProgress.value = ImportProgress(
+                                progress.completedItems, progress.totalItems, progress.filename
+                            )
+                        }
                     }
+                    emit(R.string.external_import_result, result.imported, result.skipped, result.failed)
                 }
-                emit(R.string.external_import_result, result.imported, result.skipped, result.failed)
+                if (!allowed) showInsufficientTokens(cost)
             } catch (error: CancellationException) {
+                if (importCancelledByUser) emit(R.string.import_cancelled)
                 throw error
             } catch (error: ExternalImportValidationException) {
                 emit(error.messageResId)
             } catch (_: Exception) {
                 emit(R.string.import_error)
             } finally {
+                importCancelledByUser = false
+                activeImportJob = null
                 _externalImportProgress.value = null
                 _importProgress.value = null
                 _importing.value = false
@@ -779,8 +1137,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var activeImportJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var importCancelledByUser: Boolean = false
+
+    fun cancelImport() {
+        val job = activeImportJob ?: return
+        if (!job.isActive) return
+        importCancelledByUser = true
+        job.cancel()
+    }
+
     fun importUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        importLibrary { onProgress -> importer.importUris(uris, onProgress) }
+    }
+
+    fun importRomFolder(uri: Uri) {
+        importLibrary { onProgress -> importer.importFolder(uri, onProgress) }
+    }
+
+    private fun importLibrary(runImport: suspend ((ImportProgress) -> Unit) -> ImportResult) {
         if (_importing.value) {
             emit(R.string.import_library_locked)
             return
@@ -788,15 +1165,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         completeOnboarding()
         _importing.value = true
         _importProgress.value = ImportProgress(scanning = true)
-        viewModelScope.launch {
+        activeImportJob = viewModelScope.launch {
             try {
-                val result = importer.importUris(uris) { _importProgress.value = it }
+                val result = runImport { _importProgress.value = it }
                 finishImport(result)
             } catch (error: CancellationException) {
+                if (importCancelledByUser) emit(R.string.import_cancelled)
                 throw error
             } catch (_: Exception) {
                 emit(R.string.import_error)
             } finally {
+                importCancelledByUser = false
+                activeImportJob = null
                 _importing.value = false
                 _importProgress.value = null
                 refreshBiosFiles()
@@ -818,7 +1198,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         completeOnboarding()
         _importing.value = true
         _importProgress.value = ImportProgress(scanning = true)
-        viewModelScope.launch(vmErrorHandler) {
+        activeImportJob = viewModelScope.launch(vmErrorHandler) {
             try {
                 var merged: ImportResult? = null
                 for (uri in uris) {
@@ -827,10 +1207,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 merged?.let(::finishZipImport)
             } catch (error: CancellationException) {
+                if (importCancelledByUser) emit(R.string.import_cancelled)
                 throw error
             } catch (_: Exception) {
                 emit(R.string.import_error)
             } finally {
+                importCancelledByUser = false
+                activeImportJob = null
                 _importing.value = false
                 _importProgress.value = null
                 refreshBiosFiles()
@@ -1014,7 +1397,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playLibrary(game: LibraryGame) {
+    fun playLibrary(game: LibraryGame, onLaunched: () -> Unit = {}) {
         if (_importing.value) {
             emit(R.string.import_library_locked)
             return
@@ -1022,6 +1405,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val console = ConsoleCatalog.get(game.consoleId)
         if (console == null) {
             emit(R.string.launch_failed)
+            return
+        }
+        if (game.isCloudRom) {
+            if (console.cores.isEmpty()) {
+                emit(R.string.external_player_required)
+                return
+            }
+            if (launchInternalPlayer(game.id)) onLaunched()
             return
         }
         if (!game.filePath.startsWith("content://") && !File(game.filePath).exists()) {
@@ -1033,7 +1424,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 emit(R.string.external_player_required)
                 return
             }
-            launchInternalPlayer(game.id)
+            if (launchInternalPlayer(game.id)) onLaunched()
             return
         }
         viewModelScope.launch {
@@ -1041,12 +1432,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .takeIf { it.isNotBlank() && EmulatorManager.supportsConsole(it, game.consoleId) }
                 ?: EmulatorManager.preferredFor(app, game.consoleId)
             val result = withContext(Dispatchers.IO) {
-                val file = if (game.filePath.startsWith("content://")) importer.prepareRom(game) else File(game.filePath)
+                val file = if (game.filePath.startsWith("content://") || game.pendingEntry != null) {
+                    importer.prepareRom(game)
+                } else {
+                    File(game.filePath)
+                }
                 if (file == null) EmulatorManager.LaunchResult.MISSING_FILE
                 else EmulatorManager.launchFile(app, file, game.consoleId, preferred)
             }
             when (result) {
-                EmulatorManager.LaunchResult.STARTED -> libraryRepository.markPlayed(game.id)
+                EmulatorManager.LaunchResult.STARTED -> {
+                    onLaunched()
+                    libraryRepository.markPlayed(game.id)
+                }
                 EmulatorManager.LaunchResult.MISSING_FILE -> emit(R.string.file_missing)
                 EmulatorManager.LaunchResult.NO_TARGET -> emit(R.string.no_emulator_title)
                 EmulatorManager.LaunchResult.FAILED -> emit(R.string.launch_failed)
@@ -1065,18 +1463,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val lastInternalLaunchMs = java.util.concurrent.atomic.AtomicLong(0L)
 
-    private fun launchInternalPlayer(libraryId: String) {
+    private fun launchInternalPlayer(libraryId: String): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
         val prev = lastInternalLaunchMs.get()
-        if (now - prev < 2000L || !lastInternalLaunchMs.compareAndSet(prev, now)) return
+        if (now - prev < 2000L || !lastInternalLaunchMs.compareAndSet(prev, now)) return false
         val intent = Intent(app, RetroPlayerActivity::class.java)
             .putExtra(RetroPlayerActivity.EXTRA_LIBRARY_ID, libraryId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { app.startActivity(intent) }
+        return runCatching { app.startActivity(intent) }
             .onFailure {
                 lastInternalLaunchMs.set(0L)
                 emit(R.string.launch_failed)
-            }
+            }.isSuccess
     }
 
     val builtinCores: List<LibretroCore> = com.retrobit.app.data.CoreManager.CORES
@@ -1250,20 +1648,99 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.clearGamepadForGame(gameId) }
     }
 
-    // region supporter
+    // region Arcade and supporter
 
-    fun refreshBilling() {
-        runCatching { billingGateway.refresh() }
+    fun openArcadeShop() { _arcadeShopVisible.value = true }
+    fun closeArcadeShop() { _arcadeShopVisible.value = false }
+    fun consumeInAppReview() = ArcadeReviewTrigger.consume()
+
+    fun checkPendingReviewAndShop() {
+        if (ArcadeShopNavigator.consume()) openArcadeShop()
     }
 
-    fun purchaseSupporter(activity: Activity) {
-        runCatching { billingGateway.purchase(activity) }
+    private fun showInsufficientTokens(cost: Int) {
+        emit(R.string.arcade_tokens_needed, cost)
+        openArcadeShop()
+    }
+
+    fun refreshBilling() {
+        checkPendingReviewAndShop()
+        refreshArcadeStore()
+    }
+
+    fun refreshArcadeStore() {
+        viewModelScope.launch(vmErrorHandler) { wallet.refreshDailyRefill() }
+        runCatching { arcadeStore.refresh() }
+    }
+
+    fun buyArcadeProduct(activity: Activity, offerKey: String) {
+        runCatching { arcadeStore.purchase(activity, offerKey) }
             .onFailure { emit(R.string.supporter_purchase_failed) }
     }
 
-    fun restoreSupporter() {
-        runCatching { billingGateway.restore() }
+    fun restoreArcadePurchases() {
+        runCatching { arcadeStore.restore() }
             .onFailure { emit(R.string.supporter_store_unavailable) }
+    }
+
+    fun debugArcadeGrantTokens(delta: Int) {
+        if (!BuildConfig.SUPPORTER_TEST_UNLOCK) return
+        viewModelScope.launch(vmErrorHandler) { wallet.debugGrantTokens(delta) }
+    }
+
+    fun debugArcadeSetTokens(value: Int) {
+        if (!BuildConfig.SUPPORTER_TEST_UNLOCK) return
+        viewModelScope.launch(vmErrorHandler) { wallet.debugSetTokens(value) }
+    }
+
+    fun debugArcadeToggleUnlimited() {
+        if (!BuildConfig.SUPPORTER_TEST_UNLOCK) return
+        viewModelScope.launch(vmErrorHandler) { wallet.debugToggleUnlimited() }
+    }
+
+    fun debugArcadeReset() {
+        if (!BuildConfig.SUPPORTER_TEST_UNLOCK) return
+        viewModelScope.launch(vmErrorHandler) { wallet.debugResetWallet() }
+    }
+
+    private fun handleArcadeResult(result: ArcadeStoreResult) {
+        when (result) {
+            is ArcadeStoreResult.Prices -> {
+                _arcadePrices.value = result.offers
+                _supporterPrice.value = result.offers[ArcadeProducts.SUPPORTER_PACK]?.formatted
+            }
+            // Enter the wallet's non-cancellable transaction even if close raced consumeAsync.
+            is ArcadeStoreResult.TokensPurchased -> viewModelScope.launch(
+                vmErrorHandler, start = CoroutineStart.UNDISPATCHED
+            ) {
+                if (wallet.creditPurchasedTokens(result.amount, result.purchaseToken)) {
+                    emit(R.string.arcade_purchase_success_tokens, result.amount)
+                }
+            }
+            is ArcadeStoreResult.CloudPassSynced -> viewModelScope.launch(vmErrorHandler) {
+                if (wallet.syncCloudPass(result.active)) emit(R.string.arcade_purchase_success_pass)
+            }
+            is ArcadeStoreResult.SupporterPurchased ->
+                handlePurchaseResult(SupporterPurchaseResult.Purchased(SettingsData.SUPPORTER_SOURCE_PLAY))
+            ArcadeStoreResult.Pending -> {
+                // Play already presents its pending-payment sheet. The Supporter screen's
+                // pending label must only be used for a pending supporter_pack.
+                if ((arcadeStore as? SupporterInventory)?.supporterPending == true) {
+                    handlePurchaseResult(SupporterPurchaseResult.Pending)
+                }
+            }
+            ArcadeStoreResult.StoreUnavailable -> emit(R.string.supporter_store_unavailable)
+            ArcadeStoreResult.RestoredNone -> emit(R.string.supporter_restore_not_found)
+            is ArcadeStoreResult.Failed -> emit(R.string.supporter_purchase_failed)
+        }
+    }
+
+    fun purchaseSupporter(activity: Activity) {
+        buyArcadeProduct(activity, ArcadeProducts.SUPPORTER_PACK)
+    }
+
+    fun restoreSupporter() {
+        restoreArcadePurchases()
     }
 
     /** Validates offline on a worker thread; the KDF takes long enough to stall the UI thread. */
@@ -1464,12 +1941,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _supporterPending.value = false
                 val preview = _livePreview.value
                 clearLivePreview()
-                viewModelScope.launch {
-                    val wasUnlocked = settings.value.supporterUnlocked
-                    settingsRepository.setSupporter(true, result.source)
+                viewModelScope.launch(vmErrorHandler) {
+                    val current = settingsRepository.storedSettings.first()
+                    if (!current.supporterUnlocked || current.supporterSource != result.source) {
+                        settingsRepository.setSupporter(true, result.source)
+                    }
                     preview?.themeId?.let { settingsRepository.setTheme(it) }
                     preview?.paletteId?.let { settingsRepository.setMaterialPalette(it) }
-                    if (!wasUnlocked) emit(R.string.supporter_unlocked_msg)
+                    if (result.source == SettingsData.SUPPORTER_SOURCE_PLAY && wallet.claimSupporterCampaignBonusOnce()) {
+                        emit(R.string.arcade_purchase_success_supporter_bonus)
+                    } else if (!current.supporterUnlocked) {
+                        emit(R.string.supporter_unlocked_msg)
+                    }
                 }
             }
             SupporterPurchaseResult.Pending -> {
@@ -1485,8 +1968,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             is SupporterPurchaseResult.EntitlementSynced -> {
                 if (!result.active) {
                     _supporterPending.value = false
-                    viewModelScope.launch {
-                        val current = settings.value
+                    viewModelScope.launch(vmErrorHandler) {
+                        val current = settingsRepository.storedSettings.first()
                         val stalePlayUnlock = current.supporterSource == SettingsData.SUPPORTER_SOURCE_PLAY &&
                             !BuildConfig.SUPPORTER_TEST_UNLOCK
                         // A sideload key unlock must not survive installing the store build over it.

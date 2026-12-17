@@ -16,6 +16,7 @@ import com.retrobit.app.ui.components.HatDpad
 import com.retrobit.app.ui.player.ControllerPorts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,6 +47,9 @@ import com.retrobit.app.ui.screens.RemotePadInput
 class MainActivity : AppCompatActivity() {
 
     private val viewModel: AppViewModel by viewModels()
+    private val romFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let(viewModel::importRomFolder)
+    }
     private val gamepadNavigation = GamepadNavigation(holdUp = true) { dispatchKeyEvent(it) }
     private val hats = mutableMapOf<Int, HatDpad>()
     private val inputManager by lazy { getSystemService(InputManager::class.java) }
@@ -114,7 +118,7 @@ class MainActivity : AppCompatActivity() {
                     themeId = livePreview?.themeId ?: settings.effectiveTheme,
                     paletteId = livePreview?.paletteId ?: settings.effectiveMaterialPalette
                 ) {
-                    RetrobitApp(viewModel)
+                    RetrobitApp(viewModel, onSelectRomFolder = { romFolderPicker.launch(null) })
                 }
             }
         }
@@ -138,7 +142,9 @@ class MainActivity : AppCompatActivity() {
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (PhonePadLan.isRemoteDevice(event.deviceId)) {
+        if (PhonePadLan.isRemoteDevice(event.deviceId) ||
+            event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
+        ) {
             inputModeManager?.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
         }
         GamepadSession.noteSource(event.source, event.deviceId)
@@ -179,15 +185,22 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         GamepadSession.noteSource(event.source, event.deviceId)
         val device = event.device
-        var hatChanged = false
         if (event.actionMasked == MotionEvent.ACTION_MOVE && event.deviceId > 0 &&
             !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && device != null && ControllerPorts.isPad(device)
         ) {
             val hat = hats.getOrPut(event.deviceId) { HatDpad() }
-            hatChanged = dispatchHat(hat, event.deviceId, event.eventTime,
-                event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y))
+            val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+            val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+            if (GamepadInput.direction(hatX, hatY) != 0) {
+                gamepadNavigation.releaseDevice(event.deviceId)
+                dispatchHat(hat, event.deviceId, event.eventTime, hatX, hatY)
+                return true
+            }
+            val hatReleased = dispatchHat(hat, event.deviceId, event.eventTime, hatX, hatY)
+            return gamepadNavigation.onMotion(event, includeHat = false) ||
+                hatReleased || super.dispatchGenericMotionEvent(event)
         }
-        return gamepadNavigation.onMotion(event, includeHat = false) || hatChanged || super.dispatchGenericMotionEvent(event)
+        return gamepadNavigation.onMotion(event) || super.dispatchGenericMotionEvent(event)
     }
 
     private fun dispatchHat(hat: HatDpad, deviceId: Int, time: Long, x: Float, y: Float): Boolean =

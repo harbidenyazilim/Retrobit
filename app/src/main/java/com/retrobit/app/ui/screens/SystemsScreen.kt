@@ -9,7 +9,6 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,7 +47,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -56,7 +57,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -94,6 +94,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -105,12 +106,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retrobit.app.AppViewModel
 import com.retrobit.app.R
 import com.retrobit.app.data.ConsoleCatalog
 import com.retrobit.app.data.ConsoleInfo
-import com.retrobit.app.data.ImportProgress
+import kotlinx.coroutines.flow.collectLatest
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.ui.components.BackdropImage
 import com.retrobit.app.ui.components.ConsoleIcon
@@ -121,6 +124,7 @@ import com.retrobit.app.ui.components.HintBlue
 import com.retrobit.app.ui.components.HintGreen
 import com.retrobit.app.ui.components.HintYellow
 import com.retrobit.app.ui.components.LocalIsTv
+import com.retrobit.app.ui.components.LocalPadUse
 import com.retrobit.app.ui.components.LocalRetroTheme
 import com.retrobit.app.ui.components.LocalSafeArea
 import com.retrobit.app.ui.components.LocalUiSounds
@@ -151,7 +155,6 @@ import com.retrobit.app.ui.minigames.GameCornerBackdrop
 import com.retrobit.app.ui.minigames.GameId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 internal fun tvCarouselSlotCount(width: Dp): Int = when {
@@ -182,29 +185,31 @@ internal fun carouselWrappedIndex(index: Int, size: Int): Int =
 internal fun carouselSelectionIndex(ids: List<String>, selectedId: String): Int =
     ids.indexOf(selectedId).coerceAtLeast(0)
 
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun SystemsScreen(
     vm: AppViewModel,
     isTr: Boolean,
     onOpenSystem: (String) -> Unit,
+    onOpenSystemGame: (consoleId: String, gameId: String) -> Unit,
     onFavorites: () -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onArcade: () -> Unit,
+    onSelectRomFolder: (() -> Unit)?,
     onCustomCatalog: () -> Unit = {}
 ) {
     val library by vm.library.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val settings = LocalUiEffects.current
     val importing by vm.importing.collectAsStateWithLifecycle()
-    val progress by vm.importProgress.collectAsStateWithLifecycle()
     val migrationWarning by vm.migrationWarning.collectAsStateWithLifecycle()
     val safe = LocalSafeArea.current
     val context = LocalContext.current
+    val hostView = LocalView.current
     val pickZip = rememberRomZipLauncher(vm)
     val constrained = LocalConstrained.current
-    val effects = LocalUiEffects.current
-    val reducedMotion = !effects.animates(UiEffect.CONSOLE_DETAILS)
+    val reducedMotion = !settings.animates(UiEffect.CONSOLE_DETAILS)
 
     val counts = remember(library, importing) {
         if (importing) emptyMap() else library.groupingBy { it.consoleId }.eachCount()
@@ -236,6 +241,7 @@ fun SystemsScreen(
         systemIds.map { CarouselEntry(consolesById[it]) }
     }
     val visibleGameCount = if (importing) 0 else library.size
+    val showWallet = settings.customCatalogSources.isNotEmpty() || remember(library) { library.any { it.isCloudRom } }
     val favoriteCount = remember(library, favorites, importing) {
         if (importing) 0 else library.count { it.isFavorite(favorites) }
     }
@@ -250,27 +256,36 @@ fun SystemsScreen(
     val selected = systems[index]
     val style = consoleStyle(selected.console)
 
+    val screenFocus = remember { FocusRequester() }
     val carouselFocus = remember { FocusRequester() }
     val cardRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     var pendingCardFocusId by remember { mutableStateOf<String?>(null) }
     val favoritesFocus = remember { FocusRequester() }
-    val catalogFocus = remember { FocusRequester() }
+    val walletFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
+    val arcadeWallet by vm.arcadeWallet.collectAsStateWithLifecycle()
     val settingsFocus = remember { FocusRequester() }
     val phonepadFocus = remember { FocusRequester() }
     val bannerPlayFocus = remember { FocusRequester() }
+    val selectHintFocus = remember { FocusRequester() }
+    val heroFocus = remember { FocusRequester() }
+    val padUse = LocalPadUse.current
     var carouselFocused by remember { mutableStateOf(false) }
+    var focusedCardId by remember { mutableStateOf<String?>(null) }
+    var headerFocused by remember { mutableStateOf(false) }
+    var screenFocused by remember { mutableStateOf(false) }
     var confirmDown by remember { mutableStateOf(false) }
 
     // Several key edges can arrive in one frame, before the carousel recomposes.
     fun currentIndex() = carouselSelectionIndex(systemIds, selectedId)
 
     fun focusCarouselCard(targetId: String = systems[currentIndex()].id) {
-        val req = cardRequesters[targetId]
-        if (req != null) {
-            runCatching { req.requestFocus() }
-        } else {
-            pendingCardFocusId = targetId
+        if (carouselFocused && focusedCardId == targetId) return
+        pendingCardFocusId = targetId
+        val requester = cardRequesters[targetId]
+        if (requester != null) runCatching { requester.requestFocus() }
+        if (!carouselFocused || focusedCardId != targetId) {
+            runCatching { carouselFocus.requestFocus() }
         }
     }
 
@@ -285,11 +300,19 @@ fun SystemsScreen(
         ).show()
     }
     val currentImporting by rememberUpdatedState(importing)
-    val connectedPhones = PhonePadLan.peerSeats.count { it.value }
     val sounds = LocalUiSounds.current
 
     fun focusHeader() {
         runCatching { if (currentImporting) bannerPlayFocus.requestFocus() else favoritesFocus.requestFocus() }
+    }
+
+    fun focusSelectedAction() {
+        val target = when {
+            padUse -> selectHintFocus
+            currentImporting -> bannerPlayFocus
+            else -> heroFocus
+        }
+        runCatching { target.requestFocus() }
     }
 
     fun select(i: Int, requestFocus: Boolean = false) {
@@ -319,20 +342,23 @@ fun SystemsScreen(
 
     fun randomGame() {
         if (currentImporting) return
-        library.randomOrNull()?.let { vm.playLibrary(it) }
+        val pick = library.randomOrNull() ?: return
+        // Leave the matching console list underneath the player so exiting lands on that game.
+        onOpenSystemGame(pick.consoleId, pick.id)
+        vm.playLibrary(pick)
     }
 
-    LaunchedEffect(pendingCardFocusId, systems) {
-        val targetId = pendingCardFocusId ?: return@LaunchedEffect
-        if (systems.none { it.id == targetId }) {
+    LaunchedEffect(systems) {
+        snapshotFlow { pendingCardFocusId }.collectLatest { targetId ->
+            if (targetId == null) return@collectLatest
+            if (systems.any { it.id == targetId }) {
+                snapshotFlow { cardRequesters[targetId] }.first { it != null }
+                withFrameNanos { }
+                if (pendingCardFocusId != targetId) return@collectLatest
+                runCatching { cardRequesters[targetId]?.requestFocus() }
+            }
             pendingCardFocusId = null
-            return@LaunchedEffect
         }
-        snapshotFlow { cardRequesters[targetId] }.first { it != null }
-        withFrameNanos { }
-        if (pendingCardFocusId != targetId) return@LaunchedEffect
-        runCatching { cardRequesters[targetId]?.requestFocus() }
-        pendingCardFocusId = null
     }
 
     LaunchedEffect(importing) {
@@ -342,11 +368,6 @@ fun SystemsScreen(
             delay(80)
             runCatching { bannerPlayFocus.requestFocus() }
         }
-    }
-
-    LaunchedEffect(Unit) {
-        delay(60)
-        if (!currentImporting) focusCarouselCard()
     }
     // Sorting, filtering or a deleted last game can drop the selected system from the carousel.
     var hadAnyGames by rememberSaveable { mutableStateOf(library.isNotEmpty()) }
@@ -362,9 +383,49 @@ fun SystemsScreen(
     }
     RequestFocusOnWindowFocus(if (importing) bannerPlayFocus else carouselFocus)
 
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    LaunchedEffect(lifecycleState, systems.isNotEmpty(), importing) {
+        if (lifecycleState != Lifecycle.State.RESUMED || importing || systems.isEmpty()) return@LaunchedEffect
+        if (!hostView.hasFocus()) hostView.requestFocus()
+        withFrameNanos { }
+        focusCarouselCard(selectedId)
+        // Keep an active key target while the selected card attaches or the outgoing route disposes.
+        if (!carouselFocused && !headerFocused) runCatching { screenFocus.requestFocus() }
+
+        fun retryFocus() {
+            if (carouselFocused || headerFocused) return
+            if (!hostView.hasFocus()) hostView.requestFocus()
+            focusCarouselCard(selectedId)
+            if (!carouselFocused && !headerFocused) runCatching { carouselFocus.requestFocus() }
+            if (!carouselFocused && !headerFocused) runCatching { screenFocus.requestFocus() }
+        }
+        delay(180)
+        retryFocus()
+        delay(220)
+        retryFocus()
+    }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || !screenFocused || currentImporting) {
+                    return@onPreviewKeyEvent false
+                }
+                val key = event.key
+                if (key != Key.DirectionLeft && key != Key.DirectionRight && key != Key.DirectionUp && key != Key.DirectionDown) {
+                    return@onPreviewKeyEvent false
+                }
+                if (!hostView.hasFocus()) hostView.requestFocus()
+                when (key) {
+                    Key.DirectionLeft -> moveSelection(-1)
+                    Key.DirectionRight -> moveSelection(1)
+                    Key.DirectionUp -> focusHeader()
+                    Key.DirectionDown -> focusCarouselCard(selectedId)
+                }
+                true
+            }
             .retroShortcuts(
                 onX = { if (!currentImporting) onFavorites() },
                 onY = ::randomGame,
@@ -373,24 +434,31 @@ fun SystemsScreen(
                 onL1 = { if (!currentImporting) moveSelection(-1) },
                 onR1 = { if (!currentImporting) moveSelection(1) }
             )
+            .focusRequester(screenFocus)
+            .onFocusChanged { screenFocused = it.isFocused }
+            .focusable()
     ) {
         val narrow = maxWidth < 600.dp
+        val ultraNarrow = maxWidth < 420.dp
         val compactHeader = maxWidth < 1000.dp
-        val showCatalog = settings.customCatalogSources.isNotEmpty()
         val isTv = LocalIsTv.current
         // Landscape phones are wide but short: give the carousel less room so the console
         // description never collides with it.
         val shortScreen = maxHeight < 480.dp
-        val carouselHeight = if (shortScreen) 96.dp else 150.dp
+        val carouselHeight = when {
+            maxHeight < 360.dp -> 86.dp
+            shortScreen -> 96.dp
+            else -> 150.dp
+        }
         var lastConsoleBackdrop by remember { mutableStateOf(selected.console?.id) }
-        LaunchedEffect(selected.console?.id) {
+        if (!constrained) LaunchedEffect(selected.console?.id) {
             selected.console?.id?.let { lastConsoleBackdrop = it }
         }
         val backdrop: @Composable (Boolean) -> Unit = { gameCorner ->
             if (gameCorner) GameCornerBackdrop(scanlines = !constrained && settings.uiScanlines)
             else RetroBackdrop(selected.console?.id ?: lastConsoleBackdrop, scanlines = settings.uiScanlines, order = systemIds)
         }
-        if (effects.animates(UiEffect.BACKDROP_TRANSITION) && LocalRetroTheme.current) {
+        if (settings.animates(UiEffect.BACKDROP_TRANSITION) && LocalRetroTheme.current) {
             Crossfade(selected.isGameCorner, animationSpec = tween(200), label = "gameCornerBackdrop", content = backdrop)
         } else {
             backdrop(selected.isGameCorner)
@@ -402,23 +470,27 @@ fun SystemsScreen(
         Column(
             Modifier.fillMaxSize().padding(safe)
         ) {
+            val headerDown = if (importing) bannerPlayFocus else cardRequesters[selected.id] ?: carouselFocus
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp)
-                    .onFocusChanged { if (it.hasFocus) pendingCardFocusId = null }
-                    .focusGroup()
                     .onPreviewKeyEvent { event ->
-                        if (event.key != Key.DirectionDown) return@onPreviewKeyEvent false
-                        if (event.type == KeyEventType.KeyDown) {
-                            if (currentImporting) runCatching { bannerPlayFocus.requestFocus() }
-                            else focusCarouselCard()
+                        if (event.key != Key.DirectionDown || event.type != KeyEventType.KeyDown) {
+                            return@onPreviewKeyEvent false
                         }
+                        if (currentImporting) runCatching { bannerPlayFocus.requestFocus() }
+                        else focusCarouselCard()
                         true
-                    },
+                    }
+                    .onFocusChanged {
+                        headerFocused = it.hasFocus
+                        if (headerFocused) pendingCardFocusId = null
+                    }
+                    .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (ultraNarrow) 6.dp else 10.dp)
             ) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    RetrobitMark(accent = style.accent, compact = narrow, showSlogan = true)
+                    RetrobitMark(accent = style.accent, compact = narrow, showSlogan = !shortScreen)
                     if (!narrow) {
                         Spacer(Modifier.width(if (compactHeader) 10.dp else 16.dp))
                         Text(
@@ -431,34 +503,39 @@ fun SystemsScreen(
                     }
                 }
                 if (!importing) {
+                    if (showWallet) {
+                        ArcadeWalletPill(
+                            wallet = arcadeWallet,
+                            onClick = vm::openArcadeShop,
+                            compact = ultraNarrow || compactHeader,
+                            modifier = Modifier.headerFocus(walletFocus, headerDown, next = favoritesFocus)
+                        )
+                    }
                     RetroNavButton(
                         Icons.Rounded.Favorite,
                         if (compactHeader) null else stringResource(R.string.favorites),
                         style.accent,
                         onFavorites,
-                        modifier = Modifier.headerFocus(favoritesFocus, next = if (showCatalog) catalogFocus else searchFocus),
+                        modifier = Modifier.headerFocus(
+                            favoritesFocus,
+                            headerDown,
+                            previous = if (showWallet) walletFocus else FocusRequester.Default,
+                            next = searchFocus
+                        ),
                         badge = favoriteCount.takeIf { it > 0 && !compactHeader }?.toString(),
                         contentDescription = stringResource(R.string.favorites)
                     )
-                    if (showCatalog) {
-                        RetroNavButton(
-                            Icons.Rounded.Public,
-                            if (compactHeader) null else stringResource(R.string.catalog_source),
-                            style.accent,
-                            onCustomCatalog,
-                            modifier = Modifier.headerFocus(catalogFocus, previous = favoritesFocus, next = searchFocus),
-                            contentDescription = stringResource(R.string.catalog_source)
-                        )
-                    }
                     RetroNavButton(
                         Icons.Rounded.Search,
                         if (compactHeader) null else stringResource(R.string.search),
                         style.accent,
                         onSearch,
-                        modifier = Modifier.headerFocus(
-                            searchFocus, previous = if (showCatalog) catalogFocus else favoritesFocus, next = settingsFocus
-                        ),
+                        modifier = Modifier.headerFocus(searchFocus, headerDown, previous = favoritesFocus, next = phonepadFocus),
                         contentDescription = stringResource(R.string.search)
+                    )
+                    PhonePadButton(
+                        compactHeader, style.accent, settings.layoutMode,
+                        Modifier.headerFocus(phonepadFocus, headerDown, previous = searchFocus, next = settingsFocus)
                     )
                 }
                 RetroNavButton(
@@ -466,22 +543,13 @@ fun SystemsScreen(
                     null,
                     style.accent,
                     onSettings,
-                    modifier = if (importing) Modifier.headerFocus(settingsFocus)
-                    else Modifier.headerFocus(settingsFocus, previous = searchFocus, next = phonepadFocus),
+                    modifier = Modifier.headerFocus(
+                        settingsFocus,
+                        headerDown,
+                        previous = if (importing) FocusRequester.Cancel else phonepadFocus
+                    ),
                     contentDescription = stringResource(R.string.settings)
                 )
-                if (!importing) {
-                    RetroNavButton(
-                        Icons.Rounded.SportsEsports,
-                        if (compactHeader) null else stringResource(R.string.pad_title),
-                        style.accent,
-                        { context.openPhonepad(settings.layoutMode) },
-                        modifier = Modifier.headerFocus(phonepadFocus, previous = settingsFocus),
-                        painter = painterResource(R.drawable.ic_phone_pad),
-                        badge = connectedPhones.takeIf { it > 0 }?.toString(),
-                        contentDescription = stringResource(R.string.pad_title)
-                    )
-                }
                 if (!compactHeader) {
                     Spacer(Modifier.width(4.dp))
                     RetroClock()
@@ -507,25 +575,29 @@ fun SystemsScreen(
 
             if (importing) {
                 ScanBanner(
-                    progress = progress,
-                    added = progress?.current ?: 0,
+                    vm = vm,
+                    onCancel = vm::cancelImport,
                     accent = style.accent,
                     onPlay = onArcade,
                     onSettings = onSettings.takeIf { isTv },
                     playFocus = bannerPlayFocus,
                     onUp = { runCatching { settingsFocus.requestFocus() } },
                     onDown = { focusCarouselCard() },
-                    compact = shortScreen,
+                    compact = shortScreen || ultraNarrow,
                     modifier = Modifier.padding(top = if (shortScreen) 6.dp else 12.dp)
                 )
             }
 
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val compactInfo = maxHeight < 300.dp || (library.isEmpty() && !importing && maxHeight < 360.dp)
-                val tinyInfo = maxHeight < 215.dp
-                val microInfo = maxHeight < 130.dp
+                val bannerMaxHeight = maxHeight
+                val showMigrationBanner = migrationWarning && !selected.isGameCorner
+                val showEmptyBanner = !showMigrationBanner && library.isEmpty() && !importing && !selected.isGameCorner
+                val hasBanner = showMigrationBanner || showEmptyBanner
+                val compactInfo = maxHeight < 300.dp || (hasBanner && maxHeight < 390.dp)
+                val tinyInfo = maxHeight < 215.dp || (hasBanner && maxHeight < 305.dp)
+                val microInfo = maxHeight < 135.dp || (hasBanner && maxHeight < 215.dp)
                 val immediate = reducedMotion
-                if (!narrow && maxHeight >= 280.dp) {
+                if (!narrow && maxHeight >= if (hasBanner) 310.dp else 270.dp) {
                     // Fit the year in the free space right of the info column.
                     val yearSize = with(LocalDensity.current) {
                         minOf(150.dp, (maxWidth - 520.dp).coerceAtLeast(180.dp) / 3.3f, maxHeight * 0.62f).toSp()
@@ -553,22 +625,43 @@ fun SystemsScreen(
                     }
                 }
                 Column(
-                    Modifier.align(if (narrow && !shortScreen) Alignment.CenterStart else Alignment.BottomStart)
-                        .widthIn(max = 560.dp)
-                        .padding(bottom = if (compactInfo) 8.dp else 14.dp)
+                    Modifier
+                        .align(if (narrow && !shortScreen) Alignment.CenterStart else Alignment.BottomStart)
+                        .widthIn(max = if (hasBanner && !narrow) 620.dp else 560.dp)
+                        .padding(bottom = if (compactInfo) 6.dp else 14.dp)
                 ) {
                     val showInfo: @Composable (CarouselEntry) -> Unit = { system ->
                         if (system.isGameCorner) GameCornerInfo(compactInfo, tinyInfo, micro = microInfo)
                         else system.console?.let {
-                            SystemInfo(it, lastByConsole[it.id], counts[it.id] ?: 0, isTr, compact = compactInfo, tiny = tinyInfo)
+                            SystemInfo(
+                                it,
+                                lastByConsole[it.id],
+                                counts[it.id] ?: 0,
+                                isTr,
+                                compact = compactInfo,
+                                tiny = tinyInfo,
+                                micro = microInfo
+                            )
                         }
                     }
-                    val heroClickModifier = Modifier.clickable(
-                        enabled = !importing,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = ::openSelected
-                    )
+                    val heroClickModifier = Modifier
+                        .weight(1f, fill = false)
+                        .focusRequester(heroFocus)
+                        .onPreviewKeyEvent { event ->
+                            if (event.key != Key.DirectionUp && event.key != Key.DirectionDown) {
+                                return@onPreviewKeyEvent false
+                            }
+                            if (event.type == KeyEventType.KeyDown) {
+                                if (event.key == Key.DirectionUp) focusHeader() else focusCarouselCard()
+                            }
+                            true
+                        }
+                        .clickable(
+                            enabled = !importing,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = ::openSelected
+                        )
                     if (immediate) {
                         Box(heroClickModifier) { showInfo(selected) }
                     } else {
@@ -582,31 +675,43 @@ fun SystemsScreen(
                             modifier = heroClickModifier
                         ) { showInfo(it) }
                     }
-                    if (migrationWarning && !selected.isGameCorner) {
-                        Spacer(Modifier.height(12.dp))
-                        RetroPanel {
-                            Column(Modifier.padding(14.dp)) {
+                    if (showMigrationBanner) {
+                        Spacer(Modifier.height(if (tinyInfo) 6.dp else 12.dp))
+                        RetroPanel(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = if (tinyInfo) 8.dp else 12.dp)) {
                                 Text(
                                     stringResource(R.string.library_migration_title),
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = retroOnSurface()
+                                    color = retroOnSurface(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    stringResource(R.string.library_migration_warning),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = retroOnSurface(0.7f)
-                                )
+                                if (bannerMaxHeight >= 150.dp) {
+                                    Text(
+                                        stringResource(R.string.library_migration_warning),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = retroOnSurface(0.7f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
-                    } else if (library.isEmpty() && !importing && !selected.isGameCorner) {
-                        Spacer(Modifier.height(10.dp))
+                    } else if (showEmptyBanner) {
+                        Spacer(Modifier.height(if (tinyInfo) 6.dp else 10.dp))
                         RetroPanel(Modifier.fillMaxWidth()) {
-                            Row(
-                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            FlowRow(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = if (tinyInfo) 8.dp else 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(Modifier.weight(1f)) {
+                                val folderAction = onSelectRomFolder.takeUnless { isTv }
+                                Column(
+                                    (if (folderAction != null && narrow) Modifier.fillMaxWidth() else Modifier.weight(1f))
+                                        .align(Alignment.CenterVertically)
+                                ) {
                                     Text(
                                         stringResource(R.string.home_empty_title),
                                         style = MaterialTheme.typography.titleSmall,
@@ -614,13 +719,15 @@ fun SystemsScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        stringResource(R.string.home_empty_desc),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = retroOnSurface(0.72f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    if (bannerMaxHeight >= 155.dp) {
+                                        Text(
+                                            stringResource(R.string.home_empty_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = retroOnSurface(0.72f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                                 RetroChip(
                                     stringResource(R.string.home_empty_action),
@@ -628,6 +735,14 @@ fun SystemsScreen(
                                     accent = style.accent,
                                     onClick = pickZip
                                 )
+                                if (folderAction != null) {
+                                    RetroChip(
+                                        stringResource(R.string.import_rom_folder),
+                                        selected = false,
+                                        accent = style.accent,
+                                        onClick = folderAction
+                                    )
+                                }
                             }
                         }
                     }
@@ -640,7 +755,13 @@ fun SystemsScreen(
                 index = index,
                 focused = carouselFocused,
                 cardRequesters = cardRequesters,
-                onCardFocused = { i -> if (!importing && i in systems.indices) select(i) },
+                onCardFocused = { i ->
+                    focusedCardId = systems.getOrNull(i)?.id
+                    val pendingId = pendingCardFocusId
+                    if (!importing && i in systems.indices && (pendingId == null || systems[i].id == pendingId)) {
+                        select(i)
+                    }
+                },
                 onTapPanel = { i ->
                     if (importing) {
                         if (systems.getOrNull(i)?.isGameCorner == true) onArcade()
@@ -653,12 +774,12 @@ fun SystemsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(carouselHeight)
-                    .graphicsLayer { alpha = if (importing) 0.45f else 1f }
-                    .focusGroup()
+                    .then(if (importing) Modifier.graphicsLayer { alpha = 0.45f } else Modifier)
                     .focusRequester(carouselFocus)
                     .onFocusChanged {
                         if (!it.hasFocus) {
                             confirmDown = false
+                            if (carouselFocused) pendingCardFocusId = null
                         }
                         carouselFocused = it.hasFocus
                     }
@@ -669,6 +790,10 @@ fun SystemsScreen(
                                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
                                         focusHeader()
                                     }
+                                    true
+                                }
+                                Key.DirectionDown -> {
+                                    if (event.type == KeyEventType.KeyDown) focusSelectedAction()
                                     true
                                 }
                                 Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
@@ -693,7 +818,10 @@ fun SystemsScreen(
                                 }
                                 true
                             }
-                            Key.DirectionDown -> true
+                            Key.DirectionDown -> {
+                                if (event.type == KeyEventType.KeyDown) focusSelectedAction()
+                                true
+                            }
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                                 when (event.type) {
                                     KeyEventType.KeyDown -> confirmDown = true
@@ -708,6 +836,7 @@ fun SystemsScreen(
                             else -> false
                         }
                     }
+                    .focusGroup()
             )
 
             if (!shortScreen && systems.size > 1) {
@@ -741,7 +870,13 @@ fun SystemsScreen(
                         add(GamepadHint("START", stringResource(R.string.hint_menu), retroOnSurface(), onSettings))
                     }
                 },
-                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                firstActionModifier = Modifier.focusRequester(selectHintFocus)
+                    .onPreviewKeyEvent { event ->
+                        if (event.key != Key.DirectionUp) return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyDown) focusCarouselCard()
+                        true
+                    }
             )
         }
     }
@@ -751,28 +886,48 @@ fun SystemsScreen(
 @OptIn(ExperimentalComposeUiApi::class)
 private fun Modifier.headerFocus(
     requester: FocusRequester,
+    carouselFocusRequester: FocusRequester,
     previous: FocusRequester = FocusRequester.Cancel,
     next: FocusRequester = FocusRequester.Cancel
 ): Modifier = focusRequester(requester).focusProperties {
     start = previous
     end = next
+    down = carouselFocusRequester
 }
 
-/** Big release year: accent outline over a translucent fill, with a dark halo for bright art. */
+@Composable
+internal fun PhonePadButton(compact: Boolean, accent: Color, layoutMode: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val connectedPhones = PhonePadLan.peerSeats.count { it.value }
+    val title = stringResource(R.string.pad_title)
+    RetroNavButton(
+        Icons.Rounded.SportsEsports,
+        if (compact) null else title,
+        accent,
+        { context.openPhonepad(layoutMode) },
+        modifier = modifier,
+        painter = painterResource(R.drawable.ic_phone_pad),
+        badge = connectedPhones.takeIf { it > 0 }?.toString(),
+        contentDescription = title
+    )
+}
+
 @Composable
 private fun YearMark(system: ConsoleInfo, fontSize: androidx.compose.ui.unit.TextUnit) {
     val retro = LocalRetroTheme.current
     val accent = if (retro) consoleStyle(system).accent else MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
     val strokePx = with(density) { 2.5.dp.toPx() }
-    val face = TextStyle(
-        fontFamily = TechFont,
-        fontWeight = FontWeight.Black,
-        fontSize = fontSize,
-        lineHeight = fontSize * 1.05f,
-        letterSpacing = fontSize * 0.02f
-    )
-    val text = system.year.toString()
+    val face = remember(fontSize) {
+        TextStyle(
+            fontFamily = TechFont,
+            fontWeight = FontWeight.Black,
+            fontSize = fontSize,
+            lineHeight = fontSize * 1.05f,
+            letterSpacing = fontSize * 0.02f
+        )
+    }
+    val text = remember(system.year) { system.year.toString() }
     if (LocalConstrained.current) {
         Text(text, style = face, color = accent.copy(alpha = if (retro) 0.58f else 0.28f), maxLines = 1)
         return
@@ -844,36 +999,39 @@ private fun SystemInfo(
     count: Int,
     isTr: Boolean,
     compact: Boolean = false,
-    tiny: Boolean = false
+    tiny: Boolean = false,
+    micro: Boolean = false
 ) {
     val style = consoleStyle(system)
     val locale = LocalConfiguration.current.locales[0]
     Column {
-        ConsoleIcon(
-            system.id,
-            style.accent,
-            Modifier.size(if (tiny) 24.dp else if (compact) 32.dp else 56.dp)
-        )
-        Spacer(Modifier.height(if (tiny) 3.dp else if (compact) 5.dp else 8.dp))
-        Text(
-            listOf(system.maker, system.year.takeIf { it > 0 }?.toString())
-                .filterNotNull().filter { it.isNotBlank() }
-                .joinToString("  ·  ")
-                .uppercase(java.util.Locale.ROOT),
-            style = MaterialTheme.typography.labelLarge,
-            letterSpacing = if (tiny) 2.sp else 3.sp,
-            color = style.accent,
-            maxLines = 1
-        )
-        Spacer(Modifier.height(if (tiny) 2.dp else if (compact) 4.dp else 10.dp))
-        val wordmarkSize = if (tiny) 30.sp else if (compact) 38.sp else 60.sp
+        if (!micro) {
+            ConsoleIcon(
+                system.id,
+                style.accent,
+                Modifier.size(if (tiny) 22.dp else if (compact) 30.dp else 56.dp)
+            )
+            Spacer(Modifier.height(if (tiny) 2.dp else if (compact) 4.dp else 8.dp))
+            Text(
+                remember(system) {
+                    listOfNotNull(system.maker.takeIf { it.isNotBlank() }, system.year.takeIf { it > 0 })
+                        .joinToString("  ·  ").uppercase(java.util.Locale.ROOT)
+                },
+                style = MaterialTheme.typography.labelLarge,
+                letterSpacing = if (tiny) 2.sp else 3.sp,
+                color = style.accent,
+                maxLines = 1
+            )
+            Spacer(Modifier.height(if (tiny) 2.dp else if (compact) 3.dp else 10.dp))
+        }
+        val wordmarkSize = if (micro) 24.sp else if (tiny) 28.sp else if (compact) 36.sp else 60.sp
         ConsoleWordmark(
             system,
             size = wordmarkSize,
-            showStrip = system.id != "snes",
+            showStrip = !micro && system.id != "snes",
             modifier = Modifier.clearAndSetSemantics { contentDescription = style.wordmark }
         )
-        if (count > 0 && system.id == "snes" && LocalRetroTheme.current) {
+        if (!micro && count > 0 && system.id == "snes" && LocalRetroTheme.current) {
             val eraTag = "16-BIT"
             if (eraTag.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
@@ -893,19 +1051,19 @@ private fun SystemInfo(
                 }
             }
         }
-        Spacer(Modifier.height(if (tiny) 2.dp else if (compact) 4.dp else 14.dp))
+        Spacer(Modifier.height(if (micro) 2.dp else if (tiny) 2.dp else if (compact) 4.dp else 14.dp))
         Text(
             system.localizedName(isTr),
-            style = if (tiny) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            style = if (micro || tiny) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
             color = retroOnSurface(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         // Very short landscape screens keep only the essentials so nothing is cut mid-glyph.
         // Empty consoles suppress the historical flavour blurb so empty-state guidance stays immediate.
-        if (!tiny && count > 0) {
+        if (!micro && !tiny && count > 0) {
             Text(
-                system.localizedDescription(LocalConfiguration.current.locales[0].language),
+                remember(system, locale) { system.localizedDescription(locale.language) },
                 style = MaterialTheme.typography.bodyMedium,
                 color = retroOnSurface(0.72f),
                 maxLines = if (compact) 1 else 2,
@@ -913,7 +1071,7 @@ private fun SystemInfo(
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
-        Spacer(Modifier.height(if (tiny) 6.dp else 12.dp))
+        Spacer(Modifier.height(if (micro) 4.dp else if (tiny) 5.dp else 12.dp))
         val (countBg, countFg) = orionTonalPair(style.accent)
         val countLabel = pluralStringResource(R.plurals.games_plural, count, count).uppercase(locale)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -927,18 +1085,21 @@ private fun SystemInfo(
                             if (count > 0) style.accent.copy(alpha = 0.45f) else Color.Transparent,
                             CircleShape
                         )
-                        .padding(horizontal = if (tiny) 11.dp else 14.dp, vertical = if (tiny) 5.dp else 7.dp)
+                        .padding(
+                            horizontal = if (micro || tiny) 10.dp else 14.dp,
+                            vertical = if (micro || tiny) 4.dp else 7.dp
+                        )
                 ) {
                     Text(
                         countLabel,
                         fontFamily = TechFont.takeIf { !isTr },
-                        style = MaterialTheme.typography.labelLarge,
+                        style = if (micro) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = if (count > 0) countFg else retroOnSurface()
                     )
                 }
             }
-            if (count > 0 && !tiny && last != null) {
+            if (count > 0 && !micro && !tiny && last != null) {
                 Text(
                     "${stringResource(R.string.last_played)}: ${last.title}",
                     style = MaterialTheme.typography.labelMedium,
@@ -1018,7 +1179,7 @@ private fun SystemCarousel(
                 SystemPanel(
                     console = console,
                     count = if (console.isGameCorner) GameId.entries.size else counts[console.id] ?: 0,
-                    distance = abs(i - index),
+                    distance = abs(i - index).coerceAtMost(2),
                     focused = focused && i == index,
                     focusRequester = requester,
                     onFocused = { onCardFocused(i) },
@@ -1063,7 +1224,7 @@ private fun SystemPanel(
     val opacity = if (reducedMotion) null else animateFloatAsState(targetAlpha, tween(160), label = "panelAlpha")
     val glow = if (!retro || reducedMotion) null else
         animateFloatAsState(if (selected) 1f else 0f, tween(160), label = "panelGlow")
-    val shape = RoundedCornerShape(24.dp)
+    val shape = remember { RoundedCornerShape(24.dp) }
     val cs = MaterialTheme.colorScheme
     val (tonalBg, tonalFg) = orionTonalPair(style.accent)
     val title = if (console.isGameCorner) stringResource(R.string.arcade_title)
@@ -1072,6 +1233,11 @@ private fun SystemPanel(
         modifier
             .height(height)
             .graphicsLayer {
+                // Combine the rounded clip and scale in the same RenderNode.
+                if (constrained) {
+                    this.shape = shape
+                    clip = true
+                }
                 scaleX = scale?.value ?: targetScale
                 scaleY = scaleX
                 alpha = opacity?.value ?: targetAlpha
@@ -1079,17 +1245,19 @@ private fun SystemPanel(
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
             .then(if (retro && !constrained) Modifier.focusGlow({ glow?.value ?: if (selected) 1f else 0f }, style.accent, shape, 14.dp) else Modifier)
-            .clip(shape)
-            .background(if (retro) Color.Black else cs.surfaceContainerHigh)
-            .border(
-                if (selected) 3.dp else 1.dp,
-                when {
-                    focused -> if (retro) retroOnSurface() else cs.primary
-                    selected -> if (retro) style.accent else cs.primary.copy(alpha = 0.72f)
-                    retro -> Color.White.copy(alpha = 0.16f)
-                    else -> cs.outlineVariant.copy(alpha = 0.6f)
-                },
-                shape
+            .then(if (constrained) Modifier else Modifier.clip(shape))
+            .then(if (constrained && !retro) Modifier else Modifier.background(if (retro) Color.Black else cs.surfaceContainerHigh))
+            .then(
+                if (constrained && !selected) Modifier else Modifier.border(
+                    if (selected) 3.dp else 1.dp,
+                    when {
+                        focused -> if (retro) retroOnSurface() else cs.primary
+                        selected -> if (retro) style.accent else cs.primary.copy(alpha = 0.72f)
+                        retro -> Color.White.copy(alpha = 0.16f)
+                        else -> cs.outlineVariant.copy(alpha = 0.6f)
+                    },
+                    shape
+                )
             )
             .focusRequester(focusRequester)
             .onFocusChanged { if (it.isFocused) onFocused() }
@@ -1136,8 +1304,7 @@ private fun SystemPanel(
             Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (retro) Color.Black.copy(alpha = 0.56f) else tonalBg)
+                .background(if (retro) Color.Black.copy(alpha = 0.56f) else tonalBg, remember { RoundedCornerShape(10.dp) })
                 .padding(horizontal = 6.dp, vertical = 5.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -1169,11 +1336,11 @@ private fun SystemPanel(
             Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
-                .clip(CircleShape)
                 .background(
                     if (count > 0) tonalBg
                     else if (retro) Color.Black.copy(alpha = 0.6f)
-                    else cs.surfaceContainerLowest.copy(alpha = 0.85f)
+                    else cs.surfaceContainerLowest.copy(alpha = 0.85f),
+                    CircleShape
                 )
                 .padding(horizontal = 9.dp, vertical = 3.dp)
         ) {
@@ -1191,8 +1358,8 @@ private fun SystemPanel(
 
 @Composable
 private fun ScanBanner(
-    progress: ImportProgress?,
-    added: Int,
+    vm: AppViewModel,
+    onCancel: () -> Unit,
     accent: Color,
     onPlay: () -> Unit,
     onSettings: (() -> Unit)?,
@@ -1202,7 +1369,21 @@ private fun ScanBanner(
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val progress = vm.importProgress.collectAsStateWithLifecycle().value
+    val added = progress?.current ?: 0
     val counting = progress == null || progress.scanning
+    val cancel: @Composable () -> Unit = {
+        RetroChip(
+            stringResource(R.string.cancel), selected = false, accent = accent, onClick = onCancel,
+            modifier = Modifier.onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) when (event.key) {
+                    Key.DirectionUp -> { onUp(); true }
+                    Key.DirectionDown -> { onDown(); true }
+                    else -> false
+                } else false
+            }
+        )
+    }
     if (compact) {
         RetroPanel(modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             Row(
@@ -1230,6 +1411,7 @@ private fun ScanBanner(
                         } else false
                     }
                 )
+                cancel()
             }
         }
         return
@@ -1291,12 +1473,8 @@ private fun ScanBanner(
             Spacer(Modifier.height(9.dp))
             val shape = RoundedCornerShape(50)
             var playFocused by remember { mutableStateOf(false) }
-            val fill by animateColorAsState(
-                if (playFocused) accent else accent.copy(alpha = 0.16f), tween(160), label = "playFill"
-            )
-            val ink by animateColorAsState(
-                if (playFocused) onAccent(accent) else accent, tween(160), label = "playInk"
-            )
+            val fill = if (playFocused) accent else accent.copy(alpha = 0.16f)
+            val ink = if (playFocused) onAccent(accent) else accent
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     Modifier
@@ -1346,6 +1524,7 @@ private fun ScanBanner(
                         }
                     }
                 }
+                cancel()
                 if (onSettings != null) RetroChip(stringResource(R.string.settings), selected = false, accent = accent, onClick = onSettings)
             }
         }

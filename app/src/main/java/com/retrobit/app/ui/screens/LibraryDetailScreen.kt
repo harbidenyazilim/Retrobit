@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Image
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +56,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,6 +92,8 @@ import com.retrobit.app.ui.components.RetroTopBar
 import com.retrobit.app.ui.components.consoleStyle
 import com.retrobit.app.ui.components.formatBytes
 import com.retrobit.app.ui.components.GameMetadataCells
+import com.retrobit.app.ui.components.regionBadge
+import com.retrobit.app.ui.components.romLanguages
 import androidx.compose.ui.platform.LocalUriHandler
 import com.retrobit.app.ui.components.formatLabel
 import com.retrobit.app.ui.components.onAccent
@@ -143,9 +148,11 @@ fun LibraryDetailScreen(
     var fileSize by remember { mutableLongStateOf(-2L) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val isIndexedArchive = game.filePath.startsWith("content://")
-    LaunchedEffect(game.filePath) {
+    LaunchedEffect(game.filePath, game.pendingEntry) {
         fileSize = withContext(Dispatchers.IO) {
-            if (isIndexedArchive) {
+            if (game.isCloudRom) {
+                vm.cloudRomSize(game) ?: -2L
+            } else if (isIndexedArchive) {
                 val uriText = game.filePath.substringBefore('#')
                 val accessible = runCatching {
                     context.contentResolver.openFileDescriptor(android.net.Uri.parse(uriText), "r")?.use { true } ?: false
@@ -192,6 +199,9 @@ fun LibraryDetailScreen(
                         delay(220)
                         runCatching { playFocus.requestFocus() }
                     }
+                    val largeTablet = maxWidth >= 1000.dp
+                    val wideCoverHeight = (maxHeight * if (largeTablet) 0.36f else 0.30f).coerceIn(190.dp, 320.dp)
+                    val previewWeight = if (largeTablet) 0.50f else 0.46f
                     Row(Modifier.fillMaxSize()) {
                         PreviewWithCover(
                             snapUrl = snap,
@@ -201,8 +211,8 @@ fun LibraryDetailScreen(
                             title = game.title,
                             gameId = game.id,
                             framed = settings.supporterUnlocked,
-                            coverHeight = 190.dp,
-                            modifier = Modifier.weight(0.46f).fillMaxHeight().padding(end = 26.dp)
+                            coverHeight = wideCoverHeight,
+                            modifier = Modifier.weight(previewWeight).fillMaxHeight().padding(end = 26.dp)
                         )
                         DetailBody(
                             vm = vm,
@@ -222,12 +232,12 @@ fun LibraryDetailScreen(
                             onPickCover = { runCatching { pickCover.launch("image/*") } },
                             onSearchWeb = { webCover = true },
                             onRequestRemove = { confirmRemove = true },
-                            modifier = Modifier.weight(0.54f).fillMaxHeight()
+                            modifier = Modifier.weight(1f - previewWeight).fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
                         )
                     }
                 } else {
-                    val coverHeight = (maxWidth * 0.38f).coerceIn(128.dp, 196.dp)
+                    val coverHeight = (maxWidth * 0.40f).coerceIn(136.dp, 240.dp)
                     // The stacked layout scrolls, but the artwork should still fit the first
                     // screen and leave a hint of the title below instead of opening mid-hero.
                     val heroCap = maxHeight * 0.86f
@@ -332,6 +342,10 @@ private fun DetailBody(
 ) {
     val uriHandler = LocalUriHandler.current
     val sounds = LocalUiSounds.current
+    val savingCloudGameId by vm.savingCloudGameId.collectAsStateWithLifecycle()
+    val savingCloudProgress by vm.savingCloudProgress.collectAsStateWithLifecycle()
+    val arcadeWallet by vm.arcadeWallet.collectAsStateWithLifecycle()
+    val savingThisGame = savingCloudGameId == game.id
     val needsExternalPlayer = settings.playerMode == SettingsData.PLAYER_INTERNAL && console?.cores?.isEmpty() == true
     val canPlay = exists && !needsExternalPlayer
     Column(modifier) {
@@ -388,9 +402,101 @@ private fun DetailBody(
                 },
                 modifier = (if (canPlay) Modifier else Modifier.focusRequester(playFocus)).height(48.dp)
             )
+            if (game.isCloudRom) {
+                val saveLabel = stringResource(
+                    if (savingThisGame) R.string.cloud_save_permanent_progress else R.string.cloud_save_permanent
+                )
+                val cost = com.retrobit.app.data.ArcadeWalletRepository.COST_CLOUD_SAVE
+                val spokenCost = if (arcadeWallet.hasUnlimitedPass) stringResource(R.string.arcade_tokens_unlimited)
+                    else stringResource(R.string.arcade_tokens_cost, cost)
+                RetroNavButton(
+                    Icons.Rounded.Download,
+                    saveLabel,
+                    style.accent,
+                    { if (!savingThisGame) vm.saveCloudGamePermanently(game) },
+                    modifier = Modifier.height(48.dp),
+                    contentDescription = if (savingThisGame) saveLabel else "$saveLabel, $spokenCost"
+                ) { ink ->
+                    if (!savingThisGame) {
+                        Row(
+                            Modifier.padding(start = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("·", color = ink)
+                            if (arcadeWallet.hasUnlimitedPass) {
+                                Text("∞", color = ink, style = MaterialTheme.typography.labelLarge)
+                            } else {
+                                ArcadeCoinIcon(16.dp)
+                                Text(cost.toString(), color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (savingThisGame) {
+            val progress = savingCloudProgress
+            val bytes = progress?.downloadedBytes ?: 0L
+            val total = progress?.totalBytes?.takeIf { it > 0L }
+            Spacer(Modifier.height(10.dp))
+            RetroPanel(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val label = progress?.filename?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.cloud_save_permanent_progress)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = retroOnSurface(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val stats = if (total != null) {
+                            val pct = ((bytes * 100L) / total).coerceIn(0L, 100L)
+                            "${formatBytes(bytes)} / ${formatBytes(total)} ($pct%)"
+                        } else if (bytes > 0L) {
+                            formatBytes(bytes)
+                        } else ""
+                        if (stats.isNotEmpty()) {
+                            Text(
+                                stats,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = style.accent,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                    }
+                    if (total != null) {
+                        LinearProgressIndicator(
+                            progress = { (bytes.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) },
+                            color = style.accent,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = style.accent,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(16.dp))
         GameMetadataCells(metadata, style.accent)
+        val region = remember(game) { game.regionBadge(vm.catalogRegionFor(game)) }
+        val languages = remember(game) { game.romLanguages() }
+        if (region != null || languages.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            MetaCell(
+                stringResource(R.string.game_meta_region), region.orEmpty(), style.accent,
+                Modifier.fillMaxWidth(), languages = languages
+            )
+        }
         metadata?.players?.takeIf { it.isNotBlank() }?.let { players ->
             Spacer(Modifier.height(6.dp))
             MetaCell(stringResource(R.string.game_meta_players), players, style.accent, Modifier.fillMaxWidth())

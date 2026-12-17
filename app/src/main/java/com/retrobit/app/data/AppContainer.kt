@@ -11,10 +11,13 @@ class AppContainer(context: Context) {
 
     private val appContext = context.applicationContext
 
+    val constrained = DeviceClass.isConstrained(appContext)
+
     val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+        .followSslRedirects(false)
         .apply {
-            if (DeviceClass.isConstrained(appContext)) {
+            if (constrained) {
                 dispatcher(Dispatcher().apply {
                     maxRequests = 8
                     maxRequestsPerHost = 4

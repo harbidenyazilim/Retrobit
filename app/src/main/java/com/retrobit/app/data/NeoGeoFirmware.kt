@@ -49,6 +49,11 @@ data class NeoGeoFirmware(
         }
     }
 
+    // The ARMv7 core accepts 96/192/288/381, never "off". Preserve the legacy preference
+    // representation above and translate at the core boundary.
+    internal fun runtimeVariables(preference: String): Map<String, String> =
+        variables(preference) + ("geolith_sprlimit" to "96")
+
     companion object {
         fun read(directory: File) = NeoGeoFirmware(
             inspect(File(directory, "neogeo.zip")), inspect(File(directory, "aes.zip"))

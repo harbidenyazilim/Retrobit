@@ -51,7 +51,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -1151,6 +1153,15 @@ class PhonePadActivity : ComponentActivity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
+    private fun disconnectSender() {
+        lanClient?.neutral()
+        lanClient?.close()
+        lanClient = null
+        if (Build.VERSION.SDK_INT >= 28) session?.neutral()
+        closeHidSession()
+        finish()
+    }
+
     @Composable
     private fun PadStepsCard(stepsText: String) {
         val lines = remember(stepsText) {
@@ -1196,7 +1207,7 @@ class PhonePadActivity : ComponentActivity() {
         var lastBack by remember { mutableStateOf(0L) }
         BackHandler {
             val now = android.os.SystemClock.elapsedRealtime()
-            if (lastBack != 0L && now - lastBack < 2000L) finish()
+            if (lastBack != 0L && now - lastBack < 2000L) disconnectSender()
             else {
                 lastBack = now
                 android.widget.Toast.makeText(this, R.string.pad_back_again, android.widget.Toast.LENGTH_SHORT).show()
@@ -1204,7 +1215,7 @@ class PhonePadActivity : ComponentActivity() {
         }
         if (!receiver) {
             LaunchedEffect(Unit) {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
             }
             DisposableEffect(Unit) {
                 onDispose { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
@@ -1244,35 +1255,11 @@ class PhonePadActivity : ComponentActivity() {
         val config = LocalConfiguration.current
         val portrait = config.screenHeightDp > config.screenWidthDp
         key(device, hid, id, variant, navigation, portrait) {
-            Box(Modifier.fillMaxSize()) {
-                val wifiReconnecting = lanState == PhonePadWifiState.RECONNECTING
-                val inputEnabled = lanState == PhonePadWifiState.CONNECTED || connection.connected
-                PadLayoutControls(prefs, hid, id, variant, navigation, portrait,
-                    console.isNotEmpty(), menuFallback, inputEnabled) {
-                    hid?.neutral()
-                    menuFallback = !menuFallback
-                }
-                if (!inputEnabled) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(stringResource(if (wifiReconnecting) R.string.pad_lan_reconnecting else message),
-                                modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                            if (wifiReconnecting) {
-                                TextButton(onClick = ::returnToLanPairing) {
-                                    Text(stringResource(R.string.pad_lan_pair_again))
-                                }
-                            } else {
-                                TextButton(onClick = ::retryConnection) { Text(stringResource(R.string.pad_retry)) }
-                            }
-                        }
-                    }
-                }
+            val inputEnabled = lanState == PhonePadWifiState.CONNECTED || connection.connected
+            PadLayoutControls(prefs, hid, id, variant, navigation, portrait,
+                console.isNotEmpty(), menuFallback, inputEnabled) {
+                hid?.neutral()
+                menuFallback = !menuFallback
             }
         }
     }
@@ -1351,14 +1338,22 @@ class PhonePadActivity : ComponentActivity() {
                         Text(label, color = Color.White, maxLines = 1,
                             modifier = Modifier.clip(RoundedCornerShape(50))
                                 .border(1.dp, Color.LightGray, RoundedCornerShape(50))
-                                .combinedClickable(onClick = {}, onLongClick = action)
+                                .semantics { role = Role.Button }
+                                .combinedClickable(
+                                    onClick = {
+                                        android.widget.Toast.makeText(this@PhonePadActivity,
+                                            R.string.pad_hold_hint, android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                    onLongClick = action
+                                )
                                 .padding(horizontal = 12.dp, vertical = 10.dp))
                     }
+                    HoldButton(stringResource(R.string.pad_disconnect), ::disconnectSender)
                     HoldButton(stringResource(R.string.pad_edit_layout)) {
-                                hid?.neutral()
-                                editor = PhonePadLayoutEditor(saved)
-                                selected = null
-                                saveFailed = false
+                        hid?.neutral()
+                        editor = PhonePadLayoutEditor(saved)
+                        selected = null
+                        saveFailed = false
                     }
                     if (canSwitch) HoldButton(stringResource(if (menuFallback) R.string.pad_game_controls else R.string.pad_menu_controls)) { switchLayout() }
                     HoldButton(stringResource(if (prefs.touchHaptics) R.string.pad_haptic_on else R.string.pad_haptic_off)) {
@@ -1431,6 +1426,28 @@ class PhonePadActivity : ComponentActivity() {
                             val labelRes = groupLabels[group] ?: R.string.pad_all_controls
                             FilterChip(selected = sel == group, enabled = !saving, onClick = { selected = group },
                                 label = { Text(stringResource(labelRes)) })
+                        }
+                    }
+                }
+            }
+            if (!inputEnabled && !editing) {
+                val wifiReconnecting = lanState == PhonePadWifiState.RECONNECTING
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(if (wifiReconnecting) R.string.pad_lan_reconnecting else message),
+                            modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                        if (wifiReconnecting) {
+                            TextButton(onClick = ::returnToLanPairing) {
+                                Text(stringResource(R.string.pad_lan_pair_again))
+                            }
+                        } else {
+                            TextButton(onClick = ::retryConnection) { Text(stringResource(R.string.pad_retry)) }
                         }
                     }
                 }

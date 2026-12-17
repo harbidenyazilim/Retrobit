@@ -26,7 +26,13 @@ object GamePerformancePolicy {
     fun variables(mode: String, constrained: Boolean): Map<String, String> = buildMap {
         put("ppsspp_cpu_core", "JIT")
         put("ppsspp_fast_memory", "enabled")
+        put("ppsspp_io_timing_method", "Fast")
+        put("ppsspp_frame_duplication", "enabled")
         if (constrained) {
+            // The pinned core exposes these instead of the old rendering-mode switch.
+            // Skipping buffer effects or readbacks can hide menus and whole scenes.
+            put("ppsspp_software_rendering", "disabled")
+            put("ppsspp_skip_buffer_effects", "disabled")
             put("ppsspp_internal_resolution", "480x272")
             put("ppsspp_mulitsample_level", "Disabled")
             put("ppsspp_inflight_frames", "No buffer")
@@ -49,6 +55,12 @@ object GamePerformancePolicy {
             "ppsspp_depth_raster" to if (performance) "off" else if (constrained) "low" else "default"
         )
     }
+
+    // Only persist a sample when it changes what Auto will choose on the next launch.
+    // Discard readings in the hysteresis band that would undo the current profile.
+    fun shouldPersistSample(lastMode: String?, activeMode: String, averageFps: Float): Boolean =
+        averageFps.isFinite() && lastMode != activeMode &&
+            (if (averageFps < 50f) PERFORMANCE else BALANCED) == activeMode
 
     fun nextMode(current: String?): String = when (normalizeMode(current)) {
         AUTO -> BALANCED

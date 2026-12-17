@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import com.retrobit.app.ui.player.RemotePadGeometry
 import com.retrobit.app.ui.player.RemotePadKeySources
 import com.retrobit.app.ui.player.RemotePadRect
+import com.retrobit.app.ui.player.controlDeckBounds
 import com.retrobit.app.ui.player.remoteFaceMappings
 import com.retrobit.app.ui.player.remotePadGeometry
 import com.retrobit.app.ui.player.remotePadBounds
@@ -11,6 +12,7 @@ import com.retrobit.app.ui.player.remotePadPlacement
 import com.retrobit.app.ui.player.remotePadMove
 import com.retrobit.app.ui.player.remoteUtilityKeys
 import com.retrobit.app.data.TouchElementIds
+import com.retrobit.app.data.SettingsData
 import com.retrobit.app.data.TouchElementPref
 import com.retrobit.app.data.TouchOrientationLayout
 import org.junit.Assert.assertEquals
@@ -25,19 +27,63 @@ class RemotePadLayoutPolicyTest {
     private fun rectangles(g: RemotePadGeometry): List<RemotePadRect> =
         listOfNotNull(g.direction, g.face, g.stick, g.rightStick, g.menu) + g.leftKeys + g.rightKeys + g.centerKeys
 
-    private fun assertFits(g: RemotePadGeometry, width: Float, height: Float) {
-        val rects = rectangles(g)
-        rects.forEach { r ->
-            assertTrue("Positive target size: $r", r.width > 0f && r.height > 0f)
-            assertTrue("Target inside surface: $r", r.x >= -0.001f && r.y >= -0.001f &&
+    private fun assertFits(g: RemotePadGeometry, width: Float, height: Float) = assertFits(
+        rectangles(g).mapIndexed { index, rect -> index.toString() to rect }.toMap(), width, height, "geometry"
+    )
+
+    private fun assertFits(rects: Map<String, RemotePadRect>, width: Float, height: Float, label: String) {
+        rects.forEach { (id, r) ->
+            assertTrue("$label positive target size: $id $r", r.width > 0f && r.height > 0f)
+            assertTrue("$label target inside surface: $id $r", r.x >= -0.001f && r.y >= -0.001f &&
                 r.x + r.width <= width + 0.001f && r.y + r.height <= height + 0.001f)
         }
-        rects.forEachIndexed { i, a ->
-            rects.drop(i + 1).forEach { b ->
-                assertTrue("Targets must not overlap: $a / $b",
+        val entries = rects.entries.toList()
+        entries.forEachIndexed { i, (id, a) ->
+            entries.drop(i + 1).forEach { (other, b) ->
+                assertTrue("$label targets overlap: $id $a / $other $b",
                     a.x + a.width <= b.x + 0.001f || b.x + b.width <= a.x + 0.001f ||
                         a.y + a.height <= b.y + 0.001f || b.y + b.height <= a.y + 0.001f)
             }
+        }
+    }
+
+    @Test
+    fun actualConsoleTargetsStayDisjointInBothOrientationsAndAtLargeScale() {
+        val consoles = listOf("nes" to "nes", "snes" to "sfc", "n64" to "z64", "gb" to "gb",
+            "gb" to "gbc", "gba" to "gba", "genesis" to "md", "genesis" to "gg", "genesis" to "sms",
+            "ps1" to "cue", "psp" to "iso", "neogeo" to "neo")
+        val sizes = listOf(200f to 100f, 320f to 512f, 393f to 873f, 568f to 264f,
+            800f to 336f, 1280f to 744f)
+        val groupIds = setOf(TouchElementIds.FACE, TouchElementIds.LEFT, TouchElementIds.RIGHT, TouchElementIds.CENTER)
+        for ((console, ext) in consoles) for ((w, h) in sizes) for (scale in listOf(1f, 1.15f, 1.3f)) {
+            val label = "$ext ${w}x$h scale=$scale"
+            val prefs = TouchOrientationLayout(buttonScale = scale)
+            val remote = remotePadBounds(console, "game.$ext", false, w, h, prefs)
+            assertFits(remote.filterKeys { it !in groupIds }, w, h, "$label PhonePad")
+            assertFits(remote.filterKeys { !it.startsWith("face.") && !it.startsWith("key.") },
+                w, h, "$label PhonePad groups")
+            for (theme in listOf(SettingsData.TOUCH_THEME_CONSOLE, SettingsData.TOUCH_THEME_MINIMAL)) {
+                val deck = controlDeckBounds(console, "game.$ext", w, h, w < h, theme,
+                    prefs.copy(enabledButtons = setOf(TouchElementIds.QUICK_SAVE, TouchElementIds.QUICK_LOAD)))
+                assertTrue("$label exit remains available", TouchElementIds.EXIT in deck)
+                assertFits(deck.mapValues { (_, box) ->
+                    RemotePadRect(box.cx - box.w / 2f, box.cy - box.h / 2f, box.w, box.h)
+                }, w, h, "$label $theme ControlDeck")
+            }
+        }
+    }
+
+    @Test
+    fun railsPutExitAboveTheFaceAndLeaveAGutterBelowTheN64Dpad() {
+        val deck = controlDeckBounds("n64", "game.z64", 800f, 336f, false, SettingsData.TOUCH_THEME_CONSOLE)
+        val exit = deck.getValue(TouchElementIds.EXIT)
+        val start = deck.getValue(TouchElementIds.key("START"))
+        assertTrue(exit.cy < 336f * 0.25f)
+        assertTrue(exit.cy + exit.h / 2f < start.cy - start.h / 2f)
+        val dpad = deck.getValue(TouchElementIds.DPAD)
+        for (id in listOf(TouchElementIds.MENU, "speed_toggle")) {
+            val utility = deck.getValue(id)
+            assertTrue("D-pad and $id need a positive gap", dpad.cy + dpad.h / 2f < utility.cy - utility.h / 2f)
         }
     }
 
@@ -71,7 +117,7 @@ class RemotePadLayoutPolicyTest {
             // PSP: one stick, one shoulder per side.
             assertFits(remotePadGeometry(w, h, diamondExtent, diamondExtent, true,
                 leftKeys = 1, rightKeys = 1, centerKeys = 2, utilities = true), w, h)
-            // N64: enlarged C buttons, outer primary stick, inner D-pad.
+            // N64: outer primary stick and inner D-pad.
             assertFits(remotePadGeometry(w, h, 225f, 172f, true, stickAbove = true,
                 leftKeys = 2, rightKeys = 1, centerKeys = 1, utilities = true), w, h)
             // Game Boy: large staggered pair, no shoulder row.
@@ -181,6 +227,24 @@ class RemotePadLayoutPolicyTest {
         assertEquals(base.getValue(stick).cx - 8f, adjusted.getValue(stick).cx, 0.001f)
         assertEquals(base.getValue(stick).cy - 6f, adjusted.getValue(stick).cy, 0.001f)
         assertEquals(base.getValue(face), adjusted.getValue(face))
+    }
+
+    @Test
+    fun globalEnlargementAlsoRespectsClearanceInASavedLayout() {
+        val w = 800f
+        val h = 336f
+        val stickId = TouchElementIds.RIGHT_STICK
+        val faceId = TouchElementIds.FACE
+        val stock = remotePadBounds("ps1", "game.cue", false, w, h)
+        val stick = stock.getValue(stickId)
+        val gap = stock.getValue(faceId).x - (stick.x + stick.width)
+        val edited = TouchOrientationLayout(
+            elements = mapOf(stickId to TouchElementPref(dx = gap - 3f)),
+            buttonScale = 1.3f
+        )
+        val bounds = remotePadBounds("ps1", "game.cue", false, w, h, edited)
+        val enlargedStick = bounds.getValue(stickId)
+        assertTrue(enlargedStick.x + enlargedStick.width < bounds.getValue(faceId).x)
     }
 
     @Test

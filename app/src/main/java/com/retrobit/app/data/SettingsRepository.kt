@@ -14,6 +14,8 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.retrobit.app.data.external.CustomCatalogSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
@@ -196,7 +198,7 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it.remove(slot.backup) }
     }
 
-    val settings: Flow<SettingsData> = context.settingsDataStore.data.map { prefs ->
+    internal val storedSettings: Flow<SettingsData> = context.settingsDataStore.data.map { prefs ->
         val mappingStr = prefs[Keys.GAMEPAD_MAPPING].orEmpty()
         val customMapping = parseMapping(mappingStr)
         SettingsData(
@@ -250,7 +252,7 @@ class SettingsRepository(private val context: Context) {
             uiSounds = prefs[Keys.UI_SOUNDS] ?: true,
             autoSaveState = prefs[Keys.AUTO_SAVE_STATE] ?: true,
             startupBehavior = prefs[Keys.STARTUP_BEHAVIOR] ?: SettingsData.STARTUP_RESUME,
-            librarySort = prefs[Keys.LIBRARY_SORT] ?: SettingsData.SORT_TITLE,
+            librarySort = prefs[Keys.LIBRARY_SORT] ?: SettingsData.SORT_DEFAULT,
             consoleSort = prefs[Keys.CONSOLE_SORT] ?: SettingsData.CONSOLE_SORT_YEAR,
             consoleCustomOrder = parseStringList(prefs[Keys.CONSOLE_CUSTOM_ORDER].orEmpty()),
             customCatalogSources = decodeCatalogSources(prefs[Keys.CUSTOM_CATALOG_SOURCES]),
@@ -294,6 +296,11 @@ class SettingsRepository(private val context: Context) {
             reviewPendingPrompt = prefs[Keys.REVIEW_PENDING_PROMPT] ?: false
         )
     }
+
+    val settings: Flow<SettingsData> = combine(
+        storedSettings,
+        ArcadeWalletRepository.get(context).state.map { it.hasUnlimitedPass }.distinctUntilChanged()
+    ) { stored, passActive -> stored.withCloudPass(passActive) }
 
     suspend fun setLayoutMode(mode: String) {
         context.settingsDataStore.edit {
@@ -875,8 +882,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLibrarySort(sort: String) {
         context.settingsDataStore.edit {
             it[Keys.LIBRARY_SORT] = when (sort) {
-                SettingsData.SORT_RECENT, SettingsData.SORT_PLAYTIME -> sort
-                else -> SettingsData.SORT_TITLE
+                SettingsData.SORT_RECENT, SettingsData.SORT_TITLE, SettingsData.SORT_PLAYTIME,
+                SettingsData.SORT_DEFAULT -> sort
+                else -> SettingsData.SORT_DEFAULT
             }
         }
     }

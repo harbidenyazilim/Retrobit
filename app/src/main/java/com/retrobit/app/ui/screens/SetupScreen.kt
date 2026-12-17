@@ -36,9 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -52,6 +54,7 @@ import com.retrobit.app.AppViewModel
 import com.retrobit.app.R
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.ui.components.LocalIsTv
+import com.retrobit.app.ui.components.LocalPadUse
 import com.retrobit.app.ui.components.deviceLayout
 import com.retrobit.app.ui.components.LocalSafeArea
 import com.retrobit.app.ui.components.RequestFocusOnWindowFocus
@@ -239,63 +242,28 @@ private fun SetupPreferences(vm: AppViewModel, landscape: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_SYSTEM,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_SYSTEM) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("AUTO", maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_EN,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_EN) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("EN", maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_TR,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_TR) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("TR", maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_ES,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_ES) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("ES", maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_PT_BR,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_PT_BR) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("PT-BR", maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_DE,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_DE) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("DE", maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_FR,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_FR) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("FR", maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_JA,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_JA) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("日本語", maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = settings.language == SettingsData.LANGUAGE_IT,
-                onClick = { vm.setLanguage(SettingsData.LANGUAGE_IT) },
-                modifier = Modifier.tvFocus(RoundedCornerShape(8.dp)),
-                label = { Text("IT", maxLines = 1, softWrap = false) }
-            )
+            listOf(
+                SettingsData.LANGUAGE_SYSTEM to "AUTO",
+                SettingsData.LANGUAGE_EN to "EN",
+                SettingsData.LANGUAGE_TR to "TR",
+                SettingsData.LANGUAGE_ES to "ES"
+            ).forEach { (code, label) ->
+                FilterChip(
+                    selected = settings.language == code,
+                    onClick = { vm.setLanguage(code) },
+                    modifier = Modifier.setupControl(RoundedCornerShape(8.dp)),
+                    label = { Text(label, maxLines = 1, softWrap = false) }
+                )
+            }
         }
         PhonePadPromo(settings.layoutMode)
     }
+}
+
+@Composable
+private fun Modifier.setupControl(shape: Shape = RoundedCornerShape(12.dp)): Modifier {
+    val padFocus = if (LocalPadUse.current) Modifier.focusProperties { canFocus = true } else Modifier
+    return then(padFocus).tvFocus(shape)
 }
 
 @Composable
@@ -310,7 +278,7 @@ private fun PhonePadPromo(layoutMode: String) {
         color = colors.surface,
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.55f)),
-        modifier = Modifier.fillMaxWidth().tvFocus(shape)
+        modifier = Modifier.fillMaxWidth().setupControl(shape)
     ) {
         Box(
             modifier = Modifier.background(
@@ -363,6 +331,7 @@ private fun SetupImportActions(
     modifier: Modifier = Modifier
 ) {
     val buttonShape = RoundedCornerShape(12.dp)
+    val pickFilesFocus = remember { FocusRequester() }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
@@ -370,14 +339,15 @@ private fun SetupImportActions(
         RomZipImportCard(
             onPick = pickZip,
             importing = importing,
-            buttonModifier = Modifier.focusRequester(zipFocusRequester)
+            buttonModifier = Modifier.focusRequester(zipFocusRequester),
+            guideDownFocus = pickFilesFocus
         )
         OutlinedButton(
             onClick = pickFiles,
             enabled = !importing,
             shape = buttonShape,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            modifier = Modifier.fillMaxWidth().tvFocus(buttonShape)
+            modifier = Modifier.fillMaxWidth().focusRequester(pickFilesFocus).setupControl(buttonShape)
         ) {
             Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(9.dp))
@@ -397,14 +367,14 @@ private fun SetupImportActions(
         OutlinedButton(
             onClick = onCustomCatalog,
             shape = buttonShape,
-            modifier = Modifier.fillMaxWidth().tvFocus(buttonShape)
+            modifier = Modifier.fillMaxWidth().setupControl(buttonShape)
         ) { Text(stringResource(R.string.catalog_source), textAlign = TextAlign.Center) }
         OutlinedButton(
             onClick = onSkip,
             enabled = !importing,
             shape = buttonShape,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            modifier = Modifier.fillMaxWidth().tvFocus(buttonShape)
+            modifier = Modifier.fillMaxWidth().setupControl(buttonShape)
         ) {
             Text(
                 text = stringResource(R.string.setup_skip_roms),

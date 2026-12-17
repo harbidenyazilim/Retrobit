@@ -77,4 +77,5 @@
     <string name="pad_float_on">Floating D-pad: On</string>
     <string name="pad_float_off">Floating D-pad: Off</string>
     <string name="pad_back_again">Press back again to exit</string>
+    <string name="pad_disconnect">Disconnect</string>
 </resources>

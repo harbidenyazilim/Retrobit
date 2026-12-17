@@ -77,4 +77,5 @@
     <string name="pad_float_on">Schwebendes D-Pad: Ein</string>
     <string name="pad_float_off">Schwebendes D-Pad: Aus</string>
     <string name="pad_back_again">Drücke erneut auf Zurück, um zu beenden</string>
+    <string name="pad_disconnect">Verbindung trennen</string>
 </resources>

@@ -17,6 +17,7 @@ class ExternalImportValidator(private val allowLocalNetwork: Boolean = false) {
         const val CATALOG_SCHEMA = "retrobit-open-catalog/v1"
         const val PACK_MIME_TYPE = "application/vnd.retrobit.pack+json"
         const val MAX_ITEMS = 200
+        const val MAX_CATALOG_PAGE_LIMIT = 500
         const val MAX_BIOS_BYTES = 16L * 1024 * 1024
         const val MAX_ROM_BYTES = 24L * 1024 * 1024 * 1024
 
@@ -86,10 +87,12 @@ class ExternalImportValidator(private val allowLocalNetwork: Boolean = false) {
         return manifest.copy(name = label(manifest.name), items = merged, bios = bios)
     }
 
-    fun parseCatalog(value: String): OpenCatalogResponse {
+    fun parseCatalog(value: String): OpenCatalogResponse = parseCatalog(value, validateRoms = true)
+
+    internal fun parseCatalog(value: String, validateRoms: Boolean): OpenCatalogResponse {
         val catalog: OpenCatalogResponse = json.decodeFromString(value)
         require(catalog.schema == CATALOG_SCHEMA)
-        require(catalog.limit in 1..MAX_ITEMS && catalog.offset in 0..catalog.total)
+        require(catalog.limit in 1..MAX_CATALOG_PAGE_LIMIT && catalog.offset in 0..catalog.total)
         require(catalog.items.size <= catalog.limit && catalog.items.size <= catalog.total - catalog.offset)
         require(catalog.bios.size <= MAX_ITEMS && catalog.packs.size <= MAX_ITEMS)
         label(catalog.name)
@@ -99,16 +102,19 @@ class ExternalImportValidator(private val allowLocalNetwork: Boolean = false) {
             label(it.name)
             require(it.count >= 0 && (it.size == null || it.size >= 0))
         }
-        catalog.items.forEach {
-            label(it.id)
-            validateItem(it.toPackItem(), "rom")
-            if (!it.boxart.isNullOrBlank()) it.snap?.takeIf(String::isNotBlank)?.let(::validateUrl)
-        }
+        if (validateRoms) catalog.items.forEach { validateCatalogRom(it) }
         catalog.bios.forEach {
             label(it.id)
             validateItem(it.toPackItem(), "bios")
         }
         return catalog
+    }
+
+    internal fun validateCatalogRom(item: OpenCatalogItem): RbPackItem {
+        label(item.id)
+        val validated = validateItem(item.toPackItem(), "rom")
+        if (!item.boxart.isNullOrBlank()) item.snap?.takeIf(String::isNotBlank)?.let(::validateUrl)
+        return validated
     }
 
     fun validateUrl(value: String): String {
@@ -123,7 +129,7 @@ class ExternalImportValidator(private val allowLocalNetwork: Boolean = false) {
         val host = requireNotNull(uri.host)
         require(uri.rawUserInfo == null && uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65535))
         if (!https) {
-            if (!http || !isPrivateIpv4(host)) {
+            if (!http || !(host.equals("localhost", ignoreCase = true) || isPrivateIpv4(host))) {
                 throw ExternalImportValidationException(
                     ExternalImportValidationException.Reason.HTTPS_REQUIRED, "External URLs require HTTPS"
                 )
@@ -143,20 +149,25 @@ class ExternalImportValidator(private val allowLocalNetwork: Boolean = false) {
         val title = item.title?.takeIf(String::isNotBlank)?.let(::label)
         item.set?.let(::label)
         val bios = expectedType == "bios"
+        val cap = if (bios) MAX_BIOS_BYTES else MAX_ROM_BYTES
+        require(item.size == null || item.size in 0..cap)
         require(item.parts.size < MAX_ITEMS && (!bios || (item.parts.isEmpty() && item.set == null)))
         val files = item.files
         require(files.map { it.filename.lowercase(Locale.ROOT) }.distinct().size == files.size)
         files.forEach { file ->
             validateFilename(file.filename, item.console, bios)
             validateUrl(file.url)
-            val cap = if (bios) MAX_BIOS_BYTES else MAX_ROM_BYTES
-            require(file.size == null || file.size in 1..cap)
+            require(file.size == null || file.size in 0..cap)
         }
         return item.copy(
             platform = platformHint(item),
             title = title,
             url = validateUrl(item.url),
-            parts = item.parts.map { it.copy(url = validateUrl(it.url)) },
+            // Catalogs use zero for entries whose uncompressed size is unknown.
+            size = item.size?.takeUnless { it == 0L },
+            parts = item.parts.map { part ->
+                part.copy(url = validateUrl(part.url), size = part.size?.takeUnless { it == 0L })
+            },
             boxart = item.boxart?.takeIf(String::isNotBlank)?.let(::validateUrl)
         )
     }
@@ -201,7 +212,7 @@ class ExternalImportValidator(private val allowLocalNetwork: Boolean = false) {
             if (value !in 0..255 || value.toString() != part) return false
             value
         }
-        return octets[0] == 10 || (octets[0] == 172 && octets[1] in 16..31) ||
+        return octets[0] == 127 || octets[0] == 10 || (octets[0] == 172 && octets[1] in 16..31) ||
             (octets[0] == 192 && octets[1] == 168)
     }
 
