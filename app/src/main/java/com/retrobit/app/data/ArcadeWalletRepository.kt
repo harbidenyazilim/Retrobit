@@ -166,9 +166,12 @@ class ArcadeWalletRepository internal constructor(
         mutex.withLock {
             var result: T? = null
             val saved = store.edit { p ->
-                if (p.asMap().isEmpty()) {
+                // Always authenticate the stored state. Re-sign only if this edit changes it.
+                val fresh = p.asMap().isEmpty()
+                val verified = if (!fresh && authentic(p)) p.toPreferences() else null
+                if (fresh) {
                     p.initialize(day, fresh = true)
-                } else if (!authentic(p)) {
+                } else if (verified == null) {
                     p.initialize(day, fresh = false)
                 } else if (!live.value.loaded) {
                     // Only a new process can inherit reservations without live downloads.
@@ -176,7 +179,7 @@ class ArcadeWalletRepository internal constructor(
                     p[Keys.reserved] = 0
                 }
                 result = p.change()
-                p[Keys.tag] = tag(p)
+                if (verified != p) p[Keys.tag] = tag(p)
             }
             live.value = ArcadeWalletState(
                 tokens = saved.getValue(Keys.tokens),
