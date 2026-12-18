@@ -167,7 +167,7 @@ internal fun tvCarouselSlotCount(width: Dp): Int = when {
 /** Frontend destinations only: Mini Games must never become a ROM/core console. */
 internal const val GAME_CORNER_ID = "__game_corner"
 
-private data class CarouselEntry(val console: ConsoleInfo?) {
+internal data class CarouselEntry(val console: ConsoleInfo?) {
     val id: String get() = console?.id ?: GAME_CORNER_ID
     val isGameCorner: Boolean get() = console == null
 }
@@ -1121,7 +1121,7 @@ private fun SystemInfo(
 }
 
 @Composable
-private fun SystemCarousel(
+internal fun SystemCarousel(
     systems: List<CarouselEntry>,
     counts: Map<String, Int>,
     index: Int,
@@ -1159,15 +1159,14 @@ private fun SystemCarousel(
         }
     }
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val spacing = 16.dp
         val tv = LocalIsTv.current
-        val slots = tvCarouselSlotCount(maxWidth)
+        val spacing = if (tv) 16.dp else 8.dp
+        val slots = if (tv) tvCarouselSlotCount(maxWidth) else if (maxWidth >= 800.dp) 5 else 3
         val gaps = spacing * (slots - 1)
-        val panelWidth = if (tv) minOf(210.dp, (maxWidth - gaps) / slots) else 210.dp
-        // Keep the TV viewport on whole slots so the outer cards end within the safe area.
-        val rowWidth = if (tv) panelWidth * slots + gaps else maxWidth
-        // Short landscape rows shrink the panels instead of clipping the focused one.
-        val panelHeight = (maxHeight - 16.dp).coerceIn(64.dp, 118.dp)
+        val panelWidth = minOf(210.dp, (maxWidth - gaps).coerceAtLeast(3.dp) / slots)
+        val rowWidth = panelWidth * slots + gaps
+        val available = (maxHeight - 16.dp).coerceIn(64.dp, 118.dp)
+        val panelHeight = if (tv) available else minOf(available, (panelWidth * 0.68f).coerceAtLeast(64.dp))
         val side = ((rowWidth - panelWidth) / 2).coerceAtLeast(0.dp)
         LazyRow(
             state = listState,
@@ -1192,6 +1191,7 @@ private fun SystemCarousel(
                     onFocused = { onCardFocused(i) },
                     onTap = { onTapPanel(i) },
                     height = panelHeight,
+                    compact = !tv && panelWidth < 155.dp,
                     modifier = Modifier.width(panelWidth)
                 )
             }
@@ -1209,6 +1209,7 @@ private fun SystemPanel(
     onFocused: () -> Unit,
     onTap: () -> Unit,
     height: Dp,
+    compact: Boolean,
     modifier: Modifier = Modifier
 ) {
     val style = consoleStyle(console.console)
@@ -1231,7 +1232,9 @@ private fun SystemPanel(
     val opacity = if (reducedMotion) null else animateFloatAsState(targetAlpha, tween(160), label = "panelAlpha")
     val glow = if (!retro || reducedMotion) null else
         animateFloatAsState(if (selected) 1f else 0f, tween(160), label = "panelGlow")
-    val shape = remember { RoundedCornerShape(24.dp) }
+    val shape = remember(compact) { RoundedCornerShape(if (compact) 14.dp else 24.dp) }
+    val inset = if (compact) 5.dp else 8.dp
+    val caption = if (compact) 7.dp else 12.dp
     val cs = MaterialTheme.colorScheme
     val (tonalBg, tonalFg) = orionTonalPair(style.accent)
     val title = if (console.isGameCorner) stringResource(R.string.arcade_title)
@@ -1307,10 +1310,10 @@ private fun SystemPanel(
                 )
             )
         }
-        if (count > 0 || console.isGameCorner) Box(
+        if (!compact && (count > 0 || console.isGameCorner)) Box(
             Modifier
                 .align(Alignment.TopStart)
-                .padding(8.dp)
+                .padding(inset)
                 .background(if (retro) Color.Black.copy(alpha = 0.56f) else tonalBg, remember { RoundedCornerShape(10.dp) })
                 .padding(horizontal = 6.dp, vertical = 5.dp),
             contentAlignment = Alignment.Center
@@ -1331,25 +1334,25 @@ private fun SystemPanel(
                 color = if (retro) Color.White else retroOnSurface(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp, end = 10.dp)
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = caption, bottom = caption, end = caption)
             )
         } else ConsoleWordmark(
             console.console,
-            size = 22.sp,
+            size = if (compact) 13.sp else 22.sp,
             showStrip = false,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp, end = 10.dp)
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = caption, bottom = caption, end = caption)
         )
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(8.dp)
+                .padding(inset)
                 .background(
                     if (count > 0) tonalBg
                     else if (retro) Color.Black.copy(alpha = 0.6f)
                     else cs.surfaceContainerLowest.copy(alpha = 0.85f),
                     CircleShape
                 )
-                .padding(horizontal = 9.dp, vertical = 3.dp)
+                .padding(horizontal = inset, vertical = 2.dp)
         ) {
                 Text(
                     count.toString(),
