@@ -695,11 +695,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             val (packs, roms) = withContext(Dispatchers.IO) {
-                uris.partition { uri ->
-                    mimeType.equals(ExternalImportValidator.PACK_MIME_TYPE, true) ||
-                        uri.lastPathSegment.orEmpty().endsWith(".rbpack", true) ||
-                        (uri.scheme == "content" && isPackDocument(uri))
-                }
+                uris.mapNotNull { com.retrobit.app.data.external.safeImportUri(it, app.packageName) }
+                    .distinct().partition { uri ->
+                        mimeType.equals(ExternalImportValidator.PACK_MIME_TYPE, true) ||
+                            uri.lastPathSegment.orEmpty().endsWith(".rbpack", true) ||
+                            (uri.scheme == "content" && isPackDocument(uri))
+                    }
             }
             packs.forEach { uri ->
                 prepareExternalImport {

@@ -1,6 +1,7 @@
-# Release builds are optimized and shrunk but never renamed, keeping the GPL build auditable
-# and crash traces readable.
--dontobfuscate
+# Keep release mapping files private for retrace. Entry points, serializers and the
+# native bridge retain their public contracts. UI and billing internals can be renamed.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
 # Preserve the data API and all members, but allow R8 to optimize method bodies.
 # Retain the stricter barrier for persisted models and generated serializer entry points.

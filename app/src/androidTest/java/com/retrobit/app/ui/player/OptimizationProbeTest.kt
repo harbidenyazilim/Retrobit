@@ -1,13 +1,18 @@
 package com.retrobit.app.ui.player
 
 import android.content.ContextWrapper
+import android.net.Uri
+import android.net.TrafficStats
+import com.retrobit.app.data.external.CustomCatalogSource
 import android.os.SystemClock
+import com.retrobit.app.data.external.safeImportUri
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.retrobit.app.RetrobitApplication
 import com.retrobit.app.data.ArcadeWalletRepository
 import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.data.ImportTitle
+import com.retrobit.app.data.SupporterSeal
 import com.retrobit.app.data.db.RetrobitDatabase
 import java.io.File
 import java.util.zip.ZipEntry
@@ -21,6 +26,56 @@ import org.junit.Test
 class OptimizationProbeTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as RetrobitApplication
     private fun isolate() = assumeTrue(app.packageName == "com.retrobit.test.phonepadtouchqa")
+
+    @Test fun importBoundary() {
+        isolate()
+        val name = app.packageName
+        for (uri in listOf("content://$name.files/rom", "content://0@$name.files/x",
+            "https://example.invalid/file", "file:///proc/self/maps", "file:///storage/../proc/self/maps",
+            "file://${app.filesDir}/private", "content:///no-authority")) {
+            check(safeImportUri(Uri.parse(uri), name) == null)
+        }
+        val document = Uri.parse("content://com.android.externalstorage.documents/document/42")
+        check(safeImportUri(document, name) == document)
+    }
+
+    @Test fun verifyLocalProof() {
+        isolate()
+        val name = app.packageName
+        val expected = SupporterSeal.issue(name)
+        check(!SupporterSeal.matches(null, expected))
+        check(!SupporterSeal.matches("invalid", expected))
+        check(!SupporterSeal.matches(SupporterSeal.issue("$name.other"), expected))
+        val samples = List(21) {
+            val start = SystemClock.elapsedRealtimeNanos()
+            check(SupporterSeal.matches(SupporterSeal.issue(name), expected))
+            (SystemClock.elapsedRealtimeNanos() - start) / 1000
+        }.sorted()
+        Log.i("RetroPerf", "seal_us p50=${samples[10]} p95=${samples[19]}")
+    }
+
+    @Test fun catalogMetadataOnly() {
+        isolate()
+        val args = InstrumentationRegistry.getArguments()
+        val url = args.getString("feedProbe")
+        assumeTrue(url != null)
+        runBlocking {
+            val source = CustomCatalogSource(requireNotNull(url))
+            val uid = android.os.Process.myUid()
+            repeat(3) { index ->
+                val rx = TrafficStats.getUidRxBytes(uid)
+                val start = SystemClock.elapsedRealtime()
+                val page = app.container.externalDownloadImporter.fetchCatalog(
+                    source, false, "genesis", limit = 30, includeBios = false, includePacks = false
+                )
+                val elapsed = SystemClock.elapsedRealtime() - start
+                check(page.items.isNotEmpty() && page.items.size <= 30)
+                val bytes = TrafficStats.getUidRxBytes(uid)
+                val delta = if (rx >= 0 && bytes >= rx) bytes - rx else -1
+                Log.i("RetroPerf", "feed=$index rows=${page.items.size} ms=$elapsed uid_rx=$delta")
+            }
+        }
+    }
 
     @Test fun prepare() {
         isolate()

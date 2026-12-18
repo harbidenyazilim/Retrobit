@@ -26,7 +26,10 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "retrobit_settings")
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "retrobit_settings",
+    produceMigrations = { listOf(SupporterSeal.migration(it)) }
+)
 
 /** Raw text kept aside when a stored preference could not be decoded. */
 data class CorruptSettingsBackup(val id: String, val raw: String)
@@ -61,8 +64,8 @@ class SettingsRepository(private val context: Context) {
         val CONSOLE_BACKDROPS_CORRUPT = stringPreferencesKey("console_backdrops_corrupt")
         val RANDOM_BACKDROP_ON_LAUNCH = booleanPreferencesKey("random_backdrop_on_launch")
         val CONSOLE_CUSTOM_ORDER_CORRUPT = stringPreferencesKey("console_custom_order_corrupt")
-        val SUPPORTER_UNLOCKED = booleanPreferencesKey("supporter_unlocked")
-        val SUPPORTER_SOURCE = stringPreferencesKey("supporter_source")
+        val SUPPORTER_UNLOCKED = SupporterSeal.unlocked
+        val SUPPORTER_SOURCE = SupporterSeal.source
         val SUPPORTER_NAME = stringPreferencesKey("supporter_name")
         val SUPPORTER_LISTED = booleanPreferencesKey("supporter_listed")
         val SUPPORTER_AMBIENT_FX = booleanPreferencesKey("supporter_ambient_fx")
@@ -201,9 +204,14 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it.remove(slot.backup) }
     }
 
+    private val expectedSeal by lazy { SupporterSeal.issue(context.packageName) }
+
     internal val storedSettings: Flow<SettingsData> = context.settingsDataStore.data.map { prefs ->
         val source = prefs[Keys.SUPPORTER_SOURCE]?.takeIf {
-            SettingsData.acceptsSupporterSource(it, BuildConfig.SUPPORTER_TEST_UNLOCK)
+            SettingsData.acceptsSupporterSource(it, BuildConfig.SUPPORTER_TEST_UNLOCK) &&
+                (it != SettingsData.SUPPORTER_SOURCE_PLAY || runCatching {
+                    SupporterSeal.matches(prefs[SupporterSeal.proof], expectedSeal)
+                }.getOrDefault(false))
         }
         val mappingStr = prefs[Keys.GAMEPAD_MAPPING].orEmpty()
         val customMapping = parseMapping(mappingStr)
@@ -609,6 +617,7 @@ class SettingsRepository(private val context: Context) {
             val source = prefs[Keys.SUPPORTER_SOURCE]
             if ((source != null || prefs[Keys.SUPPORTER_UNLOCKED] == true) &&
                 !SettingsData.acceptsSupporterSource(source, BuildConfig.SUPPORTER_TEST_UNLOCK)) {
+                prefs.remove(SupporterSeal.proof)
                 prefs.remove(Keys.SUPPORTER_UNLOCKED)
                 prefs.remove(Keys.SUPPORTER_SOURCE)
             }
@@ -617,7 +626,11 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSupporter(unlocked: Boolean, source: String) {
         require(!unlocked || SettingsData.acceptsSupporterSource(source, BuildConfig.SUPPORTER_TEST_UNLOCK))
+        val seal = if (unlocked && source == SettingsData.SUPPORTER_SOURCE_PLAY) {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { expectedSeal }
+        } else null
         context.settingsDataStore.edit {
+            if (seal == null) it.remove(SupporterSeal.proof) else it[SupporterSeal.proof] = seal
             it[Keys.SUPPORTER_UNLOCKED] = unlocked
             if (unlocked) {
                 it[Keys.SUPPORTER_SOURCE] = source
