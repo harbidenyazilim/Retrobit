@@ -6,7 +6,8 @@ import java.nio.ByteOrder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Only the catalog's public, unsigned ZIP member paths have a known parent URL.
- * The parent and all slices still go through the same signed Retrobit endpoint.
+ * The public ZIP can serve validated byte ranges directly. Keep the signed
+ * member endpoint as fallback for unavailable or incompatible containers.
  */
 internal class ArchiveBundle private constructor(val url: String, private val name: ByteArray) {
     companion object {
@@ -32,7 +33,7 @@ internal class ArchiveBundle private constructor(val url: String, private val na
             val parent = target.newBuilder().apply {
                 repeat(path.size - 3) { removePathSegment(3) }
             }.build()
-            return ArchiveBundle(proxy.newBuilder().setQueryParameter("url", parent.toString()).build().toString(), member)
+            return ArchiveBundle(parent.toString(), member)
         }
     }
 

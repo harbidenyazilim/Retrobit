@@ -996,6 +996,13 @@ internal class ExternalImportHttp(
                     try {
                         downloadRanges(part.url, validator, plan, partial, first, onProgress)
                         return
+                    } catch (error: IOException) {
+                        currentCoroutineContext().ensureActive()
+                        if (plan.member == null || (error !is java.net.SocketException &&
+                            error !is java.net.SocketTimeoutException &&
+                            error !is ExternalImportHttpException && error !is EOFException)) throw error
+                        // If the mirror stalls, start over from the signed member URL.
+                        FileOutputStream(partial).close()
                     } catch (_: RangeUnsupported) {
                         // All writers have stopped. Do not resume from a preallocated file.
                         FileOutputStream(partial).close()
@@ -1131,7 +1138,8 @@ internal class ExternalImportHttp(
             copyExternalStream(body.byteStream(), tail, length.toLong(), ByteArray(8192),
                 length.toLong(), onFirstByte = firstByte)
             val member = bundle.locate(tail.toByteArray(), total, size) ?: return@request null
-            RangePlan(size, false, bundle.url, tag, member)
+            // Reuse the validated final mirror for the remaining slices of the same ZIP.
+            RangePlan(size, false, response.request.url.toString(), tag, member)
         }
     } catch (error: IOException) {
         currentCoroutineContext().ensureActive()
@@ -1458,7 +1466,9 @@ internal class ExternalImportHttp(
                 .header("Accept-Encoding", "identity")
                 .apply {
                     if (freshConnection) header("Connection", "close")
-                    if (current.scheme.equals("https", ignoreCase = true)) {
+                    // Recheck every hop. Public mirrors and custom feeds do not need catalog signatures.
+                    if (current.scheme.equals("https", true) && current.host.equals("retrobit-rom.pages.dev", true)
+                        && (current.port == -1 || current.port == 443)) {
                         val ts = System.currentTimeMillis() / 1000L
                         header("X-Retrobit-Client", "retrobit-android/1")
                         header("X-Retrobit-Ts", ts.toString())

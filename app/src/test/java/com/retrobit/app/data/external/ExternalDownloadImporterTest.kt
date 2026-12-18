@@ -807,15 +807,16 @@ class ExternalDownloadImporterTest {
                 val fallback = ConcurrentLinkedQueue<Request>()
                 val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
                     val q = chain.request()
-                    assertEquals("retrobit-rom.pages.dev", q.url.host)
-                    assertTrue(!q.header("X-Retrobit-Sig").isNullOrBlank())
                     val range = q.header("Range")
                     if (q.url.toString() == url) {
+                        assertEquals("retrobit-rom.pages.dev", q.url.host)
+                        assertTrue(!q.header("X-Retrobit-Sig").isNullOrBlank())
                         fallback.add(q)
                         assertNull(range)
                         reply(q).body(data.toResponseBody()).build()
                     } else {
-                        assertEquals(parent, q.url.queryParameter("url"))
+                        assertEquals(parent, q.url.toString())
+                        assertNull(q.header("X-Retrobit-Sig"))
                         val suffix = range == "bytes=-32768"
                         val span = if (suffix) (container.size - 32768)..container.lastIndex else {
                             assertEquals("\"v1\"", q.header("If-Range"))

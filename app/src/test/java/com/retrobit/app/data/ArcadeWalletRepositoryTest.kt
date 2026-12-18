@@ -251,7 +251,7 @@ class ArcadeWalletRepositoryTest {
         )
     }
 
-    @Test fun httpsRedirectsAreSignedPerPathAndLocalHttpIsUnsigned() = runBlocking {
+    @Test fun onlyTheOfficialCatalogGetsSignedEvenAcrossRedirects() = runBlocking {
         val requests = mutableListOf<Request>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -259,21 +259,22 @@ class ArcadeWalletRepositoryTest {
             val builder = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .message("test").body("ok".toResponseBody())
             if (requests.size == 1) {
-                builder.code(302).header("Location", "https://cdn.unit.invalid/game%20one?version=2")
+                builder.code(302).header("Location", "https://cdn.retrobit-rom.pages.dev/game%20one?version=2")
             } else builder.code(200)
             builder.build()
         }.build()
         val http = ExternalImportHttp(client)
         val validator = ExternalImportValidator(allowLocalNetwork = true)
-        http.withResponse("https://unit.invalid/feed?token=test", validator) { it.string() }
+        http.withResponse("https://retrobit-rom.pages.dev/api/feed?token=test", validator) { it.string() }
+        http.withResponse("https://unit.invalid/feed", validator) { it.string() }
         http.withResponse("http://localhost/feed", validator) { it.string() }
-        assertEquals(3, requests.size)
-        for ((index, path) in listOf("/feed", "/game one").withIndex()) {
-            val request = requests[index]
-            assertEquals("retrobit-android/1", request.header("X-Retrobit-Client"))
-            val ts = checkNotNull(request.header("X-Retrobit-Ts")).toLong()
-            assertEquals(catalogSignature(ts, path), request.header("X-Retrobit-Sig"))
+        assertEquals(4, requests.size)
+        val request = requests.first()
+        assertEquals("retrobit-android/1", request.header("X-Retrobit-Client"))
+        val ts = checkNotNull(request.header("X-Retrobit-Ts")).toLong()
+        assertEquals(catalogSignature(ts, "/api/feed"), request.header("X-Retrobit-Sig"))
+        requests.drop(1).forEach { other ->
+            assertTrue(other.headers.names().none { it.startsWith("X-Retrobit-") })
         }
-        assertTrue(requests.last().headers.names().none { it.startsWith("X-Retrobit-") })
     }
 }
