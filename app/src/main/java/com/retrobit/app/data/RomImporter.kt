@@ -371,7 +371,7 @@ class RomImporter(
     private suspend fun <T> withOperationLock(block: suspend () -> T): T =
         withContext(Dispatchers.IO) {
             operationMutex.withLock {
-                libraryRepository.loaded.first { it }
+                if (!libraryRepository.awaitLoad()) throw java.io.IOException("Library unavailable")
                 block()
             }
         }
@@ -764,7 +764,7 @@ class RomImporter(
     }
 
     private class Batch(games: List<LibraryGame>) {
-        val seen = games.flatMapTo(mutableSetOf()) { ImportTitle.gameIdentities(it) }
+        val seen = GameIdentityIndex(games)
         val pending = mutableListOf<LibraryGame>()
         val budget = ImportBudget()
         var committed = 0
@@ -1032,7 +1032,7 @@ class RomImporter(
     private suspend fun importArchiveCollection(
         archive: File,
         batch: Batch,
-        seen: MutableSet<String>,
+        seen: GameIdentityIndex,
         progress: CollectionProgress,
         depth: Int,
         parentHint: String? = null,
@@ -1972,7 +1972,7 @@ class RomImporter(
         target.path.startsWith(root + File.separator) && target.isFile
     }.getOrDefault(false)
 
-    private fun claim(consoleId: String, fileName: String, seen: MutableSet<String>): Boolean =
+    private fun claim(consoleId: String, fileName: String, seen: GameIdentityIndex): Boolean =
         ImportTitle.claim(consoleId, fileName, seen)
 
     private fun buildGame(
@@ -2182,52 +2182,20 @@ internal object ImportTitle {
         }
     }
 
-    /**
-     * Exact match plus bounded typo-tolerant duplicate detection (e.g. "Adventura Island II" vs
-     * "Adventure Island 2") scoped to the same console, disc/part tag, and trailing sequel number.
-     */
-    fun isDuplicate(key: String, seen: Set<String>): Boolean {
-        if (key in seen) return true
-        val p1 = key.indexOf('|')
-        val p2 = key.lastIndexOf('|')
-        if (p1 <= 0 || p2 <= p1) return false
-        val name = key.substring(p1 + 1, p2)
-        if (name.length < 8) return false
-        val prefix = key.substring(0, p1 + 1)
-        val suffix = key.substring(p2)
-        val trailing = CoverRepository.trailingDigits(name)
-        val maxDist = if (name.length >= 14) 2 else 1
-        for (existing in seen) {
-            if (!existing.startsWith(prefix) || !existing.endsWith(suffix)) continue
-            val other = existing.substring(p1 + 1, existing.length - suffix.length)
-            if (other.length < 8 || kotlin.math.abs(other.length - name.length) > maxDist) continue
-            if (CoverRepository.trailingDigits(other) != trailing) continue
-            val dist = CoverRepository.damerauLevenshteinBounded(name, other, maxDist)
-            if (dist in 1..maxDist) {
-                val maxLen = maxOf(name.length, other.length)
-                if (dist * 100 <= maxLen * 12) return true
-            }
-        }
-        return false
-    }
-
-    fun hasDuplicate(keys: Set<String>, seen: Set<String>): Boolean =
-        keys.any { isDuplicate(it, seen) }
-
     /** Claims still remain reserved after a failed copy, just as filename claims did. */
-    fun claim(consoleId: String, fileName: String, seen: MutableSet<String>): Boolean {
+    fun claim(consoleId: String, fileName: String, seen: GameIdentityIndex): Boolean {
         val key = fileIdentity(consoleId, fileName)
-        if (isDuplicate(key, seen)) return false
+        if (seen.matches(key)) return false
         seen.add(key)
         return true
     }
 
     /** Only filters incoming inserts; existing entries (including old duplicates) are untouched. */
     fun newGames(existing: List<LibraryGame>, incoming: List<LibraryGame>): List<LibraryGame> {
-        val seen = existing.flatMapTo(mutableSetOf()) { gameIdentities(it) }
+        val seen = GameIdentityIndex(existing)
         return incoming.filter { game ->
             val keys = gameIdentities(game)
-            if (hasDuplicate(keys, seen)) {
+            if (keys.any(seen::matches)) {
                 false
             } else {
                 seen.addAll(keys)
@@ -2239,11 +2207,13 @@ internal object ImportTitle {
     /** What imports before 1.11.0 stored, so damaged titles can be recognised and repaired. */
     fun legacy(value: String): String = tidy(value, legacyTrackPrefix)
 
+    private val spaces = Regex("\\s+")
+    private val importTags = Regex("\\s*[\\(\\[].*?[\\)\\]]")
     private fun tidy(value: String, prefix: Regex): String =
         value.replace('_', ' ')
             .replace(prefix, " ")
-            .replace(Regex("\\s*[\\(\\[].*?[\\)\\]]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(importTags, " ")
+            .replace(spaces, " ")
             .trim()
             .ifBlank { "Unknown game" }
 }

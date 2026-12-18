@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
@@ -47,7 +48,7 @@ class LibraryRepository(private val context: Context) {
     private val _migrationWarning = MutableStateFlow(false)
     val migrationWarning: StateFlow<Boolean> = _migrationWarning.asStateFlow()
     private val mutationLock = Any()
-    private val identityIndex = HashSet<String>()
+    private val identityIndex = GameIdentityIndex()
 
     private fun rebuildIdentityIndex(games: List<LibraryGame>) {
         identityIndex.clear()
@@ -71,6 +72,7 @@ class LibraryRepository(private val context: Context) {
     private fun load() {
         scope.launch {
             synchronized(mutationLock) {
+                if (_loaded.value) return@synchronized
                 var migrationComplete = true
                 runCatching {
                     migrationComplete = migrateFromJsonIfNeeded()
@@ -111,8 +113,14 @@ class LibraryRepository(private val context: Context) {
         }
     }
 
+    internal suspend fun awaitLoad(): Boolean {
+        if (loaded.value) return true
+        combine(loaded, loadError) { ready, failed -> ready || failed }.first { it }
+        return loaded.value
+    }
+
     private suspend fun <T> mutate(block: () -> T): T {
-        loaded.first { it }
+        if (!awaitLoad()) throw java.io.IOException("Library unavailable")
         return withContext(Dispatchers.IO) { synchronized(mutationLock, block) }
     }
 
@@ -195,17 +203,20 @@ class LibraryRepository(private val context: Context) {
 
     suspend fun addLibraryGames(games: List<LibraryGame>): List<LibraryGame> = mutate {
         if (games.isEmpty()) return@mutate emptyList()
+        val pending = GameIdentityIndex()
         val uniqueIncoming = ArrayList<LibraryGame>(games.size)
         for (incoming in games) {
             val title = decodeHtmlEntities(incoming.title)
             val game = if (title == incoming.title) incoming else incoming.copy(title = title)
             val keys = ImportTitle.gameIdentities(game)
-            if (ImportTitle.hasDuplicate(keys, identityIndex)) continue
-            identityIndex.addAll(keys)
+            if (keys.any(identityIndex::matches) || keys.any(pending::matches)) continue
+            pending.addAll(keys)
             uniqueIncoming += game
         }
         val inserted = if (uniqueIncoming.isEmpty()) emptyList() else db.insertGames(uniqueIncoming)
+        // INSERT OR IGNORE can return a strict subset, even after title filtering.
         if (inserted.isNotEmpty()) {
+            for (row in inserted) identityIndex.addAll(ImportTitle.gameIdentities(row))
             _library.update { current ->
                 val sortedNew = if (inserted.size > 1) inserted.sortedByDescending { it.addedAt } else inserted
                 val newestExisting = current.firstOrNull()?.addedAt ?: Long.MIN_VALUE

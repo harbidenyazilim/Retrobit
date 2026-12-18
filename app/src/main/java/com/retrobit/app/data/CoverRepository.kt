@@ -100,20 +100,22 @@ class CoverRepository(
         val boxartEditions: Map<String, List<IndexedEntry>>
     )
 
-    @Volatile
-    private var boxartIndex: Map<String, SystemBoxartIndex>? = null
+    // Only parse titles for requested systems. No lock on hits, and concurrent callers
+    // always see a complete, immutable snapshot (including GB/GBC and Sega fallbacks).
+    @Volatile private var boxartIndex = emptyMap<String, SystemBoxartIndex>()
+    private val indexLock = Any()
 
-    private fun ensureBoxartIndex(): Map<String, SystemBoxartIndex> {
-        boxartIndex?.let { return it }
-        synchronized(this) {
-            boxartIndex?.let { return it }
-            val loaded = loadBoxartIndex()
-            boxartIndex = loaded
-            return loaded
+    private fun ensureBoxartIndex(systems: List<String>): Map<String, SystemBoxartIndex> {
+        val snapshot = boxartIndex
+        if (systems.all { it in snapshot || it !in INDEX_REPOS }) return snapshot
+        return synchronized(indexLock) {
+            val missing = systems.filterTo(hashSetOf()) { it in INDEX_REPOS && it !in boxartIndex }
+            if (missing.isNotEmpty()) boxartIndex = boxartIndex + loadBoxartIndex(missing)
+            boxartIndex
         }
     }
 
-    private fun loadBoxartIndex(): Map<String, SystemBoxartIndex> {
+    private fun loadBoxartIndex(systems: Set<String>): Map<String, SystemBoxartIndex> {
         val exactMaps = HashMap<String, HashMap<String, IndexedEntry>>()
         val baseMaps = HashMap<String, HashMap<String, IndexedEntry>>()
         val tokenMaps = HashMap<String, HashMap<String, IndexedEntry>>()
@@ -130,6 +132,7 @@ class CoverRepository(
                         val t2 = line.indexOf('\t', t1 + 1)
                         if (t2 <= t1 + 1) continue
                         val sysId = line.substring(0, t1)
+                        if (sysId !in systems) continue
                         val gal = if (line[t1 + 1] == 'B') "Named_Boxarts" else "Named_Titles"
                         val stem = line.substring(t2 + 1)
                         val entry = IndexedEntry(gal, stem)
@@ -205,7 +208,7 @@ class CoverRepository(
         sysKeys: List<String>,
         rawNames: List<String>
     ): Pair<String, IndexedEntry>? {
-        val index = ensureBoxartIndex()
+        val index = ensureBoxartIndex(sysKeys)
         if (index.isEmpty()) return null
         val variants = buildList {
             for (raw in rawNames) {
@@ -293,7 +296,7 @@ class CoverRepository(
         val system = sysKeys.firstOrNull { INDEX_REPOS[it] == repo && hasCoverOrientationPreference(it) }
         val original = thumbnailUrl(repo, hit.gallery, hit.stem)
         if (system == null) return listOf(original)
-        val index = ensureBoxartIndex().getValue(system)
+        val index = boxartIndex.getValue(system)
         val keys = buildList {
             add(canonicalRomanKey(stripDecorations(hit.stem)))
             for (name in rawNames) {
@@ -688,12 +691,12 @@ class CoverRepository(
         val base = raw.trim()
         if (base.isEmpty()) return emptyList()
         val noSceneNumber = base.replace(Regex("^\\d{2,4}\\s+-\\s+"), "")
-        val noMarker = noSceneNumber.replace(Regex("\\s*#.*$"), "")
-        val noTags = noMarker.replace(Regex("\\s*\\[[^\\]]*]"), "")
-        val cleaned = noTags.replace(Regex("\\s+"), " ").trim()
+        val noMarker = noSceneNumber.replace(HASH_SUFFIX, "")
+        val noTags = noMarker.replace(BRACKET_TAGS, "")
+        val cleaned = noTags.replace(WHITESPACE, " ").trim()
         val expanded = expandRegions(cleaned)
         val regionsOnly = keepKnownParentheticals(expanded)
-        val bare = expanded.replace(Regex("\\s*\\([^)]*\\)"), "").replace(Regex("\\s+"), " ").trim()
+        val bare = expanded.replace(PAREN_TAGS, "").replace(WHITESPACE, " ").trim()
         val spacedBare = splitMergedTitle(bare)
         val romanSwapped = swapRomanArabicTitle(spacedBare)
         val names = buildList {
@@ -720,7 +723,7 @@ class CoverRepository(
             val tokens = inner.split(',', '/', '+', ' ').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
             if (tokens.isNotEmpty() && tokens.all { it in REGION_TOKENS }) match.value else ""
         }
-        return kept.replace(Regex("\\s+"), " ").trim()
+        return kept.replace(WHITESPACE, " ").trim()
     }
 
     private fun coverOf(key: String): String? = cache[key]
@@ -922,9 +925,20 @@ class CoverRepository(
         }
 
         private val SEQUEL_START = GameRepository.SEQUEL_START
+        private val SEGMENT_TAGS = Regex("\\([^)]*\\)|\\[[^]]*]")
+        private val SCENE_NUMBER = Regex("^\\d{2,4}\\s*[-.]\\s+")
+        private val HASH_SUFFIX = Regex("\\s*#.*$")
+        private val BRACKET_TAGS = Regex("\\s*\\[[^\\]]*]")
+        private val PAREN_TAGS = Regex("\\s*\\([^)]*\\)")
+        private val WHITESPACE = Regex("\\s+")
+        private val CAMEL_BOUNDARY = Regex("([a-z])([A-Z])")
+        private val ACRONYM_BOUNDARY = Regex("([A-Z]+)([A-Z][a-z])")
+        private val LETTER_DIGIT = Regex("([A-Za-z])(\\d)")
+        private val DIGIT_LETTER = Regex("(\\d)([A-Za-z])")
+        private val TOKEN_BREAK = Regex("[^\\p{L}\\p{N}]+")
         private val SEGMENT_SEPARATOR = Regex(" _ | - |\\s*: ")
         internal fun indexSegments(stem: String): List<String> {
-            val parts = stem.replace(Regex("\\([^)]*\\)|\\[[^]]*]"), "").split(SEGMENT_SEPARATOR)
+            val parts = stem.replace(SEGMENT_TAGS, "").split(SEGMENT_SEPARATOR)
             if (parts.size < 2) return emptyList()
             return parts.mapIndexedNotNull { i, part ->
                 val clean = stripDecorations(part)
@@ -1013,16 +1027,16 @@ class CoverRepository(
         )
 
         internal fun stripDecorations(raw: String): String = raw
-            .replace(Regex("^\\d{2,4}\\s*[-.]\\s+"), "")
-            .replace(Regex("\\s*#.*$"), "")
-            .replace(Regex("\\s*\\[[^\\]]*]"), "")
-            .replace(Regex("\\s*\\([^)]*\\)"), "")
+            .replace(SCENE_NUMBER, "")
+            .replace(HASH_SUFFIX, "")
+            .replace(BRACKET_TAGS, "")
+            .replace(PAREN_TAGS, "")
             .replace('_', ' ')
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE, " ")
             .trim()
 
         internal fun stripSubtitle(raw: String): String {
-            val noParen = raw.replace(Regex("\\s*\\([^)]*\\)"), "").replace(Regex("\\s*\\[[^\\]]*]"), "")
+            val noParen = raw.replace(PAREN_TAGS, "").replace(BRACKET_TAGS, "")
             val dash = noParen.indexOf(" - ")
             val colon = noParen.indexOf(": ")
             val slash = noParen.indexOf(" _ ")
@@ -1037,11 +1051,11 @@ class CoverRepository(
         }
 
         internal fun splitMergedTitle(text: String): String = text
-            .replace(Regex("([a-z])([A-Z])"), "$1 $2")
-            .replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1 $2")
-            .replace(Regex("([A-Za-z])(\\d)"), "$1 $2")
-            .replace(Regex("(\\d)([A-Za-z])"), "$1 $2")
-            .replace(Regex("\\s+"), " ")
+            .replace(CAMEL_BOUNDARY, "$1 $2")
+            .replace(ACRONYM_BOUNDARY, "$1 $2")
+            .replace(LETTER_DIGIT, "$1 $2")
+            .replace(DIGIT_LETTER, "$1 $2")
+            .replace(WHITESPACE, " ")
             .trim()
 
         private val ROMAN_WORD_TO_ARABIC = mapOf(
@@ -1059,7 +1073,7 @@ class CoverRepository(
         /** Converts standalone Roman numeral words (II..IX) into Arabic digits so "Adventure Island II" == "Adventure Island 2". */
         internal fun normalizeRomanTokens(text: String): String {
             val spaced = splitMergedTitle(text)
-            val tokens = spaced.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+            val tokens = spaced.split(TOKEN_BREAK).filter { it.isNotEmpty() }
             if (tokens.isEmpty()) return ""
             return tokens.mapIndexed { idx, tok ->
                 val lower = tok.lowercase(Locale.ROOT)

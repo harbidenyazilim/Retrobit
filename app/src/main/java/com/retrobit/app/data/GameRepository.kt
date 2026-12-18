@@ -72,20 +72,20 @@ class GameRepository(context: Context) {
 
     fun findById(id: String?): CatalogGame? = id?.let { byId[it] }
 
+    // Preserve the original byId iteration order for ambiguous prefixes.
+    private val normalizedTitles by lazy { byId.values.map { normalize(it.title) to it } }
+
     fun matchByTitle(rawTitle: String): CatalogGame? {
         val wanted = normalize(rawTitle)
         if (wanted.isBlank()) return null
-        byId.values.firstOrNull { normalize(it.title) == wanted }?.let { return it }
-        return byId.values
-            .filter { normalize(it.title).length >= 4 }
-            .firstOrNull { candidate ->
-                val titled = normalize(candidate.title)
-                val longer = if (wanted.length >= titled.length) wanted else titled
-                val shorter = if (wanted.length >= titled.length) titled else wanted
-                if (!longer.startsWith(shorter)) return@firstOrNull false
-                // "Golden Axe II" must not inherit the first game's title and cover.
-                !SEQUEL_START.containsMatchIn(longer.removePrefix(shorter).trim())
-            }
+        normalizedTitles.firstOrNull { it.first == wanted }?.let { return it.second }
+        return normalizedTitles.firstOrNull { (titled, _) ->
+            if (titled.length < 4) return@firstOrNull false
+            val longer = if (wanted.length >= titled.length) wanted else titled
+            val shorter = if (wanted.length >= titled.length) titled else wanted
+            // "Golden Axe II" must not inherit the first game's title and cover.
+            longer.startsWith(shorter) && !SEQUEL_START.containsMatchIn(longer.removePrefix(shorter).trim())
+        }?.second
     }
 
     companion object {

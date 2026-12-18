@@ -130,30 +130,29 @@ class RetrobitDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NA
         val inserted = mutableListOf<LibraryGame>()
         db.beginTransaction()
         try {
-            for (game in games) {
-                val cv = ContentValues().apply {
-                    put(COL_ID, game.id)
-                    put(COL_TITLE, game.title)
-                    put(COL_CONSOLE_ID, game.consoleId)
-                    put(COL_FILE_PATH, game.filePath)
-                    put(COL_FILE_NAME, game.fileName)
-                    put(COL_ADDED_AT, game.addedAt)
-                    put(COL_LAST_PLAYED_AT, game.lastPlayedAt)
-                    put(COL_PLAY_COUNT, game.playCount)
-                    put(COL_CATALOG_ID, game.catalogId)
-                    put(COL_COVER_URL, game.coverUrl)
-                    put(COL_PENDING_ENTRY, game.pendingEntry)
-                    put(COL_UNPACKED_PATH, game.unpackedPath)
-                    put(COL_PLAY_SECONDS, game.playSeconds)
-                }
-                val rowId = db.insertWithOnConflict(
-                    TABLE_GAMES,
-                    null,
-                    cv,
-                    SQLiteDatabase.CONFLICT_IGNORE
-                )
-                if (rowId != -1L) {
-                    inserted += game
+            db.compileStatement(
+                """INSERT OR IGNORE INTO $TABLE_GAMES (
+                    $COL_ID, $COL_TITLE, $COL_CONSOLE_ID, $COL_FILE_PATH, $COL_FILE_NAME,
+                    $COL_ADDED_AT, $COL_LAST_PLAYED_AT, $COL_PLAY_COUNT, $COL_CATALOG_ID,
+                    $COL_COVER_URL, $COL_PENDING_ENTRY, $COL_UNPACKED_PATH, $COL_PLAY_SECONDS
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+            ).use { stmt ->
+                for (game in games) {
+                    stmt.clearBindings()
+                    stmt.bindString(1, game.id)
+                    stmt.bindString(2, game.title)
+                    stmt.bindString(3, game.consoleId)
+                    stmt.bindString(4, game.filePath)
+                    stmt.bindString(5, game.fileName)
+                    stmt.bindLong(6, game.addedAt)
+                    stmt.bindLong(7, game.lastPlayedAt)
+                    stmt.bindLong(8, game.playCount.toLong())
+                    game.catalogId?.let { stmt.bindString(9, it) }
+                    game.coverUrl?.let { stmt.bindString(10, it) }
+                    game.pendingEntry?.let { stmt.bindString(11, it) }
+                    game.unpackedPath?.let { stmt.bindString(12, it) }
+                    stmt.bindLong(13, game.playSeconds)
+                    if (stmt.executeInsert() != -1L) inserted += game
                 }
             }
             db.setTransactionSuccessful()

@@ -41,7 +41,7 @@ class ImportTitleTest {
 
     @Test
     fun identityIgnoresRegionRevisionContainerAndCase() {
-        val seen = mutableSetOf<String>()
+        val seen = GameIdentityIndex()
         assertTrue(ImportTitle.claim("nes", "01 - Super_Mario_Bros. (USA) (Rev 1) [!].zip", seen))
         assertFalse(ImportTitle.claim("nes", "super mario bros (Europe).nes", seen))
         assertFalse(ImportTitle.claim("nes", "Super Mario Bros. [b1].7z", seen))
@@ -63,7 +63,7 @@ class ImportTitleTest {
 
     @Test
     fun identityKeepsSequelsAndSeparateArcadeEditions() {
-        val seen = mutableSetOf<String>()
+        val seen = GameIdentityIndex()
         listOf("sf2", "sf2ce", "sf2hf", "ssf2", "ssf2t", "sfiii", "sfiii2", "sfiii3", "sfa", "sfa2", "sfa3", "mslug", "mslug2", "mslugx", "samsho", "samsho2", "samsho5", "samsh5sp").forEach { name ->
             assertTrue(name, ImportTitle.claim("arcade", "$name.zip", seen))
         }
@@ -76,7 +76,7 @@ class ImportTitleTest {
 
     @Test
     fun identityRetainsDiscSidePartAndTrackNumbers() {
-        val seen = mutableSetOf<String>()
+        val seen = GameIdentityIndex()
         assertTrue(ImportTitle.claim("psx", "Final Fantasy VII (USA) (Disc 1).cue", seen))
         assertFalse(ImportTitle.claim("psx", "Final_Fantasy_VII (Europe) [Disk 01 of 3].chd", seen))
         assertFalse(ImportTitle.claim("psx", "Final Fantasy VII Disc 1.zip", seen))
@@ -95,7 +95,7 @@ class ImportTitleTest {
             game("old", "Legacy Internal Name.nes", "Super Mario Bros.", "nes"),
             game("sega", "sonic1.md", "Sonic the Hedgehog", "genesis")
         )
-        val seen = existing.flatMapTo(mutableSetOf()) { ImportTitle.gameIdentities(it) }
+        val seen = GameIdentityIndex(existing)
         assertFalse(ImportTitle.claim("nes", "Super_Mario_Bros (Japan).zip", seen))
         assertFalse(ImportTitle.claim("nes", "Legacy Internal Name (Rev 2).nes", seen))
         assertFalse(ImportTitle.claim("genesis", "SONIC1 (Rev 1).zip", seen))
@@ -105,11 +105,11 @@ class ImportTitleTest {
 
     @Test
     fun claimsRemainReservedUntilANewBatchEvenIfCopyFails() {
-        val seen = mutableSetOf<String>()
+        val seen = GameIdentityIndex()
         assertTrue(ImportTitle.claim("snes", "Final Fight (USA).sfc", seen))
         // No successful game was added after the claim (e.g. extraction failed).
         assertFalse(ImportTitle.claim("snes", "Final Fight (Europe).sfc", seen))
-        assertTrue(ImportTitle.claim("snes", "Final Fight (Europe).sfc", mutableSetOf()))
+        assertTrue(ImportTitle.claim("snes", "Final Fight (Europe).sfc", GameIdentityIndex()))
     }
 
     @Test
@@ -148,7 +148,7 @@ class ImportTitleTest {
         val second = game("disc2", "Final Fantasy VII (Europe) (Disc 2).chd", "Final Fantasy VII", "psx")
         val duplicate = game("disc1-copy", "Final Fantasy VII [Disk 01].chd", "Final Fantasy VII", "psx")
         assertEquals(listOf(second), ImportTitle.newGames(listOf(first), listOf(second, duplicate)))
-        val seen = ImportTitle.gameIdentities(first).toMutableSet()
+        val seen = GameIdentityIndex(listOf(first))
         assertFalse(ImportTitle.claim("psx", duplicate.fileName, seen))
         assertTrue(ImportTitle.claim("psx", second.fileName, seen))
     }
@@ -168,14 +168,14 @@ class ImportTitleTest {
     fun pendingArchiveEntrySuppliesTheActualGameAndDiscIdentity() {
         val old = game("old", "Collection.zip", "Final Fantasy VII", "psx")
             .copy(pendingEntry = "PSX/Final Fantasy VII (Disc 1).cue")
-        val seen = ImportTitle.gameIdentities(old).toMutableSet()
+        val seen = GameIdentityIndex(listOf(old))
         assertFalse(ImportTitle.claim("psx", "Final Fantasy VII [CD 1].chd", seen))
         assertTrue(ImportTitle.claim("psx", "Final Fantasy VII (Disc 2).cue", seen))
     }
 
     @Test
     fun deduplicatesMergedNamesRomanNumeralsAndMinorTypos() {
-        val seen = mutableSetOf<String>()
+        val seen = GameIdentityIndex()
         assertTrue(ImportTitle.claim("nes", "All-Pro Basketball (USA).nes", seen))
         assertFalse(ImportTitle.claim("nes", "AllProBasketball.nes", seen))
         assertFalse(ImportTitle.claim("nes", "allprobasketball (U).zip", seen))
@@ -190,4 +190,52 @@ class ImportTitleTest {
 
     private fun game(id: String, fileName: String, title: String, consoleId: String = "genesis") =
         LibraryGame(id = id, title = title, consoleId = consoleId, filePath = "/roms/$consoleId/$fileName", fileName = fileName)
+
+    @Test fun indexedLookupMatchesOriginalScan() {
+        val index = GameIdentityIndex()
+        val seen = hashSetOf<String>()
+        val random = kotlin.random.Random(27)
+        repeat(500) { i ->
+            val name = List(random.nextInt(6, 25)) { ('a'..'z').random(random) }.joinToString("")
+            val suffix = if (i % 2 == 0) "2|disc:1" else "|"
+            val key = "gb|$name$suffix"
+            index.add(key)
+            seen.add(key)
+            for (variant in listOf(name, name.drop(1), "a$name", name.take(2).reversed() + name.drop(2),
+                name.dropLast(2) + "zn", name + "4")) {
+                for (candidate in listOf("gb|$variant$suffix", "nes|$variant$suffix", "gb|$variant|disc:3")) {
+                    org.junit.Assert.assertEquals(candidate, isDuplicate(candidate, seen), index.matches(candidate))
+                }
+            }
+        }
+        index.clear()
+        assertFalse(index.matches(seen.first()))
+    }
+
+    // Differential oracle from the original linear matcher.
+    private fun isDuplicate(key: String, seen: Set<String>): Boolean {
+        if (key in seen) return true
+        val p1 = key.indexOf('|')
+        val p2 = key.lastIndexOf('|')
+        if (p1 <= 0 || p2 <= p1) return false
+        val name = key.substring(p1 + 1, p2)
+        if (name.length < 8) return false
+        val prefix = key.substring(0, p1 + 1)
+        val suffix = key.substring(p2)
+        val trailing = CoverRepository.trailingDigits(name)
+        val maxDist = if (name.length >= 14) 2 else 1
+        for (existing in seen) {
+            if (!existing.startsWith(prefix) || !existing.endsWith(suffix)) continue
+            val other = existing.substring(p1 + 1, existing.length - suffix.length)
+            if (other.length < 8 || kotlin.math.abs(other.length - name.length) > maxDist) continue
+            if (CoverRepository.trailingDigits(other) != trailing) continue
+            val dist = CoverRepository.damerauLevenshteinBounded(name, other, maxDist)
+            if (dist in 1..maxDist) {
+                val maxLen = maxOf(name.length, other.length)
+                if (dist * 100 <= maxLen * 12) return true
+            }
+        }
+        return false
+    }
+
 }

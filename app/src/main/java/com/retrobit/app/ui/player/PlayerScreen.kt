@@ -2869,7 +2869,7 @@ private fun PlayerContent(
                         controller.resetControllerInput()
                         if (applyConsole) {
                             val ids = withContext(Dispatchers.IO) {
-                                libraryRepository.loaded.first { it }
+                                if (!libraryRepository.awaitLoad()) return@withContext emptyList<String>()
                                 libraryRepository.library.value.filter { it.consoleId == game.consoleId }.map { it.id }
                             }
                             app.container.settingsRepository.applyGamepadToConsole(game.consoleId, prefs, ids)

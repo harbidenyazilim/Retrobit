@@ -32,6 +32,19 @@ class OptimizationProbeTest {
         }
     }
 
+    @Test fun ignoredInsertDoesNotReserveTitle() {
+        isolate()
+        runBlocking {
+            val library = app.container.libraryRepository
+            check(library.awaitLoad())
+            val id = java.util.UUID.randomUUID().toString()
+            val game = LibraryGame(id, "Probe $id", "gb", "test/$id.gb", fileName = "$id.gb")
+            val taken = library.library.value.first().id
+            check(library.addLibraryGames(listOf(game.copy(id = taken))).isEmpty())
+            check(library.addLibraryGames(listOf(game)) == listOf(game))
+        }
+    }
+
     @Test fun measureStorage() {
         isolate()
         val batch = List(1200) { i ->
@@ -77,10 +90,11 @@ class OptimizationProbeTest {
             data.libraryRepository.loaded.first { it }
             val probe = inputProbeCartridge()
             val archive = File(app.cacheDir, "optimize-input.zip")
+            val base = InstrumentationRegistry.getArguments().getString("zipBase")?.toInt() ?: 1000
             repeat(4) { round ->
                 ZipOutputStream(archive.outputStream()).use { zip ->
                     repeat(128) { i ->
-                        zip.putNextEntry(ZipEntry("Probe cartridge ${i+1000}.gb"))
+                        zip.putNextEntry(ZipEntry("Probe cartridge ${i+base}.gb"))
                         zip.write(probe)
                         zip.closeEntry()
                     }

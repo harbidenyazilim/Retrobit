@@ -277,7 +277,7 @@ class RetroPlayerActivity : AppCompatActivity() {
             syncPhonePadSeats(PhonePadLan.peerSeats)
             inputManager.registerInputDeviceListener(inputListener, comboHandler)
             val game = withContext(Dispatchers.IO) {
-                app.container.libraryRepository.loaded.first { it }
+                if (!app.container.libraryRepository.awaitLoad()) return@withContext null
                 resolveGame(app, intent)
             }
             if (game == null) {
