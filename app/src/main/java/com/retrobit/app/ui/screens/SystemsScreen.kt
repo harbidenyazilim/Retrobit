@@ -1151,7 +1151,9 @@ internal fun SystemCarousel(
     val reducedMotion = !LocalUiEffects.current.animates(UiEffect.CAROUSEL)
     var dragged by remember { mutableStateOf(false) }
     LaunchedEffect(index, systems, reducedMotion) {
-        if (!dragged) {
+        // The first composition already starts at the selected card. Avoid a second
+        // measure pass (and a no-op snap animation) when focus returns to that same item.
+        if (!dragged && (listState.firstVisibleItemIndex != index || listState.firstVisibleItemScrollOffset != 0)) {
             if (reducedMotion) listState.scrollToItem(index)
             else listState.animateScrollToItem(index)
         }

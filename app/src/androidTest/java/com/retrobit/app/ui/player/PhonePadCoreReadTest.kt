@@ -33,6 +33,8 @@ class PhonePadCoreReadTest {
     fun gambatteReadsARemoteTapAndIgnoresATapClearedBeforeTheFrame() {
         val player = mutableStateOf<GLRetroView?>(null)
         val frames = AtomicInteger()
+        val profile = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("profileFrames") == "true"
+        val stamps = LongArray(720)
         compose.setContent {
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             AndroidView(
@@ -64,13 +66,23 @@ class PhonePadCoreReadTest {
                 }
                 LaunchedEffect(view) {
                     view.getGLRetroEvents().collect { event ->
-                        if (event is GLRetroView.GLRetroEvents.FrameRendered) frames.incrementAndGet()
+                        if (event is GLRetroView.GLRetroEvents.FrameRendered) {
+                            val index = frames.get()
+                            if (profile && index < stamps.size) stamps[index] = android.os.SystemClock.elapsedRealtimeNanos()
+                            frames.incrementAndGet()
+                        }
                     }
                 }
             }
         }
         compose.waitUntil(12_000) { frames.get() >= 3 }
         val view = compose.runOnIdle { requireNotNull(player.value) }
+        if (profile) {
+            compose.waitUntil(30_000) { frames.get() >= stamps.size }
+            val gaps = (61 until stamps.size).map { (stamps[it] - stamps[it - 1]) / 1000 }.sorted()
+            val rate = gaps.size * 1e9 / (stamps.last() - stamps[60])
+            android.util.Log.i("RetroPerf", "core_events_hz=$rate gap_us p50=${gaps[gaps.size/2]} p95=${gaps[gaps.size*95/100]} max=${gaps.last()}")
+        }
         assertEquals(0x5a, ram(view, 2))
         assertEquals(0, ram(view, 0))
 

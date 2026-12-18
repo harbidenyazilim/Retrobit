@@ -50,14 +50,19 @@ class CoreManager internal constructor(
     private val legacyDownloads = File(filesDir, "cores")
     val systemDirectory: File = File(filesDir, "system")
     val savesDirectory: File = File(filesDir, "saves")
-    private val savesRecovered = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var savesRecovered = false
+    private val recoveryLock = Any()
 
-    /** Runs interrupted-restore recovery once off the Application.onCreate main thread. */
+    /** Publish completion only after recovery and directory creation, never at entry. */
     fun ensureSavesRecovered() {
-        if (!savesRecovered.compareAndSet(false, true)) return
-        runCatching { SaveRestoreTransaction.recoverInterruptedRestore(savesDirectory) }
-        savesDirectory.mkdirs()
-        systemDirectory.mkdirs()
+        if (savesRecovered) return
+        synchronized(recoveryLock) {
+            if (savesRecovered) return
+            SaveRestoreTransaction.recoverInterruptedRestore(savesDirectory)
+            savesDirectory.mkdirs()
+            systemDirectory.mkdirs()
+            savesRecovered = savesDirectory.isDirectory && systemDirectory.isDirectory
+        }
     }
 
     fun prepareSystemAssets(consoleId: String?) {

@@ -110,22 +110,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as RetrobitApplication).container
     private val settingsRepository = container.settingsRepository
     private val libraryRepository = container.libraryRepository
-    private val coverRepository = container.coverRepository
-    private val importer = container.romImporter
+    private val coverRepository get() = container.coverRepository
+    private val importer get() = container.romImporter
     private val coreManager = container.coreManager
-    private val externalImporter = container.externalDownloadImporter
+    private val externalImporter get() = container.externalDownloadImporter
 
     val consoles: List<ConsoleInfo> = ConsoleCatalog.consoles
 
     /** Last visited Settings tab, restored when the screen is opened again. */
     var lastSettingsTab: Int = 0
 
-    val settings: StateFlow<SettingsData> = settingsRepository.settings
-        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsData())
-
-    val settingsLoaded: StateFlow<Boolean> = settingsRepository.storedSettings
-        .map { true }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val currentSettings = MutableStateFlow(SettingsData())
+    val settings = currentSettings.asStateFlow()
+    private val receivedSettings = MutableStateFlow(false)
+    val settingsLoaded = receivedSettings.asStateFlow()
 
     val isTr: StateFlow<Boolean> = settings
         .map { settings ->
@@ -338,10 +336,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        refreshBiosFiles()
-        refreshEmulators()
-        refreshStorage()
-        refreshCorruptSettings()
+        // One decode per DataStore change. Publish readiness after the matching value.
+        viewModelScope.launch(vmErrorHandler) {
+            settingsRepository.settings.collect {
+                currentSettings.value = it
+                receivedSettings.value = true
+            }
+        }
         runCatching { arcadeStore.start() }
         viewModelScope.launch(vmErrorHandler) {
             while (isActive) {
@@ -1959,7 +1960,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // endregion
 
-    val saveBackupManager = container.saveBackupManager
+    val saveBackupManager get() = container.saveBackupManager
 
     private val _saveBackups = MutableStateFlow<List<SaveBackup>>(emptyList())
     val saveBackups: StateFlow<List<SaveBackup>> = _saveBackups.asStateFlow()

@@ -847,7 +847,10 @@ private fun SettingsContent(
     val checklist by vm.biosChecklist.collectAsStateWithLifecycle()
     val biosFiles by vm.biosFiles.collectAsStateWithLifecycle()
     val firmware by vm.neoFirmware.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refreshBiosFiles() }
+    LaunchedEffect(Unit) {
+        vm.refreshBiosFiles()
+        vm.refreshEmulators()
+    }
     val importing by vm.importing.collectAsStateWithLifecycle()
     val compacting by vm.compactingStorage.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current

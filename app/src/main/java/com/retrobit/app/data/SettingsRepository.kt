@@ -17,6 +17,8 @@ import com.retrobit.app.data.external.CustomCatalogSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
@@ -299,7 +301,7 @@ class SettingsRepository(private val context: Context) {
             reviewLastPromptMs = prefs[Keys.REVIEW_LAST_PROMPT_MS] ?: 0L,
             reviewPendingPrompt = prefs[Keys.REVIEW_PENDING_PROMPT] ?: false
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     val settings: Flow<SettingsData> = combine(
         storedSettings,

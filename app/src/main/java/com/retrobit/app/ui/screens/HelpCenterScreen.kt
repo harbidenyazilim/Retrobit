@@ -98,6 +98,7 @@ fun HelpCenterScreen(
     }
 
     LaunchedEffect(Unit) {
+        vm.refreshBiosFiles()
         runCatching { firstChipFocus.requestFocus() }
     }
 
