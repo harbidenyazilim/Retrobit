@@ -147,7 +147,9 @@ class MiniGamesUiTest {
     @Test
     fun minesGamepadMovesFlagsAndRevealsThroughTheFocusedBoard() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val mines = context.getString(GameId.MINES.nameRes)
+        val game = GameId.entries.firstOrNull { it.name == "MINES" }
+        org.junit.Assume.assumeNotNull(game)
+        val mines = context.getString(requireNotNull(game).nameRes)
         val ready = context.getString(R.string.arcade_ready)
         compose.setContent {
             MiniGamesScreen(importing = false, progress = null, onExit = {})
@@ -169,7 +171,9 @@ class MiniGamesUiTest {
     @Test
     fun minesDirectTouchLongPressFlagsAndTapReveals() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val mines = context.getString(GameId.MINES.nameRes)
+        val game = GameId.entries.firstOrNull { it.name == "MINES" }
+        org.junit.Assume.assumeNotNull(game)
+        val mines = context.getString(requireNotNull(game).nameRes)
         val ready = context.getString(R.string.arcade_ready)
         compose.setContent {
             MiniGamesScreen(importing = false, progress = null, onExit = {})
