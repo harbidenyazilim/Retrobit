@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -94,48 +93,7 @@ fun ExternalImportConfirmDialog(
                 )
                 ImportDetail(stringResource(R.string.external_import_host), hosts)
                 if (source != null) {
-                    Text(
-                        stringResource(R.string.catalog_sync_title),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    val options = listOf(
-                        CatalogShelfSyncMode.VERIFIED_ONLY to R.string.catalog_sync_verified,
-                        CatalogShelfSyncMode.ALL_ARCHIVE to R.string.catalog_sync_all,
-                        CatalogShelfSyncMode.NONE to R.string.catalog_sync_none
-                    )
-                    options.forEach { (mode, labelRes) ->
-                        val selected = syncMode == mode
-                        Surface(
-                            selected = selected,
-                            onClick = { syncMode = mode },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                if (selected) 1.5.dp else 1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier.fillMaxWidth().then(padMod)
-                                .tvFocus(RoundedCornerShape(10.dp), scaleOnFocus = false)
-                        ) {
-                            Text(
-                                stringResource(labelRes),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                            )
-                        }
-                    }
-                    if (syncMode != CatalogShelfSyncMode.NONE) {
-                        Text(
-                            stringResource(R.string.cloud_play_notice),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
+                    CatalogSyncOptions(syncMode) { syncMode = it }
                 }
                 if (source == null) {
                     val size = if (files.isNotEmpty() && files.all { it.size != null }) {
@@ -223,7 +181,7 @@ fun ExternalImportConfirmDialog(
                     modifier = padMod.tvFocus(scaleOnFocus = false)
                 ) {
                     val action = when {
-                        source != null -> R.string.catalog_add
+                        source != null -> syncMode.actionLabel
                         previewPack -> R.string.external_import_review_pack
                         else -> R.string.external_import_confirm
                     }
@@ -247,5 +205,41 @@ private fun ImportDetail(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelLarge)
         Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+internal val CatalogShelfSyncMode.actionLabel: Int
+    get() = if (this == CatalogShelfSyncMode.NONE) R.string.catalog_browse else R.string.catalog_sync_button
+
+@Composable
+internal fun CatalogSyncOptions(selected: CatalogShelfSyncMode, onSelect: (CatalogShelfSyncMode) -> Unit) {
+    Text(stringResource(R.string.catalog_sync_title), style = MaterialTheme.typography.labelLarge)
+    listOf(
+        CatalogShelfSyncMode.VERIFIED_ONLY to R.string.catalog_sync_verified,
+        CatalogShelfSyncMode.ALL_ARCHIVE to R.string.catalog_sync_all,
+        CatalogShelfSyncMode.NONE to R.string.catalog_sync_none
+    ).forEach { (mode, label) ->
+        val active = mode == selected
+        val shape = RoundedCornerShape(10.dp)
+        Surface(
+            selected = active,
+            onClick = { onSelect(mode) },
+            shape = shape,
+            color = if (active) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth().tvFocus(shape, scaleOnFocus = false)
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                androidx.compose.material3.RadioButton(selected = active, onClick = null)
+                Text(stringResource(label), style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+            }
+        }
+    }
+    if (selected != CatalogShelfSyncMode.NONE) {
+        Text(stringResource(R.string.cloud_play_notice), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.secondary)
     }
 }

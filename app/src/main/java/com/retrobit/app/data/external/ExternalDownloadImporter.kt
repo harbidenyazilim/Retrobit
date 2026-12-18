@@ -37,6 +37,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.LongSupplier
+import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -47,7 +48,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -64,21 +67,46 @@ import kotlinx.serialization.json.Json
 import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
 import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
 
-enum class CloudLoadStage { BIOS, GAME }
+enum class CloudLoadStage { BIOS, GAME, PREPARING }
 
 data class CloudLoadProgress(
     val stage: CloudLoadStage,
     val filename: String,
     val downloadedBytes: Long,
     val totalBytes: Long?,
-    val biosSaved: Boolean = false
-)
+    val biosSaved: Boolean = false,
+    val estimated: Boolean = false
+) {
+    val fraction: Float? get() = totalBytes?.takeIf { it > 0 }?.let {
+        (downloadedBytes.toDouble() / it).toFloat().coerceIn(0f, if (estimated) 0.999f else 1f)
+    }
+}
+
+/** Keep size hints separate from lengths used to validate and reserve disk space. */
+internal class CloudTransferSize(parts: List<RbPackPart>, catalogSize: Long?) {
+    private var unknown = parts.count { it.size == null }
+    private var known = parts.sumOf { it.size ?: 0L }
+    private var hint = if (unknown == 0) known else catalogSize?.takeIf { it > 0 && it >= known }
+    val initial get() = hint
+
+    fun startPart(part: RbPackPart) {
+        if (part.size == null) unknown-- else known -= part.size
+    }
+
+    fun total(previousBytes: Long, responseSize: Long?, part: RbPackPart): Long? {
+        val current = responseSize ?: part.size
+        if (current != null && unknown == 0) hint = previousBytes + current + known
+        return hint
+    }
+}
 
 class CloudOfflineException(cause: IOException) : IOException("Cloud service could not be reached", cause)
 
@@ -116,7 +144,7 @@ internal object CloudRoms {
     // A converted .neo and an unpacked disc have different sizes from the wire format.
     // Record both the validated request fingerprint and sizes of all published files.
     private fun manifest(item: RbPackItem, folder: File): String = buildString {
-        val downloadItem = item.copy(genre = null, year = null, region = null)
+        val downloadItem = item.copy(genre = null, year = null, region = null, tags = null)
         append(java.security.MessageDigest.getInstance("SHA-256").digest(json.encodeToString(downloadItem).toByteArray())
             .joinToString("") { "%02x".format(it) })
         folder.walkTopDown().filter { it.isFile && it != File(folder, ".manifest") && it != File(folder, ".ready") }
@@ -150,6 +178,16 @@ class ExternalDownloadImporter(
 ) {
     private val importLock = Mutex()
     private val http = ExternalImportHttp(httpClient, DeviceClass.isConstrained(context))
+
+    // Older saved cloud entries predate feed tags. Match the audited file exactly.
+    private val tagSnapshot by lazy {
+        context.assets.open("catalog_tags.json").bufferedReader().use {
+            Json.decodeFromString<Map<String, List<String>>>(it.readText())
+        }
+    }
+
+    internal fun snapshotTags(console: String, filename: String): List<String> =
+        tagSnapshot["$console/$filename"].orEmpty()
 
     fun encodeCloudPayload(payload: CloudRomPayload): String = CloudRoms.encode(payload)
     fun decodeCloudPayload(pendingEntry: String?): CloudRomPayload? = CloudRoms.decode(pendingEntry)
@@ -213,9 +251,10 @@ class ExternalDownloadImporter(
             val cap = ExternalImportValidator.MAX_ROM_BYTES
             val expected = if (parts.all { it.size != null }) parts.sumOf { it.size!! } else null
             require(expected == null || expected <= cap)
-            fun gameProgress(name: String, bytes: Long, total: Long?) =
-                onProgress(CloudLoadProgress(CloudLoadStage.GAME, name, bytes, total, biosSaved))
-            gameProgress(item.filename, 0, expected)
+            val sizes = CloudTransferSize(parts, item.size)
+            fun gameProgress(name: String, bytes: Long, total: Long?, estimated: Boolean = false) =
+                onProgress(CloudLoadProgress(CloudLoadStage.GAME, name, bytes, total, biosSaved, estimated))
+            gameProgress(item.filename, 0, sizes.initial, estimated = true)
 
             cache.lock.withLock cacheLock@{
                 CloudRoms.cached(cache, folder, item, touch = !permanent)?.let {
@@ -239,7 +278,7 @@ class ExternalDownloadImporter(
                     val buffer = ByteArray(COPY_BUFFER_BYTES)
                     val reusable = if (permanent) copyCachedCloudRom(cache, cachedFolder, item, working, buffer) else null
                     val main = reusable ?: downloadCloudGame(
-                        game, item, parts, expected, working, validator, buffer, ::gameProgress
+                        game, item, parts, sizes, working, validator, buffer, biosSaved, onProgress
                     )
                     if (reusable != null) {
                         val bytes = expected ?: reusable.length()
@@ -263,28 +302,26 @@ class ExternalDownloadImporter(
     }
 
     private suspend fun downloadCloudGame(
-        game: LibraryGame, item: RbPackItem, parts: List<RbPackPart>, expected: Long?,
+        game: LibraryGame, item: RbPackItem, parts: List<RbPackPart>, sizes: CloudTransferSize,
         folder: File, validator: ExternalImportValidator, buffer: ByteArray,
-        onProgress: (String, Long, Long?) -> Unit
+        biosSaved: Boolean, onProgress: (CloudLoadProgress) -> Unit
     ): File {
         val cache = romImporter.playbackCache
         // Each transfer reserves its verified size before writing. Don't evict cached games
         // or reject a download solely on an inflated catalog estimate.
         var received = 0L
-        var remainingHint = expected
-        val files = parts.map { part ->
+        val files = parts.mapIndexed { index, part ->
             val file = File(folder, part.filename)
-            remainingHint = remainingHint?.minus(part.size ?: 0L)
+            sizes.startPart(part)
             received += http.downloadToFile(part, file, ExternalImportValidator.MAX_ROM_BYTES - received,
                 validator, buffer, reserve = { cache.reserve(folder, it) }) { bytes, total ->
-                val estimated = if (parts.size == 1) total else remainingHint?.let {
-                    received + (total ?: part.size ?: 0L) + it
-                }
-                onProgress(part.filename, received + bytes, estimated)
+                val estimate = sizes.total(received, total, part)
+                onProgress(CloudLoadProgress(CloudLoadStage.GAME, part.filename, received + bytes, estimate,
+                    biosSaved, estimated = total == null || index < parts.lastIndex))
             }
             file
         }
-        onProgress(item.filename, received, received)
+        onProgress(CloudLoadProgress(CloudLoadStage.PREPARING, item.filename, received, received, biosSaved))
         val source = files.first { it.name.equals(item.filename, true) }
         if (parts.size == 1 && source.extension.lowercase() in ConsoleCatalog.archiveExtensions) {
             val content = File(folder, "content").apply { check(mkdir()) }
@@ -344,7 +381,7 @@ class ExternalDownloadImporter(
             onProgress(progress)
             val result = try {
                 importItem(bios, listOf(part), validator, ByteArray(COPY_BUFFER_BYTES), autoBios = true) { name, bytes, total ->
-                    progress = CloudLoadProgress(CloudLoadStage.BIOS, name, bytes, total)
+                    progress = CloudLoadProgress(CloudLoadStage.BIOS, name, bytes, total ?: part.size, estimated = total == null)
                     onProgress(progress)
                 }
             } catch (error: ExternalImportHttpException) {
@@ -383,10 +420,11 @@ class ExternalDownloadImporter(
         limit: Int? = null,
         verifiedOnly: Boolean = false,
         includeBios: Boolean = true,
-        includePacks: Boolean = true
+        includePacks: Boolean = true,
+        tag: String? = null
     ): OpenCatalogResponse = http.fetchCatalog(
         source, ExternalImportValidator(allowLocalNetwork), console, q, pack, offset, limit,
-        verifiedOnly, includeBios, includePacks
+        verifiedOnly, includeBios, includePacks, tag = tag
     )
 
     suspend fun fetchCatalogShelfPages(
@@ -443,7 +481,8 @@ class ExternalDownloadImporter(
             var skipped = 0
             var failed = 0
             val buffer = ByteArray(COPY_BUFFER_BYTES)
-            items.forEachIndexed { index, item ->
+            http.withPackDownloads(items, validator, romImporter::createExternalStagingFile) { index, staged ->
+                val item = items[index]
                 currentCoroutineContext().ensureActive()
                 val parts = item.downloadParts()
                 val first = parts.first()
@@ -451,7 +490,8 @@ class ExternalDownloadImporter(
                 onProgress(progress)
                 val previouslyImported = imported
                 try {
-                    val result = importItem(item, parts, validator, buffer) { filename, downloaded, total ->
+                    val ready = staged?.await()?.getOrThrow()
+                    val result = importItem(item, parts, validator, buffer, staged = ready) { filename, downloaded, total ->
                         if (downloaded > 0 || filename != progress.filename) {
                             progress = progress.copy(filename = filename, downloadedBytes = downloaded, totalBytes = total)
                             onProgress(progress)
@@ -478,6 +518,7 @@ class ExternalDownloadImporter(
         validator: ExternalImportValidator,
         buffer: ByteArray,
         autoBios: Boolean = false,
+        staged: File? = null,
         onProgress: (String, Long, Long?) -> Unit
     ): ExternalImportResult {
         val platform = checkNotNull(item.platform)
@@ -486,14 +527,17 @@ class ExternalDownloadImporter(
         val cap = if (bios) ExternalImportValidator.MAX_BIOS_BYTES else ExternalImportValidator.MAX_ROM_BYTES
         val directory = File(context.cacheDir, "ext_import/$platform")
         val archive = item.filename.substringAfterLast('.').lowercase() in ConsoleCatalog.archiveExtensions
-        val source = if (!bios && !multipart && (!archive || item.console == "neogeo")) {
+        val source = staged ?: if (!bios && !multipart && (!archive || item.console == "neogeo")) {
             romImporter.createExternalStagingFile()
         } else {
             check(directory.mkdirs() || directory.isDirectory)
             if (multipart) File.createTempFile("set-", ".zip", directory) else File(directory, item.filename)
         }
         try {
-            if (multipart) {
+            if (staged != null) {
+                check(!bios && !multipart)
+                onProgress(item.filename, staged.length(), staged.length())
+            } else if (multipart) {
                 writeExternalParts(parts, source.outputStream(), cap) { _, part, output, previous ->
                     // Commit only completed tracks to the ZIP. Reuse the disk space after each entry.
                     val track = File.createTempFile("track-", ".tmp", directory)
@@ -553,7 +597,7 @@ class ExternalDownloadImporter(
     }
 }
 
-private suspend fun ExternalImportHttp.fetchCatalog(
+internal suspend fun ExternalImportHttp.fetchCatalog(
     source: CustomCatalogSource,
     validator: ExternalImportValidator,
     console: String? = null,
@@ -564,14 +608,15 @@ private suspend fun ExternalImportHttp.fetchCatalog(
     verifiedOnly: Boolean = false,
     includeBios: Boolean = true,
     includePacks: Boolean = true,
-    forShelfSync: Boolean = false
+    forShelfSync: Boolean = false,
+    tag: String? = null
 ): OpenCatalogResponse = withContext(Dispatchers.IO) {
     require(offset == null || offset >= 0)
     require(limit == null || limit in 1..ExternalImportValidator.MAX_CATALOG_PAGE_LIMIT)
     require(console == null || ConsoleCatalog.get(console) != null)
     val original = URI(validator.validateUrl(source.url))
     val params = mapOf(
-        "console" to console, "q" to q, "pack" to pack,
+        "console" to console, "q" to q, "pack" to pack, "tag" to tag,
         "offset" to offset?.toString(), "limit" to limit?.toString(),
         "verified" to if (verifiedOnly) "1" else null,
         "bios" to if (includeBios) null else "0",
@@ -631,6 +676,7 @@ internal suspend fun ExternalImportHttp.fetchCatalogShelfPages(
                 )
             }
         }
+        check(page.items.isNotEmpty() || offset == page.total) { "Incomplete catalog page" }
         onPage(batch, offset + page.items.size, page.total)
         val nextOffset = page.nextOffset ?: break
         check(nextOffset > offset) { "Catalog pagination did not advance" }
@@ -729,7 +775,7 @@ internal suspend fun copyExternalStream(
         if (read == 0) continue
         if (bytes == 0L) onFirstByte?.invoke()
         bytes += read
-        check(bytes <= limit)
+        if (bytes > limit) throw DownloadLimitExceeded()
         buffered += read
         if (onProgress != null && (reported == 0L || bytes != expected)) {
             val now = clock.asLong
@@ -800,12 +846,48 @@ internal fun catalogSignature(ts: Long, path: String): String {
     }
 }
 
+private class IncorrectDownloadSize : IllegalStateException("Incorrect download size")
+private class DownloadLimitExceeded : IllegalStateException("Download exceeds size limit")
+
+private fun HttpUrl.isArchiveHost() =
+    isHttps && (host == "archive.org" || host.endsWith(".archive.org"))
+
+private fun HttpUrl.isArchiveDownload(): Boolean =
+    isArchiveHost() || (isHttps && encodedPath == "/api/rom" &&
+        queryParameter("url")?.toHttpUrlOrNull()?.isArchiveHost() == true)
+
+// The writer reserves each block before the positional file write. Splits only
+// move the upper bound down and cannot cross an in-flight write, even on retry.
+internal class DownloadSpan(val index: Int, val first: Long, end: Long) {
+    @Volatile var limit = end
+        private set
+    @Volatile private var claimed = first
+    val remaining: Long get() = limit - claimed
+
+    @Synchronized fun claim(offset: Long, length: Int): Int {
+        val count = minOf(limit - offset, length.toLong()).toInt()
+        check(count >= 0 && offset >= first)
+        claimed = maxOf(claimed, offset + count)
+        return count
+    }
+
+    @Synchronized fun split(next: Int): DownloadSpan? {
+        val available = remaining
+        // At least 2 MiB for each side, well above the uncommitted copy buffer.
+        if (available < 4L * 1024 * 1024) return null
+        val oldEnd = limit
+        limit = claimed + available / 2
+        return DownloadSpan(next, limit, oldEnd)
+    }
+}
+
 internal class ExternalImportHttp(
     shared: OkHttpClient,
     constrained: Boolean = false,
     private val firstByteTimeoutMs: Long = 4_500
 ) {
     private val parallelism = if (constrained) 4 else 6
+    private val discWorkers = if (constrained) 4 else 8
     // Keep the shared pool and dispatcher. A large transfer may outlive the API call deadline.
     private val https = shared.newBuilder()
         .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
@@ -843,6 +925,61 @@ internal class ExternalImportHttp(
         consume(response.downloadBody())
     }
 
+    // Only network and staging work overlaps. The caller still publishes to the library,
+    // reports progress and counts errors in manifest order, with no concurrent DB writes.
+    suspend fun withPackDownloads(
+        items: List<RbPackItem>, validator: ExternalImportValidator, createFile: () -> File,
+        consume: suspend (Int, Deferred<Result<File?>>?) -> Unit
+    ) {
+        val pending = mutableMapOf<Int, Deferred<Result<File?>>>()
+        val files = mutableMapOf<Int, File>()
+        try {
+            coroutineScope {
+                for (index in items.indices) {
+                    currentCoroutineContext().ensureActive()
+                    // Only queue a contiguous run. Never overlap a disc set, a BIOS or a
+                    // regular multi-range transfer with the small-file workers.
+                    val limit = if (items.size == 1) 0 else minOf(items.size, index + parallelism)
+                    for (next in index + pending.size until limit) {
+                        val item = items[next]
+                        if (item.type != "rom" || item.parts.isNotEmpty() ||
+                            (item.size ?: 0L) !in 1 until PARALLEL_THRESHOLD || item.url.toHttpUrlOrNull()?.isArchiveDownload() != true
+                        ) break
+                        val file = try {
+                            createFile()
+                        } catch (_: IOException) {
+                            break // Let the normal import handle storage errors for this entry.
+                        }
+                        files[next] = file
+                        pending[next] = async(Dispatchers.IO) { stageSmallRom(item, file, validator) }
+                    }
+                    consume(index, pending.remove(index))
+                    files.remove(index)?.delete()
+                }
+            }
+        } finally {
+            // coroutineScope has joined all writers, including on cancellation.
+            files.values.forEach { it.delete() }
+        }
+    }
+
+    private suspend fun stageSmallRom(
+        item: RbPackItem, file: File, validator: ExternalImportValidator
+    ): Result<File?> = try {
+        // The staging file is private. Avoid creating and renaming another temporary file.
+        downloadSingle(item.url, item.size, file, PARALLEL_THRESHOLD - 1, validator,
+            ByteArray(COPY_BUFFER_BYTES), reserve = {}, startFresh = false, onProgress = { _, _ -> })
+        Result.success(file)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: IncorrectDownloadSize) {
+        Result.success(null) // Retry with wire-size verification.
+    } catch (_: DownloadLimitExceeded) {
+        Result.success(null) // Retry with the regular single-item disk budget.
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
     suspend fun downloadToFile(
         part: RbPackPart, destination: File, cap: Long, validator: ExternalImportValidator, buffer: ByteArray,
         reserve: (Long) -> Unit = {},
@@ -852,23 +989,50 @@ internal class ExternalImportHttp(
         try {
             val declared = part.size?.takeUnless { it == 0L }
             check(cap > 0 && (declared == null || declared > 0))
-            // Even a hint just below the threshold can describe a multi-megabyte ROM.
-            val plan = if (cap >= PARALLEL_THRESHOLD) probeRange(part.url, validator) else null
-            check(plan == null || plan.total <= cap) { "Download exceeds size limit" }
-            val parallel = if (plan != null && plan.total >= PARALLEL_THRESHOLD) {
-                reserve(plan.total)
-                try {
-                    downloadRanges(part.url, validator, plan, partial, onProgress)
-                    true
-                } catch (_: RangeUnsupported) {
-                    // coroutineScope has joined all writers. Never resume from a sparse file's length.
-                    FileOutputStream(partial).close()
-                    false
+            suspend fun transfer(plan: RangePlan?, first: InitialResponse? = null) {
+                check(plan == null || plan.total <= cap) { "Download exceeds size limit" }
+                if (plan != null && plan.total >= PARALLEL_THRESHOLD) {
+                    reserve(plan.total)
+                    try {
+                        downloadRanges(part.url, validator, plan, partial, first, onProgress)
+                        return
+                    } catch (_: RangeUnsupported) {
+                        // All writers have stopped. Do not resume from a preallocated file.
+                        FileOutputStream(partial).close()
+                    }
                 }
-            } else false
-            if (!parallel) {
                 downloadSingle(part.url, plan?.total ?: declared, partial, cap, validator, buffer,
-                    reserve, plan?.freshConnection == true, onProgress)
+                    reserve, plan?.freshConnection == true, onProgress, first?.takeIf { plan == null })
+            }
+
+            val address = part.url.toHttpUrlOrNull()
+            when {
+                cap < PARALLEL_THRESHOLD -> transfer(null)
+                address?.isArchiveDownload() != true -> transfer(probeRange(part.url, validator))
+                // Start with useful bytes on large Archive disc images. Smaller
+                // direct files keep the original per-range mirror selection.
+                address.isArchiveHost() && declared != null && declared in DISC_THRESHOLD..cap ->
+                    startArchive(part.url, declared, cap, validator, ::transfer, disc = true)
+                declared != null && declared >= PARALLEL_THRESHOLD && address.isArchiveHost() ->
+                    transfer(probeRange(part.url, validator))
+                declared != null && declared < PARALLEL_THRESHOLD -> {
+                    // A small entry normally needs just one GET. Recheck a stale hint once.
+                    try {
+                        transfer(null)
+                    } catch (error: IncorrectDownloadSize) {
+                        if (partial.length() != 0L) throw error
+                        transfer(probeRange(part.url, validator, reuseMirror = true) ?: throw error)
+                    }
+                }
+                else -> {
+                    val bundle = if (declared != null && declared in ArchiveBundle.MIN_MEMBER_BYTES..cap)
+                        ArchiveBundle.from(validator.validateUrl(part.url)) else null
+                    if (bundle != null) {
+                        transfer(bundlePlan(bundle, checkNotNull(declared), validator))
+                    } else {
+                        startArchive(part.url, declared, cap, validator, ::transfer)
+                    }
+                }
             }
             currentCoroutineContext().ensureActive()
             Files.move(partial.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
@@ -878,13 +1042,114 @@ internal class ExternalImportHttp(
         }
     }
 
-    private data class RangePlan(val total: Long, val freshConnection: Boolean)
+    private data class RangePlan(
+        val total: Long, val freshConnection: Boolean,
+        val archiveUrl: String? = null, val tag: String? = null, val member: StoredMember? = null,
+        val disc: Boolean = false
+    )
+
+    // A bounded first GET doubles as the range negotiation. Only the first worker may
+    // consume this response, synchronously inside the originating request's use block.
+    private class InitialResponse(val response: Response, val onFirstByte: () -> Unit)
+
+    private fun workerCount(total: Long) = minOf(parallelism.toLong(), total / MIN_CHUNK_BYTES).toInt()
+
+    private fun archiveChunks(total: Long): Int {
+        val workers = workerCount(total)
+        return (total / ARCHIVE_CHUNK_BYTES).toInt().coerceIn(workers, workers * 4)
+    }
+
+    private suspend fun startArchive(
+        url: String, declared: Long?, cap: Long, validator: ExternalImportValidator,
+        transfer: suspend (RangePlan?, InitialResponse?) -> Unit, disc: Boolean = false
+    ) {
+        val end = when {
+            declared == null || declared > cap -> 0L
+            disc -> declared / discWorkers - 1
+            else -> declared / archiveChunks(declared) - 1
+        }
+        var handedOff = false
+        try {
+            request(url, validator, end = end, watchFirstByte = true) { response, firstByte ->
+                val first = InitialResponse(response, firstByte)
+                when (response.code) {
+                    200 -> {
+                        handedOff = true
+                        transfer(null, first)
+                    }
+                    206 -> {
+                        val match = CONTENT_RANGE.matchEntire(response.header("Content-Range").orEmpty())
+                            ?: return@request
+                        val (start, last, size) = match.destructured
+                        val total = size.toLongOrNull() ?: return@request
+                        if (total > cap) throw DownloadLimitExceeded()
+                        if (total <= 0 || start != "0" || last.toLongOrNull() != minOf(total - 1, end)) return@request
+                        if (!response.downloadBody().source().request(1)) return@request
+                        firstByte()
+                        val plan = RangePlan(total, false, response.request.url.toString(),
+                            response.validatorTag(), disc = disc && total >= DISC_THRESHOLD)
+                        handedOff = true
+                        transfer(plan, first.takeIf { total == declared && total >= PARALLEL_THRESHOLD })
+                    }
+                    400, 403, 416, 501 -> Unit
+                    else -> throw ExternalImportHttpException(response.code)
+                }
+            }
+        } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
+            if (handedOff || error is SSLException) throw error
+            if (disc && error !is ExternalImportHttpException) {
+                // A slow first mirror is not evidence that ranges are unsupported.
+                // Re-negotiate before falling back to a full single-stream disc.
+                transfer(probeRange(url, validator), null)
+                return
+            }
+            if (error is ExternalImportHttpException) {
+                if (error.status != 429 && error.status !in 500..599) throw error
+                delay(CLOUD_RETRY_DELAYS_MS.first())
+            }
+        }
+        if (!handedOff) transfer(null, null)
+    }
+
+    private suspend fun bundlePlan(
+        bundle: ArchiveBundle, size: Long, validator: ExternalImportValidator
+    ): RangePlan? = try {
+        request(bundle.url, validator, suffix = ArchiveBundle.TAIL_BYTES, probeOnly = true,
+            watchFirstByte = true) { response, firstByte ->
+            if (response.code != 206) return@request null
+            val tag = response.header("ETag")?.takeIf { it.startsWith('"') && it.endsWith('"') }
+                ?: return@request null
+            val match = CONTENT_RANGE.matchEntire(response.header("Content-Range").orEmpty()) ?: return@request null
+            val total = match.groupValues[3].toLongOrNull() ?: return@request null
+            val length = ArchiveBundle.TAIL_BYTES
+            if (total < size || match.groupValues[1].toLongOrNull() != total - length ||
+                match.groupValues[2].toLongOrNull() != total - 1) return@request null
+            val body = response.downloadBody()
+            if (body.contentLength() >= 0 && body.contentLength() != length.toLong()) return@request null
+            val tail = ByteArrayOutputStream(length)
+            copyExternalStream(body.byteStream(), tail, length.toLong(), ByteArray(8192),
+                length.toLong(), onFirstByte = firstByte)
+            val member = bundle.locate(tail.toByteArray(), total, size) ?: return@request null
+            RangePlan(size, false, bundle.url, tag, member)
+        }
+    } catch (error: IOException) {
+        currentCoroutineContext().ensureActive()
+        if (error is SSLException) throw error
+        null
+    } catch (_: IllegalStateException) {
+        currentCoroutineContext().ensureActive()
+        null
+    }
+
     private class RangeUnsupported : Exception()
 
     private fun Response.validatorTag() =
         header("ETag")?.takeUnless { it.startsWith("W/") } ?: header("Last-Modified")
 
-    private suspend fun probeRange(url: String, validator: ExternalImportValidator): RangePlan? {
+    private suspend fun probeRange(
+        url: String, validator: ExternalImportValidator, reuseMirror: Boolean = false
+    ): RangePlan? {
         for (fresh in listOf(false, true)) {
             try {
                 return request(url, validator, end = 0L, probeOnly = true, watchFirstByte = true,
@@ -896,7 +1161,9 @@ internal class ExternalImportHttp(
                         ?: throw IOException("Invalid range probe")
                     if (response.downloadBody().byteStream().read() == -1) throw EOFException("Empty range probe")
                     onFirstByte()
-                    RangePlan(total, fresh)
+                    if (reuseMirror) {
+                        RangePlan(total, fresh, response.request.url.toString(), response.validatorTag())
+                    } else RangePlan(total, fresh)
                 }
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
@@ -908,13 +1175,28 @@ internal class ExternalImportHttp(
 
     private suspend fun downloadRanges(
         url: String, validator: ExternalImportValidator, plan: RangePlan, partial: File,
-        onProgress: (Long, Long?) -> Unit
+        initial: InitialResponse?, onProgress: (Long, Long?) -> Unit
     ) {
         val total = plan.total
-        val count = minOf(parallelism.toLong(), total / MIN_CHUNK_BYTES).toInt()
+        val workers = if (plan.disc) discWorkers else workerCount(total)
+        val count = if (plan.disc || plan.archiveUrl == null) workers else archiveChunks(total)
+        // Only split ranges of a versioned resource. The original worker continues
+        // streaming its prefix while the idle worker requests the untouched suffix.
+        val balance = plan.disc && plan.tag != null && plan.tag.length >= 2 &&
+            plan.tag.startsWith('"') && plan.tag.endsWith('"')
+        val capacity = if (balance) workers * 3 else count
+        val spans = MutableList(count) { i -> DownloadSpan(i, total * i / count, total * (i + 1) / count) }
+        var next = 0
+        fun takeSpan(): DownloadSpan? = synchronized(spans) {
+            when {
+                next < count -> spans[next++]
+                spans.size >= capacity -> null
+                else -> spans.maxByOrNull { it.remaining }?.split(spans.size)?.also { spans.add(it) }
+            }
+        }
         // Track bytes received separately from committed offsets. Small first reads must
         // reach the UI before a 256 KiB disk buffer fills, including after a retry.
-        val received = LongArray(count)
+        val received = LongArray(capacity)
         var lastUpdate = 0L
         var reported = 0L
         fun report(index: Int, position: Long) = synchronized(received) {
@@ -934,50 +1216,98 @@ internal class ExternalImportHttp(
             val channel = file.channel
             onProgress(0, total)
             coroutineScope {
-                repeat(count) { index ->
+                repeat(workers) {
                     launch(Dispatchers.IO) {
-                        val first = total * index / count
-                        val last = total * (index + 1) / count - 1
-                        downloadRange(url, validator, plan, first, last, channel) { report(index, it) }
+                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        var mirror: String? = null
+                        while (true) {
+                            val span = takeSpan() ?: break
+                            mirror = downloadRange(url, validator, plan, span, channel, buffer,
+                                initial?.takeIf { span.index == 0 }, mirror) { report(span.index, it) }
+                        }
                     }
                 }
             }
             check(received.sum() == total)
+            plan.member?.let { member ->
+                val crc = CRC32()
+                val bytes = ByteArray(COPY_BUFFER_BYTES)
+                file.seek(0)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = file.read(bytes)
+                    if (n < 0) break
+                    crc.update(bytes, 0, n)
+                }
+                if (crc.value != member.crc) throw RangeUnsupported()
+            }
             onProgress(total, total)
         }
     }
 
     private suspend fun downloadRange(
-        url: String, validator: ExternalImportValidator, plan: RangePlan, first: Long, last: Long,
-        channel: FileChannel, report: (Long) -> Unit
-    ) {
+        url: String, validator: ExternalImportValidator, plan: RangePlan, span: DownloadSpan,
+        channel: FileChannel, bytes: ByteArray, initial: InitialResponse?, mirror: String?,
+        report: (Long) -> Unit
+    ): String? {
+        val first = span.first
         var written = 0L
-        val bytes = ByteArray(COPY_BUFFER_BYTES)
+        var resolved: String? = null
+        var requestedEnd = span.limit
         val block = ByteBuffer.wrap(bytes)
         val output = object : OutputStream() {
             override fun write(value: Int) = error("Expected bulk writes")
             override fun write(b: ByteArray, off: Int, len: Int) {
                 check(b === bytes && off == 0)
                 block.clear()
-                block.limit(len)
+                block.limit(span.claim(first + written, len))
                 while (block.hasRemaining()) {
                     val n = channel.write(block, first + written)
                     if (n == 0) throw IOException("No progress writing download")
                     written += n
                 }
+                // The remainder has been assigned to another worker. Close the
+                // response here instead of reading and discarding its entire tail.
+                if (first + written == span.limit && span.limit < requestedEnd) throw SpanShortened()
             }
         }
         retryCloudRequest<Unit> { previousFailure ->
+            requestedEnd = span.limit
+            val last = requestedEnd - 1
             val start = first + written
             if (start > last) return@retryCloudRequest
-            // Redirects can land on mirrors with different validators. If-Range would turn
-            // a valid range into a full 200. Validate every span and its total instead.
+            // Use only the validated final URL for this transfer. Retry via the catalog
+            // address if a mirror stops responding. Never cache signed links across imports.
+            val member = plan.member
+            val endpoint = when {
+                member != null -> checkNotNull(plan.archiveUrl)
+                previousFailure is RetryDiscMirror -> checkNotNull(plan.archiveUrl)
+                previousFailure != null -> url
+                plan.disc -> mirror ?: url
+                else -> plan.archiveUrl ?: url
+            }
+            val base = member?.dataOffset ?: 0L
+            val from = if (member != null && start == 0L) member.headerOffset else base + start
+            val to = base + last
             request(
-                url, validator, start, end = last, watchFirstByte = true,
+                endpoint, validator, from, entityTag = if (member != null) plan.tag else null,
+                end = to, watchFirstByte = true, initial = initial?.takeIf { previousFailure == null },
                 freshConnection = plan.freshConnection || previousFailure != null
             ) { response, onFirstByte ->
+                // If another mirror has a different version, retry just this span
+                // against the validated first mirror before abandoning all progress.
+                fun rejectSpan(): Nothing {
+                    if (plan.disc && previousFailure == null && response.request.url.toString() != plan.archiveUrl) {
+                        throw RetryDiscMirror()
+                    }
+                    throw RangeUnsupported()
+                }
+                if ((endpoint != url || plan.disc) && response.code in listOf(400, 401, 403, 404, 410, 412)) {
+                    rejectSpan()
+                }
+                if (plan.tag != null && response.code == 206 && response.validatorTag() != plan.tag) rejectSpan()
                 when (response.code) {
-                    200, 416 -> throw RangeUnsupported()
+                    200, 416 -> rejectSpan()
                     206 -> Unit
                     else -> throw ExternalImportHttpException(response.code)
                 }
@@ -985,23 +1315,37 @@ internal class ExternalImportHttp(
                 val remaining = last - start + 1
                 val range = response.header("Content-Range")
                 val length = body.contentLength()
-                if (!range.equals("bytes $start-$last/${plan.total}", ignoreCase = true) ||
-                    (length >= 0 && length != remaining)
-                ) throw RangeUnsupported()
-                copyExternalStream(body.byteStream(), output, remaining, bytes, remaining,
-                    retainPartial = true, onFirstByte = onFirstByte) { read ->
-                    if (read > 0) report(start - first + read)
+                val wireTotal = member?.containerSize ?: plan.total
+                if (!range.equals("bytes $from-$to/$wireTotal", ignoreCase = true) ||
+                    (length >= 0 && length != to - from + 1)
+                ) rejectSpan()
+                val input = body.byteStream()
+                if (member != null && start == 0L && !member.consumeHeader(input)) throw RangeUnsupported()
+                resolved = response.request.url.toString()
+                try {
+                    copyExternalStream(input, output, remaining, bytes, remaining,
+                        retainPartial = true, onFirstByte = onFirstByte) { read ->
+                        if (read > 0) report(minOf(start + read, span.limit) - first)
+                    }
+                } catch (_: SpanShortened) {
+                    check(first + written == span.limit)
                 }
             }
         }
-        check(first + written == last + 1)
+        check(first + written == span.limit)
         report(written)
+        return resolved
     }
+
+    private class SpanShortened : Exception()
+    private class RetryDiscMirror : IOException("Archive mirror returned a different range or version")
 
     private suspend fun downloadSingle(
         url: String, declared: Long?, partial: File, cap: Long, validator: ExternalImportValidator,
-        buffer: ByteArray, reserve: (Long) -> Unit, startFresh: Boolean, onProgress: (Long, Long?) -> Unit
+        buffer: ByteArray, reserve: (Long) -> Unit, startFresh: Boolean, onProgress: (Long, Long?) -> Unit,
+        initial: InitialResponse? = null
     ) {
+        var first = initial
         var knownTotal: Long? = null
         var entityTag: String? = null
         retryCloudRequest { previousFailure ->
@@ -1010,8 +1354,8 @@ internal class ExternalImportHttp(
             while (!complete) {
                 val offset = partial.length()
                 complete = request(
-                    url, validator, offset, entityTag, watchFirstByte = true,
-                    freshConnection = freshConnection
+                    url, validator, offset, entityTag, watchFirstByte = true, freshConnection = freshConnection,
+                    initial = first.also { first = null }
                 ) { response, onFirstByte ->
                     if (response.code == 416 && offset > 0) {
                         FileOutputStream(partial).close()
@@ -1032,7 +1376,8 @@ internal class ExternalImportHttp(
                         start = first.toLong()
                         val end = last.toLong()
                         val resourceSize = total.toLong()
-                        check(start == offset && end in start until resourceSize && resourceSize <= cap) {
+                        if (resourceSize > cap) throw DownloadLimitExceeded()
+                        check(start == offset && end in start until resourceSize) {
                             "Unexpected download range"
                         }
                         check(offset == 0L || responseTag == null || entityTag == null || responseTag == entityTag) {
@@ -1044,21 +1389,28 @@ internal class ExternalImportHttp(
                         knownTotal = resourceSize
                     } else {
                         start = 0
-                        check(declared == null || length == null || length == declared) { "Incorrect download size" }
+                        if (length != null && length > cap) throw DownloadLimitExceeded()
+                        if (declared != null && length != null && length != declared) {
+                            throw IncorrectDownloadSize()
+                        }
                         // A chunked ZIP entry can differ from the catalog's size hint.
                         knownTotal = length
                         segmentBytes = knownTotal
                     }
                     if (start == 0L) entityTag = responseTag
                     val total = knownTotal
-                    check(total == null || total in 1..cap) { "Download exceeds size limit" }
+                    if (total != null && total !in 1..cap) throw DownloadLimitExceeded()
+                    // Pages may omit Content-Length on a streamed response. The original
+                    // length is a display hint only, never the basis for size validation.
+                    val progressTotal = total ?: response.header("X-Upstream-Length")?.toLongOrNull()
+                        ?.takeIf { response.code == 200 && it in 1..cap }
                     FileOutputStream(partial, start > 0).use { output ->
                         if (total != null) reserve(total - start)
                         copyExternalStream(body.byteStream(), output, cap - start, buffer, segmentBytes,
                             retainPartial = true,
                             beforeWrite = { if (total == null) reserve(it.toLong()) },
                             onFirstByte = onFirstByte
-                        ) { bytes -> if (start == 0L || bytes > 0) onProgress(start + bytes, total) }
+                        ) { bytes -> if (start == 0L || bytes > 0) onProgress(start + bytes, progressTotal) }
                     }
                     total == null || partial.length() == total
                 }
@@ -1084,8 +1436,12 @@ internal class ExternalImportHttp(
         probeOnly: Boolean = false,
         watchFirstByte: Boolean = false,
         freshConnection: Boolean = false,
+        suffix: Int? = null,
+        initial: InitialResponse? = null,
         consume: suspend (Response, () -> Unit) -> T
     ): T {
+        // A shortened first range must release its socket before the other workers finish.
+        if (initial != null) return initial.response.use { consume(it, initial.onFirstByte) }
         var current = URI(validator.validateUrl(url))
         var redirects = 0
         val started = System.nanoTime()
@@ -1108,7 +1464,9 @@ internal class ExternalImportHttp(
                         header("X-Retrobit-Ts", ts.toString())
                         header("X-Retrobit-Sig", catalogSignature(ts, current.path))
                     }
-                    if (end != null || offset > 0) {
+                    if (suffix != null) {
+                        header("Range", "bytes=-$suffix")
+                    } else if (end != null || offset > 0) {
                         header("Range", "bytes=$offset-${end ?: ""}")
                         entityTag?.let { header("If-Range", it) }
                     }
@@ -1162,8 +1520,10 @@ internal class ExternalImportHttp(
     }
 
     private companion object {
+        const val DISC_THRESHOLD = 32L * 1024 * 1024
         const val PARALLEL_THRESHOLD = 3L * 1024L * 1024L
         const val MIN_CHUNK_BYTES = 768L * 1024L
+        const val ARCHIVE_CHUNK_BYTES = 16L * 1024 * 1024
         const val MAX_REDIRECTS = 6
         val PROBE_RANGE = Regex("""bytes 0-0/(\d+)""", RegexOption.IGNORE_CASE)
         val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)

@@ -62,12 +62,29 @@ data class ImportProgress(
     val fileName: String = "",
     val scanning: Boolean = false,
     /** Secondary line for work that runs inside the current step, e.g. an opening nested archive. */
-    val note: String? = null
+    val note: String? = null,
+    val archiveIndex: Int = 0,
+    val archiveCount: Int = 0,
+    val overallFraction: Float? = null
 ) {
     val fraction: Float?
-        get() = if (!scanning && note == null && total > 0) {
+        get() = overallFraction ?: if (!scanning && note == null && total > 0) {
             (current.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         } else null
+}
+
+/** Each selected archive owns one interval, including its nested archives and any staged retry. */
+internal class ArchiveBatchProgress(private val count: Int) {
+    private var highWater = 0f
+
+    fun update(index: Int, step: ImportProgress): ImportProgress {
+        val fraction = (index + (step.fraction ?: 0f)) / count
+        highWater = maxOf(highWater, fraction.coerceAtMost(0.9999f))
+        return step.copy(archiveIndex = index + 1, archiveCount = count, overallFraction = highWater)
+    }
+
+    fun completed(index: Int) = ImportProgress(archiveIndex = index + 1, archiveCount = count,
+        overallFraction = (index + 1f) / count)
 }
 
 internal fun cartridgeArchiveEntries(entries: List<ArchiveEntry>, hint: String?): List<ArchiveEntry> =
@@ -806,7 +823,7 @@ class RomImporter(
      * One counter for the whole collection. Nested archives extend the same total instead of
      * starting their own 1/N, so the bar never jumps back to a meaningless fraction mid-import.
      */
-    private class CollectionProgress(private val emit: (ImportProgress) -> Unit) {
+    internal class CollectionProgress(private val emit: (ImportProgress) -> Unit) {
         private var current = 0
         private var total = 0
         private var note: String? = null
@@ -828,7 +845,12 @@ class RomImporter(
             emit(ImportProgress(current, total, fileName, false))
         }
 
-        fun finish() = emit(ImportProgress(total, total, "", false))
+        // Reserve a single step for the child before opening it. Discovering its contents
+        // must never grow the parent's denominator or finish the entire batch early.
+        fun child() = CollectionProgress { step ->
+            val withinChild = step.fraction ?: 0f
+            emit(step.copy(overallFraction = (current + withinChild) / total.coerceAtLeast(1)))
+        }
     }
 
     private suspend fun indexArchive(
@@ -1155,7 +1177,10 @@ class RomImporter(
                 )
             }
 
-            progress.expect(items.size)
+            val nestedEntries = if (depth < MAX_NESTED_ARCHIVE_DEPTH) valid.filter {
+                it.extension in archiveExtensions && it.name.lowercase(Locale.ROOT) !in setMembers
+            } else emptyList()
+            progress.expect(items.size + nestedEntries.size)
             val declaredSizes = valid.associate { it.name to it.size }
             for (chunk in items.chunked(EXTRACT_CHUNK)) {
                 if (batch.budget.issue != null) break
@@ -1218,9 +1243,7 @@ class RomImporter(
             var nestedTotal = 0
             if (depth < MAX_NESTED_ARCHIVE_DEPTH && batch.budget.issue == null) {
                 val staging = File(romsRoot(), ".import").apply { mkdirs() }
-                for (entry in valid.filter {
-                    it.extension in archiveExtensions && it.name.lowercase(Locale.ROOT) !in setMembers
-                }) {
+                for (entry in nestedEntries) {
                     if (batch.budget.issue != null) break
                     if (batch.budget.nestedArchives >= MAX_NESTED_ARCHIVES) {
                         batch.budget.fail(ImportIssue.TooManyEntries)
@@ -1232,70 +1255,70 @@ class RomImporter(
                     }
                     batch.budget.nestedArchives++
                     val nestedName = sanitizeFileName(entry.name.substringAfterLast('/'))
-                    if (entry.extension == "zip" && NeoGeoZipConverter.isNeoGeoBiosZip(nestedName)) {
-                        if (NeoGeoZipConverter.isInstallableBiosZip(nestedName)) {
-                            val dest = File(File(context.filesDir, "system").apply { mkdirs() }, nestedName.lowercase(Locale.ROOT))
-                            if (!dest.isFile || entry.size > dest.length()) {
-                                if (openZip != null) {
-                                    runCatching { RomArchives.extractFromOpenZip(openZip, entry.name, dest, MAX_MEMBER_BYTES) }
-                                } else {
-                                    runCatching { RomArchives.extractEntry(archive, entry.name, dest, MAX_MEMBER_BYTES) }
-                                }
-                            }
-                        }
-                        batch.skipped++
-                        continue
-                    }
-                    val nested = File(staging, "nested-${UUID.randomUUID()}.${entry.extension}")
-                    progress.opening(nestedName)
-                    val unpacked = try {
-                        if (openZip != null) {
-                            RomArchives.extractFromOpenZip(openZip, entry.name, nested, MAX_MEMBER_BYTES)
-                        } else {
-                            RomArchives.extractEntry(archive, entry.name, nested, MAX_MEMBER_BYTES)
-                        }
-                    } catch (_: ArchiveLimitException) {
-                        batch.budget.fail(ImportIssue.TooLarge)
-                        runCatching { nested.delete() }
-                        batch.failed++
-                        continue
-                    }
-                    if (!unpacked) {
-                        batch.budget.readerFailure = true
-                        batch.failed++
-                        continue
-                    }
                     try {
-                        val nestedHint = consoleHint(entry.name) ?: parentHint
-                        val innerEntries = if (entry.extension == "zip") {
-                            RomArchives.entries(nested, MAX_ARCHIVE_ENTRIES)
-                        } else emptyList()
-                        if (entry.extension == "zip" && NeoGeoZipConverter.looksLikeNeoGeoZip(innerEntries.map { it.name })) {
-                            progress.expect(1)
-                            val outcome = importNeoGeoZip(nested, nestedName, batch)
-                            when (outcome) {
-                                is Outcome.Imported -> {
-                                    batch.pending += outcome.game
-                                    nestedTotal++
-                                    progress.advance(nestedName)
-                                    if (batch.shouldFlush()) commit(batch)
-                                }
-                                Outcome.Skipped -> {
-                                    batch.skipped++
-                                    progress.advance(nestedName)
-                                }
-                                Outcome.Failed -> {
-                                    batch.failed++
-                                    progress.advance(nestedName)
+                        if (entry.extension == "zip" && NeoGeoZipConverter.isNeoGeoBiosZip(nestedName)) {
+                            if (NeoGeoZipConverter.isInstallableBiosZip(nestedName)) {
+                                val dest = File(File(context.filesDir, "system").apply { mkdirs() }, nestedName.lowercase(Locale.ROOT))
+                                if (!dest.isFile || entry.size > dest.length()) {
+                                    if (openZip != null) {
+                                        runCatching { RomArchives.extractFromOpenZip(openZip, entry.name, dest, MAX_MEMBER_BYTES) }
+                                    } else {
+                                        runCatching { RomArchives.extractEntry(archive, entry.name, dest, MAX_MEMBER_BYTES) }
+                                    }
                                 }
                             }
-                        } else {
-                            nestedTotal += importArchiveCollection(
-                                nested, batch, seen, progress, depth + 1, nestedHint
-                            )
+                            batch.skipped++
+                            continue
+                        }
+                        val nested = File(staging, "nested-${UUID.randomUUID()}.${entry.extension}")
+                        progress.opening(nestedName)
+                        val unpacked = try {
+                            if (openZip != null) {
+                                RomArchives.extractFromOpenZip(openZip, entry.name, nested, MAX_MEMBER_BYTES)
+                            } else {
+                                RomArchives.extractEntry(archive, entry.name, nested, MAX_MEMBER_BYTES)
+                            }
+                        } catch (_: ArchiveLimitException) {
+                            batch.budget.fail(ImportIssue.TooLarge)
+                            runCatching { nested.delete() }
+                            batch.failed++
+                            continue
+                        }
+                        if (!unpacked) {
+                            batch.budget.readerFailure = true
+                            batch.failed++
+                            continue
+                        }
+                        try {
+                            val nestedHint = consoleHint(entry.name) ?: parentHint
+                            val innerEntries = if (entry.extension == "zip") {
+                                RomArchives.entries(nested, MAX_ARCHIVE_ENTRIES)
+                            } else emptyList()
+                            if (entry.extension == "zip" && NeoGeoZipConverter.looksLikeNeoGeoZip(innerEntries.map { it.name })) {
+                                val outcome = importNeoGeoZip(nested, nestedName, batch)
+                                when (outcome) {
+                                    is Outcome.Imported -> {
+                                        batch.pending += outcome.game
+                                        nestedTotal++
+                                        if (batch.shouldFlush()) commit(batch)
+                                    }
+                                    Outcome.Skipped -> {
+                                        batch.skipped++
+                                    }
+                                    Outcome.Failed -> {
+                                        batch.failed++
+                                    }
+                                }
+                            } else {
+                                nestedTotal += importArchiveCollection(
+                                    nested, batch, seen, progress.child(), depth + 1, nestedHint
+                                )
+                            }
+                        } finally {
+                            runCatching { nested.delete() }
                         }
                     } finally {
-                        runCatching { nested.delete() }
+                        progress.advance(nestedName)
                     }
                 }
             }

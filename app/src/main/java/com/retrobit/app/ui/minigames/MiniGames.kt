@@ -788,8 +788,7 @@ private fun ArcadeCard(
 @Composable
 private fun ImportNote(importing: Boolean, progress: ImportProgress?, accent: Color) {
     if (!importing) return
-    val scanning = progress == null || progress.scanning
-    val fraction = if (scanning) null else progress?.fraction
+    val fraction = progress?.fraction
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
     Surface(

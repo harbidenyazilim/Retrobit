@@ -70,7 +70,8 @@ data class RbPackItem(
     val boxart: String? = null,
     val genre: String? = null,
     val year: Int? = null,
-    val region: String? = null
+    val region: String? = null,
+    val tags: List<String>? = null
 ) {
     val files: List<RbPackPart> get() =
         if (parts.any { it.filename.equals(filename, ignoreCase = true) }) parts
@@ -114,14 +115,16 @@ data class OpenCatalogItem(
     val boxart: String? = null,
     val snap: String? = null,
     val parts: List<RbPackPart> = emptyList(),
-    val set: String? = null
+    val set: String? = null,
+    val tags: List<String>? = null
 ) {
     fun toPackItem() = RbPackItem(
         "rom", console, platform, decodeHtmlEntities(title), filename, size, url, parts, set,
         boxart = boxart?.takeIf(String::isNotBlank) ?: snap,
         genre = genre,
         year = year,
-        region = region
+        region = region,
+        tags = tags
     )
 }
 

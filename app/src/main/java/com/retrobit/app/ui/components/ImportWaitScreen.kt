@@ -33,12 +33,20 @@ import com.retrobit.app.data.ImportProgress
 import kotlinx.coroutines.delay
 
 @Composable
+internal fun importStageLabel(progress: ImportProgress?): String = when {
+    progress == null -> stringResource(R.string.import_stage_prepare)
+    progress.archiveCount > 1 -> stringResource(R.string.import_zip_batch, progress.archiveIndex, progress.archiveCount)
+    progress.scanning -> stringResource(R.string.import_stage_prepare)
+    else -> stringResource(R.string.import_stage_games)
+}
+
+@Composable
 fun ImportProgressDetails(progress: ImportProgress?, accent: Color, modifier: Modifier = Modifier) {
     val scanning = progress == null || progress.scanning
-    val fraction = progress?.fraction?.takeUnless { scanning }
+    val fraction = progress?.fraction
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            stringResource(if (scanning) R.string.import_stage_prepare else R.string.import_stage_games),
+            importStageLabel(progress),
             style = MaterialTheme.typography.labelLarge,
             color = accent
         )

@@ -5,6 +5,23 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CheatRepositoryTest {
+    @get:org.junit.Rule val temp = org.junit.rules.TemporaryFolder()
+
+    @Test fun bundledIndexMissDoesNotProbeMirrorsAndHitFetchesOneFile() = kotlinx.coroutines.runBlocking {
+        val urls = mutableListOf<String>()
+        val repo = CheatRepository(temp.root,
+            bundledPaths = { java.io.File("src/main/assets/cheat_paths.zip").inputStream() },
+            fetchText = { url ->
+                urls += url
+                "cheat0_desc = \"Test\"\ncheat0_code = \"1234\""
+            })
+        assertEquals(CheatRepository.Result.NotFound, repo.fetch("nes", "zzxxyy", "zzxxyy.nes"))
+        assertEquals(0, urls.size)
+        val found = repo.fetch("nes", "Super Mario Bros", "Super Mario Bros (USA).nes")
+        assertEquals(true, found is CheatRepository.Result.Found)
+        assertEquals(1, urls.size)
+        assertEquals(true, urls.single().endsWith(".cht"))
+    }
 
     @Test
     fun pickPrefersRomRegionAndSupportedFormat() {
@@ -19,6 +36,11 @@ class CheatRepositoryTest {
             listOf("Super Mario Land (USA).gb")
         )
         assertEquals("Nintendo - Game Boy/Super Mario Land (USA) (GameShark).cht", picked)
+    }
+
+    @Test fun shortTitleCanMatchExactlyWithoutProbingGuessedNames() {
+        assertEquals("F1 (USA).cht", CheatRepository.pick(listOf("F1 (USA).cht"), listOf("F1.nes")))
+        assertNull(CheatRepository.pick(listOf("F1 Race (USA).cht"), listOf("F1.nes")))
     }
 
     @Test

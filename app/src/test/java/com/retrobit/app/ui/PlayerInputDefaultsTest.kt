@@ -19,6 +19,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerInputDefaultsTest {
+    @Test fun shoulderHoldCancelsOnReleaseOrFocusLossAndOnlyFiresOnce() = kotlinx.coroutines.runBlocking {
+        val chord = ShoulderChord()
+        var toggles = 0
+        fun pressBoth() {
+            chord.update(1, KeyEvent.KEYCODE_BUTTON_L1, true)
+            if (chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, true)) chord.startHold(1, this) { toggles++ }
+        }
+        pressBoth()
+        kotlinx.coroutines.delay(30)
+        assertEquals(0, toggles)
+        chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, false)
+        pressBoth()
+        chord.clear()
+        pressBoth()
+        kotlinx.coroutines.delay(700)
+        assertEquals(1, toggles)
+        pressBoth()
+        kotlinx.coroutines.delay(650)
+        assertEquals(1, toggles)
+    }
+
+
     @Test fun megaDriveSelectionDoesNotOverrideGearsystem() {
         val md = checkNotNull(CoreManager.coreFor("genesis", "game.bin"))
         assertEquals("blastem", md.coreName)

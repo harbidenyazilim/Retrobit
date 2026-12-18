@@ -719,7 +719,7 @@
     <string name="help_bios_title">BIOS dosyaları durumu</string>
     <string name="help_bios_desc">Retrobit\'in özel sistem klasöründe yüklü kullanıcı BIOS dosyaları:</string>
     <string name="help_controls_shortcuts_title">Oyun içi kısayollar</string>
-    <string name="help_controls_shortcuts_body">• Duraklat / Menü: Start + Select, L1 + R1 + Start veya L3 + R3\n• Hızlı ileri sar: R2 tuşunu basılı tut\n• 4 oyuncuya kadar: USB/Bluetooth gamepad\'leri, Wi-Fi PhonePad\'leri ve fiziksel klavyeyi birlikte kullanabilirsin.</string>
+    <string name="help_controls_shortcuts_body">• Duraklat / Menü: Start + Select, L1 + R1 + Start veya L3 + R3\n• Oyun hızını değiştir: L1 ve R1 tuşlarını birlikte basılı tut\n• 4 oyuncuya kadar: USB/Bluetooth gamepad\'leri, Wi-Fi PhonePad\'leri ve fiziksel klavyeyi birlikte kullanabilirsin.</string>
     <string name="help_controls_gamepad_title">Gamepad otomatik tanıma ve hassasiyet</string>
     <string name="help_controls_gamepad_body">Xbox, PlayStation, Nintendo, 8BitDo, Logitech ve genel Android gamepad\'ler otomatik tanınır. Ayarlar → Gamepad menüsünden dairesel ölü bölge, analog eğri, titreşim, turbo, konsol hazır ayarları ve canlı görsel gamepad test aracına ulaşabilirsin.</string>
     <string name="help_controls_keyboard_title">Fiziksel klavye tuşları</string>
@@ -850,7 +850,7 @@
     <string name="external_import_cloud_play">Rafa ekle ve oyna</string>
     <string name="external_import_save_device">Cihaza kaydet</string>
     <string name="catalog_sources">Online Katalog Kaynakları (JSON)</string>
-    <string name="catalog_source">Online Katalog Kaynağı (JSON)</string>
+    <string name="catalog_source">Online Katalog</string>
     <string name="catalog_add">Kaynak ekle</string>
     <string name="catalog_remove">Kaldır</string>
     <string name="catalog_close">Kapat</string>
@@ -878,14 +878,14 @@
     <string name="catalog_load_more">Daha fazla yükle</string>
     <string name="catalog_progress">İçe aktarılıyor %1$d/%2$d · %3$s</string>
     <string name="catalog_privacy_note">Online katalog adresleri yalnızca eklemeyi seçtiğinizde bu cihaza kaydedilir. Bir katalog açıldığında aramalar ve filtreler o kaynağa gönderilir.</string>
-    <string name="catalog_sync_title">Kütüphaneye aktarım</string>
-    <string name="catalog_sync_none">Sadece katalog olarak ekle</string>
-    <string name="catalog_sync_verified">Onaylı tüm oyunları rafa ekle (0 MB)</string>
-    <string name="catalog_sync_all">Tüm arşivi rafa ekle (0 MB)</string>
-    <string name="catalog_sync_progress">Rafa ekleniyor: %1$d / %2$d</string>
-    <string name="catalog_sync_button">Rafa aktar</string>
-    <string name="catalog_sync_done">%1$d oyun rafa eklendi (0 MB).</string>
-    <string name="catalog_sync_already_added">Tüm oyunlar zaten rafınızda.</string>
+    <string name="catalog_sync_title">Kütüphaneye ekle</string>
+    <string name="catalog_sync_none">Oyunları kendim seçeyim</string>
+    <string name="catalog_sync_verified">Yalnızca onaylı oyunlar</string>
+    <string name="catalog_sync_all">Tüm arşiv</string>
+    <string name="catalog_sync_progress">Oyunlar ekleniyor · %1$d / %2$d</string>
+    <string name="catalog_sync_button">Kütüphaneye ekle</string>
+    <string name="catalog_sync_done">Kütüphaneye %1$d oyun eklendi.</string>
+    <string name="catalog_sync_already_added">Eklenecek yeni oyun yok.</string>
     <string name="catalog_sync_failed">Katalog aktarımı tamamlanamadı.</string>
     <string name="catalog_sync_cancelled">Katalog aktarımı iptal edildi.</string>
     <string name="external_import_review_pack">Paketi incele</string>
@@ -898,7 +898,7 @@
     <string name="supporter_shader_live_preview_hint">Önizleme: %1$s · %2$dsn</string>
     <string name="supporter_perk_highlight">Seçilen: %1$s</string>
     <string name="player_slots_hint_upgrade">5 elle kayıt yuvası açmak için 3–5. yuvalara dokun.</string>
-    <string name="catalog_sources_desc">Çevrimiçi oyun kataloglarını URL veya JSON dosyasıyla ekleyin ya da yerel ağınızdaki paylaşılan bir klasöre erişin.</string>
+    <string name="catalog_sources_desc">Katalogdan tüm arşivi, onaylı oyunları veya seçtiğiniz oyunları ekleyin.</string>
     <string name="touch_studio_desc">Hazır düzenlerle kendi dokunmatik kolunuzu tasarlayın, ardından her tuşu tek tek ayarlayın.</string>
     <string name="bios_lock_hint">Seçeneği açmak için bu konsolun BIOS\'unu Ayarlar › Oynatıcı › BIOS dosyaları üzerinden içe aktar.</string>
     <string name="bios_status_list_title">Tespit edilen BIOS dosyaları</string>
@@ -921,7 +921,7 @@
     <!-- Cloud play -->
     <string name="cloud_play_add">Rafa ekle (0 MB)</string>
     <string name="cloud_play_download">Cihaza İndir</string>
-    <string name="cloud_play_notice">Rafa ekle özelliği cihaz hafızasında yer kaplamaz ama internetsiz oyun oynayamazsınız.</string>
+    <string name="cloud_play_notice">Oyunlar açıldığında indirilir. İnternet bağlantısı gerekir.</string>
     <string name="cloud_play_badge">Bulut</string>
     <string name="cloud_game_added">%1$d oyun rafa eklendi (0 MB).</string>
     <string name="cloud_downloading_title">Katalogdan indiriliyor…</string>
@@ -998,4 +998,15 @@
     <string name="arcade_manage_pass">Cloud Pass’i yönet</string>
     <string name="arcade_supporter_perk_style">Özgün logolar, animasyonlar ve atmosfer efektleri</string>
     <string name="arcade_supporter_perk_library">Özel kapaklar, kapak boyutları ve TV tanıtım modu</string>
+    <string name="catalog_sync_starting">Katalog okunuyor…</string>
+    <string name="catalog_browse">Oyun seç</string>
+    <string name="rom_tag_hack">Hack</string>
+    <string name="rom_tag_pirate">Korsan</string>
+    <string name="rom_tag_bootleg">Bootleg</string>
+    <string name="rom_tag_unlicensed">Lisanssız</string>
+    <string name="rom_tag_homebrew">Homebrew</string>
+    <string name="rom_tag_translation">Çeviri</string>
+    <string name="player_speed_hold">L1 + R1 basılı tut</string>
+    <string name="import_zip_batch">Arşiv %1$d / %2$d</string>
+    <string name="cloud_connecting">Bağlanıyor…</string>
 </resources>

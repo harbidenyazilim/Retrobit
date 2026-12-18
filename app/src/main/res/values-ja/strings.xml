@@ -716,7 +716,7 @@
     <string name="help_bios_title">BIOSファイルの状態</string>
     <string name="help_bios_desc">ユーザーが用意し、Retrobitの内部システムフォルダーに保存されたBIOSファイル:</string>
     <string name="help_controls_shortcuts_title">プレイ中のショートカット</string>
-    <string name="help_controls_shortcuts_body">• ポーズ / メニュー: Start + Select、L1 + R1 + Start、または L3 + R3\n• 早送り: R2を長押し (操作設定で割り当てることもできます)\n• 最大4プレイヤー: USB/Bluetoothのゲームパッド、Wi-Fi PhonePad、外付けキーボードを、そのまま混ぜて使えます。</string>
+    <string name="help_controls_shortcuts_body">• ポーズ / メニュー: Start + Select、L1 + R1 + Start、または L3 + R3\n• L1 + R1 を長押し · 早送り\n• 最大4プレイヤー: USB/Bluetoothのゲームパッド、Wi-Fi PhonePad、外付けキーボードを、そのまま混ぜて使えます。</string>
     <string name="help_controls_gamepad_title">ゲームパッドの自動検出と調整</string>
     <string name="help_controls_gamepad_body">Xbox、PlayStation、Nintendo、8BitDo、Logitech、汎用のAndroidコントローラーは自動的に認識されます。設定 → ゲームパッドで、円形のデッドゾーン、スティックの応答カーブ、振動、ターボ連射、コンソール別のプリセット、実際に動かして確かめるコントローラーテスターを調整できます。</string>
     <string name="help_controls_keyboard_title">外付けキーボードの割り当て</string>
@@ -847,7 +847,7 @@
     <string name="external_import_cloud_play">棚に追加してプレイ</string>
     <string name="external_import_save_device">端末に保存</string>
     <string name="catalog_sources">オンラインカタログソース (JSON)</string>
-    <string name="catalog_source">オンラインカタログソース (JSON)</string>
+    <string name="catalog_source">オンラインカタログ</string>
     <string name="catalog_add">ソースを追加</string>
     <string name="catalog_remove">削除</string>
     <string name="catalog_close">閉じる</string>
@@ -876,11 +876,11 @@
     <string name="catalog_progress">%2$d件のうち%1$d件をインポート中 · %3$s</string>
     <string name="catalog_privacy_note">オンラインカタログのアドレスは、追加を選んだときに限りこの端末に保存されます。カタログを開くと、検索とフィルターがそのソースへ送信されます。</string>
     <string name="catalog_sync_title">ライブラリ同期</string>
-    <string name="catalog_sync_none">カタログのみ追加</string>
-    <string name="catalog_sync_verified">検証済みゲームをすべて棚に追加 (0 MB)</string>
-    <string name="catalog_sync_all">アーカイブ全体を棚に追加 (0 MB)</string>
+    <string name="catalog_sync_none">自分でゲームを選ぶ</string>
+    <string name="catalog_sync_verified">確認済みゲームのみ</string>
+    <string name="catalog_sync_all">すべてのゲーム</string>
     <string name="catalog_sync_progress">棚に追加中: %1$d / %2$d</string>
-    <string name="catalog_sync_button">棚に同期</string>
+    <string name="catalog_sync_button">ライブラリに追加</string>
     <string name="catalog_sync_done">%1$d件のゲームを棚に追加しました (0 MB)。</string>
     <string name="catalog_sync_already_added">すべてのゲームはすでに棚にあります。</string>
     <string name="catalog_sync_failed">カタログの同期を完了できませんでした。</string>
@@ -995,4 +995,15 @@
     <string name="arcade_manage_pass">クラウドパスの管理</string>
     <string name="arcade_supporter_perk_style">オリジナルロゴ、アニメーション、環境エフェクト</string>
     <string name="arcade_supporter_perk_library">カスタムカバー、カバーサイズ変更、テレビ用デモモード</string>
+    <string name="catalog_browse">ゲームを選ぶ</string>
+    <string name="catalog_sync_starting">カタログを読み込み中…</string>
+    <string name="rom_tag_hack">ハック</string>
+    <string name="rom_tag_pirate">海賊版</string>
+    <string name="rom_tag_bootleg">ブートレグ</string>
+    <string name="rom_tag_unlicensed">非公認</string>
+    <string name="rom_tag_homebrew">ホームブリュー</string>
+    <string name="rom_tag_translation">翻訳</string>
+    <string name="player_speed_hold">L1 + R1 を長押し</string>
+    <string name="import_zip_batch">アーカイブ %1$d / %2$d</string>
+    <string name="cloud_connecting">接続中…</string>
 </resources>

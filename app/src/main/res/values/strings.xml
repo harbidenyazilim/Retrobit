@@ -722,7 +722,7 @@
     <string name="help_bios_title">BIOS files status</string>
     <string name="help_bios_desc">User-supplied BIOS files stored inside Retrobit\'s private system directory:</string>
     <string name="help_controls_shortcuts_title">In-game shortcuts</string>
-    <string name="help_controls_shortcuts_body">• Pause / Menu: Start + Select, L1 + R1 + Start, or L3 + R3\n• Fast-forward: hold R2 (or map in Controls)\n• Up to 4 players: mix USB/Bluetooth gamepads, Wi-Fi PhonePads, and a physical keyboard seamlessly.</string>
+    <string name="help_controls_shortcuts_body">• Pause / Menu: Start + Select, L1 + R1 + Start, or L3 + R3\n• Toggle fast-forward: hold L1 and R1 together\n• Up to 4 players: mix USB/Bluetooth gamepads, Wi-Fi PhonePads, and a physical keyboard seamlessly.</string>
     <string name="help_controls_gamepad_title">Gamepad auto-detection &amp; tuning</string>
     <string name="help_controls_gamepad_body">Xbox, PlayStation, Nintendo, 8BitDo, Logitech, and generic Android controllers are recognized automatically. Use Settings → Gamepad to adjust radial deadzone, stick response curve, rumble, turbo autofire, per-console presets, and the live visual controller tester.</string>
     <string name="help_controls_keyboard_title">Physical keyboard mapping</string>
@@ -853,7 +853,7 @@
     <string name="external_import_cloud_play">Add to shelf &amp; play</string>
     <string name="external_import_save_device">Save to device</string>
     <string name="catalog_sources">Online Catalog Sources (JSON)</string>
-    <string name="catalog_source">Online Catalog Source (JSON)</string>
+    <string name="catalog_source">Online Catalog</string>
     <string name="catalog_add">Add source</string>
     <string name="catalog_remove">Remove</string>
     <string name="catalog_close">Close</string>
@@ -881,14 +881,14 @@
     <string name="catalog_load_more">Load more</string>
     <string name="catalog_progress">Importing %1$d/%2$d · %3$s</string>
     <string name="catalog_privacy_note">Online catalog addresses are saved on this device only when you choose to add them. Opening a catalog sends searches and filters to that source.</string>
-    <string name="catalog_sync_title">Library sync</string>
-    <string name="catalog_sync_none">Add catalog only</string>
-    <string name="catalog_sync_verified">Add all verified games to shelf (0 MB)</string>
-    <string name="catalog_sync_all">Add entire archive to shelf (0 MB)</string>
-    <string name="catalog_sync_progress">Adding to shelf: %1$d / %2$d</string>
-    <string name="catalog_sync_button">Sync to shelf</string>
-    <string name="catalog_sync_done">%1$d games added to shelf (0 MB).</string>
-    <string name="catalog_sync_already_added">All games are already on your shelf.</string>
+    <string name="catalog_sync_title">Add to library</string>
+    <string name="catalog_sync_none">Choose games myself</string>
+    <string name="catalog_sync_verified">Verified games only</string>
+    <string name="catalog_sync_all">Entire archive</string>
+    <string name="catalog_sync_progress">Adding games · %1$d / %2$d</string>
+    <string name="catalog_sync_button">Add to library</string>
+    <string name="catalog_sync_done">%1$d games added to your library.</string>
+    <string name="catalog_sync_already_added">No new games to add.</string>
     <string name="catalog_sync_failed">Catalog sync could not be completed.</string>
     <string name="catalog_sync_cancelled">Catalog sync cancelled.</string>
     <string name="external_import_review_pack">Review pack</string>
@@ -901,7 +901,7 @@
     <string name="supporter_shader_live_preview_hint">Preview: %1$s · %2$ds</string>
     <string name="supporter_perk_highlight">Selected: %1$s</string>
     <string name="player_slots_hint_upgrade">Tap slots 3–5 to unlock 5 manual save slots with the supporter pack.</string>
-    <string name="catalog_sources_desc">Add online game catalogs by URL or JSON file, or reach a shared folder over your local network.</string>
+    <string name="catalog_sources_desc">Add an entire archive, verified games or individual titles from a catalog.</string>
     <string name="touch_studio_desc">Design your own on-screen pad with ready-made layouts, then fine-tune every button.</string>
     <string name="bios_lock_hint">Import this console\'s BIOS in Settings › Player › BIOS files to unlock the choice.</string>
     <string name="bios_status_list_title">Detected BIOS files</string>
@@ -924,7 +924,7 @@
     <!-- Cloud play -->
     <string name="cloud_play_add">Add to shelf (0 MB)</string>
     <string name="cloud_play_download">Download to Device</string>
-    <string name="cloud_play_notice">Add to shelf uses no device storage, but you cannot play without an internet connection.</string>
+    <string name="cloud_play_notice">Games download when you open them. An internet connection is required.</string>
     <string name="cloud_play_badge">Cloud</string>
     <string name="cloud_game_added">%1$d game(s) added to shelf (0 MB).</string>
     <string name="cloud_downloading_title">Loading from catalog…</string>
@@ -1001,4 +1001,15 @@
     <string name="arcade_manage_pass">Manage Cloud Pass</string>
     <string name="arcade_supporter_perk_style">Original wordmarks, motion and atmospheric effects</string>
     <string name="arcade_supporter_perk_library">Custom covers, cover sizes and TV attract mode</string>
+    <string name="catalog_sync_starting">Reading the catalog…</string>
+    <string name="catalog_browse">Choose games</string>
+    <string name="rom_tag_hack">Hack</string>
+    <string name="rom_tag_pirate">Pirate</string>
+    <string name="rom_tag_bootleg">Bootleg</string>
+    <string name="rom_tag_unlicensed">Unlicensed</string>
+    <string name="rom_tag_homebrew">Homebrew</string>
+    <string name="rom_tag_translation">Translation</string>
+    <string name="player_speed_hold">Hold L1 + R1</string>
+    <string name="import_zip_batch">Archive %1$d / %2$d</string>
+    <string name="cloud_connecting">Connecting…</string>
 </resources>

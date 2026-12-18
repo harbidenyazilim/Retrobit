@@ -111,6 +111,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retrobit.app.AppViewModel
 import com.retrobit.app.R
+import com.retrobit.app.ui.components.importStageLabel
 import com.retrobit.app.data.ConsoleCatalog
 import com.retrobit.app.data.ConsoleInfo
 import kotlinx.coroutines.flow.collectLatest
@@ -734,6 +735,12 @@ fun SystemsScreen(
                                     selected = false,
                                     accent = style.accent,
                                     onClick = pickZip
+                                )
+                                RetroChip(
+                                    stringResource(R.string.catalog_source),
+                                    selected = false,
+                                    accent = style.accent,
+                                    onClick = onCustomCatalog
                                 )
                                 if (folderAction != null) {
                                     RetroChip(
@@ -1370,7 +1377,8 @@ private fun ScanBanner(
     modifier: Modifier = Modifier
 ) {
     val progress = vm.importProgress.collectAsStateWithLifecycle().value
-    val added = progress?.current ?: 0
+    val processed = progress?.overallFraction?.let { "${(it * 100).toInt()}%" }
+        ?: stringResource(R.string.import_processed, progress?.current ?: 0)
     val counting = progress == null || progress.scanning
     val cancel: @Composable () -> Unit = {
         RetroChip(
@@ -1394,11 +1402,11 @@ private fun ScanBanner(
                 CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = accent)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        stringResource(if (counting) R.string.import_stage_prepare else R.string.import_stage_games),
+                        importStageLabel(progress),
                         style = MaterialTheme.typography.labelSmall,
                         color = retroOnSurface(), maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                    Text(stringResource(R.string.import_processed, added),
+                    Text(processed,
                         style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1)
                 }
                 RetroChip(
@@ -1421,7 +1429,7 @@ private fun ScanBanner(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = accent)
                 Text(
-                    stringResource(if (counting) R.string.import_stage_prepare else R.string.import_stage_games),
+                    importStageLabel(progress),
                     style = MaterialTheme.typography.labelLarge,
                     color = retroOnSurface(),
                     maxLines = 1,
@@ -1429,7 +1437,7 @@ private fun ScanBanner(
                     modifier = Modifier.padding(start = 10.dp).weight(1f)
                 )
                 Text(
-                    stringResource(R.string.import_processed, added),
+                    processed,
                     style = MaterialTheme.typography.labelMedium,
                     color = accent,
                     maxLines = 1
@@ -1449,7 +1457,7 @@ private fun ScanBanner(
             }
             val detailLine = when {
                 progress?.note != null -> stringResource(R.string.import_opening, progress.note)
-                counting -> stringResource(R.string.import_prepare_detail)
+                counting || progress?.total == 0 -> stringResource(R.string.import_prepare_detail)
                 else -> stringResource(R.string.import_progress, progress?.current ?: 0, progress?.total ?: 0) +
                     (progress?.fileName?.takeIf { it.isNotBlank() }?.let { "  ·  $it" }.orEmpty())
             }

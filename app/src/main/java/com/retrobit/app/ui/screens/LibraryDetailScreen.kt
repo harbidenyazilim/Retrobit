@@ -457,7 +457,7 @@ private fun DetailBody(
                             modifier = Modifier.weight(1f)
                         )
                         val stats = if (total != null) {
-                            val pct = ((bytes * 100L) / total).coerceIn(0L, 100L)
+                            val pct = ((progress?.fraction ?: 0f) * 100).toInt()
                             "${formatBytes(bytes)} / ${formatBytes(total)} ($pct%)"
                         } else if (bytes > 0L) {
                             formatBytes(bytes)
@@ -473,7 +473,7 @@ private fun DetailBody(
                     }
                     if (total != null) {
                         LinearProgressIndicator(
-                            progress = { (bytes.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) },
+                            progress = { progress?.fraction ?: 0f },
                             color = style.accent,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -487,6 +487,12 @@ private fun DetailBody(
             }
         }
         Spacer(Modifier.height(16.dp))
+        var tags by remember(game) { mutableStateOf(emptyList<String>()) }
+        LaunchedEffect(game) { tags = vm.catalogTagsFor(game) }
+        if (tags.isNotEmpty()) {
+            CatalogTags(tags, style.accent)
+            Spacer(Modifier.height(8.dp))
+        }
         GameMetadataCells(metadata, style.accent)
         val region = remember(game) { game.regionBadge(vm.catalogRegionFor(game)) }
         val languages = remember(game) { game.romLanguages() }

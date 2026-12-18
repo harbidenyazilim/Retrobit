@@ -34,6 +34,69 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExternalDownloadImporterTest {
+    @Test fun tagAndConsoleFiltersArePreservedAcrossPages() = runBlocking {
+        val params = mutableListOf<HttpUrl>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            params += request.url
+            val offset = request.url.queryParameter("offset")
+            val json = """{"schema":"retrobit-open-catalog/v1","name":"Test","total":2,
+                "limit":1,"offset":$offset,"items":[{"id":"$offset","console":"nes","title":"Demo",
+                "filename":"demo.nes","url":"https://unit.invalid/game","tags":["homebrew"]}]}"""
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("test")
+                .code(200).body(json.toResponseBody()).build()
+        }.build()
+        val http = ExternalImportHttp(client)
+        val source = CustomCatalogSource("https://unit.invalid/feed?tag=hack")
+        var offset: Int? = 0
+        while (offset != null) {
+            val page = http.fetchCatalog(source, ExternalImportValidator(false),
+                console = "nes", tag = "homebrew", limit = 1, offset = offset)
+            assertEquals(listOf("homebrew"), page.items.single().tags)
+            offset = page.nextOffset
+        }
+        assertEquals(listOf("0", "1"), params.map { it.queryParameter("offset") })
+        params.forEach {
+            assertEquals(listOf("homebrew"), it.queryParameterValues("tag"))
+            assertEquals("nes", it.queryParameter("console"))
+        }
+    }
+
+    @Test fun catalogTagsSurviveShelfSerialization() {
+        val tags = listOf("hack", "pirate", "bootleg", "unlicensed", "homebrew", "translation")
+        val item = OpenCatalogItem("id", "nes", title = "Game", filename = "game.nes",
+            url = "https://unit.invalid/game", tags = tags)
+        val encoded = CloudRoms.encode(CloudRomPayload(item.toPackItem()))
+        assertEquals(tags, CloudRoms.decode(encoded)?.item?.tags)
+        val old = CloudRoms.encode(CloudRomPayload(item.copy(tags = null).toPackItem()))
+        assertNull(CloudRoms.decode(old)?.item?.tags)
+    }
+
+    @Test fun chunkedGameKeepsEstimateUntilActualBytesAreKnown() {
+        val part = RbPackPart("game.zip", "https://unit.invalid/game", 400L)
+        val sizes = CloudTransferSize(listOf(part), 400L)
+        sizes.startPart(part)
+        assertEquals(400L, sizes.total(0L, null, part))
+        assertEquals(450L, sizes.total(0L, 450L, part))
+        val progress = CloudLoadProgress(CloudLoadStage.GAME, part.filename, 450L, 400L, estimated = true)
+        assertTrue(progress.fraction!! < 1f)
+        assertEquals(1f, progress.copy(totalBytes = 450L, estimated = false).fraction!!, 0f)
+    }
+
+    @Test fun multiFileDiscIncludesPreviousAndRemainingParts() {
+        val cue = RbPackPart("game.cue", "https://unit.invalid/cue")
+        val bin = RbPackPart("game.bin", "https://unit.invalid/bin", 1000L)
+        val sizes = CloudTransferSize(listOf(cue, bin), 1100L)
+        assertEquals(1100L, sizes.initial)
+        sizes.startPart(cue)
+        assertEquals(1100L, sizes.total(0, null, cue))
+        assertEquals(1125L, sizes.total(0, 125L, cue))
+        sizes.startPart(bin)
+        assertEquals(1125L, sizes.total(125L, null, bin))
+        assertEquals(1150L, sizes.total(125L, 1025L, bin))
+    }
+
+
     @Test
     fun decodesCatalogTitleEntitiesIncludingNestedAmpersands() {
         assertEquals("& ' ' ' \" < >", decodeHtmlEntities("&amp; &apos; &#39; &#x27; &quot; &lt; &gt;"))
@@ -137,7 +200,7 @@ class ExternalDownloadImporterTest {
                         "schema":"retrobit-open-catalog/v1","name":"Archive","total":3,"offset":2,"limit":400,
                         "items":[{"id":"ps1","console":"ps1","title":"Disc &amp;amp; Extras","filename":"Sample.chd",
                                   "url":"https://unit.invalid/disc","verified":true,
-                                  "genre":"Role-Playing","year":1998,"region":"Japan",
+                                  "genre":"Role-Playing","year":1998,"region":"Japan","tags":["hack","translation"],
                                   "boxart":"https://unit.invalid/cover.png"}]
                     }"""
                 }
@@ -172,6 +235,7 @@ class ExternalDownloadImporterTest {
         assertNull(olderItem.year)
         assertNull(olderItem.region)
         val disc = batches[1].single()
+        assertEquals(listOf("hack", "translation"), CloudRoms.decode(disc.pendingEntry)?.item?.tags)
         assertEquals("Disc & Extras", disc.title)
         assertEquals("cloud://ps1/sample.chd:1339712488", disc.filePath)
         assertEquals("cloud_16f077b612c3c892", disc.id)
@@ -462,6 +526,500 @@ class ExternalDownloadImporterTest {
             }
             assertFalse(target.exists())
             assertEquals(emptyList<java.io.File>(), root.listFiles()?.toList())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private val archiveUrl = "https://archive.org/download/demo/sample.nes"
+    private val proxyUrl = "https://catalog.test/api/rom?url=https%3A%2F%2Farchive.org%2Fdownload%2Fdemo.zip%2Fsample.nes"
+
+    private fun reply(request: Request, status: Int = 200) =
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("test")
+
+    @Test fun smallArchiveAndFullProxyResponsesUseOnlyOneGet() = runBlocking {
+        val root = Files.createTempDirectory("archive-single").toFile()
+        try {
+            for ((url, size) in listOf(archiveUrl to 37, proxyUrl to 23, proxyUrl to 4 * 1024 * 1024)) {
+                val data = ByteArray(size) { it.toByte() }
+                val requests = mutableListOf<Request>()
+                val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                    val request = chain.request()
+                    requests.add(request)
+                    reply(request).body(data.toResponseBody()).build()
+                }.build())
+                val target = root.resolve("sample.nes")
+                http.downloadToFile(RbPackPart(target.name, url, size.toLong()), target,
+                    ExternalImportValidator.MAX_ROM_BYTES, ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+                val only = requests.single()
+                assertEquals(url, only.url.toString())
+                assertEquals(if (size > 1024) "bytes=0-838859" else null, only.header("Range"))
+                assertArrayEquals(data, target.readBytes())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun archiveMirrorIsReusedAndChangedVersionRestartsSafely() = runBlocking {
+        val root = Files.createTempDirectory("archive-mirror").toFile()
+        val data = ByteArray(3 * 1024 * 1024) { (it + (it ushr 16)).toByte() }
+        try {
+            for (changed in listOf(false, true)) {
+                val requests = ConcurrentLinkedQueue<Request>()
+                val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                    val request = chain.request()
+                    requests.add(request)
+                    val range = request.header("Range")
+                    when {
+                        request.url.host == "catalog.test" -> reply(request, 302)
+                            .header("Location", "https://mirror.catalog.test/data?key=abc")
+                            .body("".toResponseBody()).build()
+                        range == null -> reply(request).body(data.toResponseBody()).build()
+                        else -> {
+                            assertEquals("abc", request.url.queryParameter("key"))
+                            val (first, last) = range.substringAfter('=').split('-').map(String::toInt)
+                            val stale = changed && last != 0
+                            reply(request, 206).header("ETag", if (stale) "\"v2\"" else "\"v1\"")
+                                .header("Content-Range", "bytes $first-$last/${data.size}")
+                                .body((if (stale) ByteArray(last - first + 1)
+                                    else data.copyOfRange(first, last + 1)).toResponseBody()).build()
+                        }
+                    }
+                }.build())
+                val target = root.resolve("sample.nes")
+                http.downloadToFile(RbPackPart(target.name, proxyUrl, if (changed) 8L else data.size.toLong()), target, data.size.toLong(),
+                    ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+                assertEquals(1, requests.count { it.url.host == "catalog.test" && it.header("Range") != null })
+                assertEquals(if (changed) 2 else 0, requests.count { it.url.host == "catalog.test" && it.header("Range") == null })
+                assertArrayEquals(data, target.readBytes())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun archivePackBoundsConcurrencyAndKeepsOrderAcrossFailures() = runBlocking {
+        val root = Files.createTempDirectory("archive-pack").toFile()
+        try {
+            for (constrained in listOf(false, true)) {
+                val limit = if (constrained) 4 else 6
+                val together = CountDownLatch(limit)
+                val requests = ConcurrentLinkedQueue<Int>()
+                val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                    val request = chain.request()
+                    assertNull(request.header("Range"))
+                    val index = request.url.pathSegments.last().toInt()
+                    requests.add(index)
+                    together.countDown()
+                    assertTrue(together.await(5, TimeUnit.SECONDS))
+                    reply(request, if (index == 2) 404 else 200).body(byteArrayOf(index.toByte()).toResponseBody()).build()
+                }.build(), constrained)
+                val items = List(12) { RbPackItem("rom", "nes", filename = "$it.nes", size = 1, url = "$archiveUrl/$it") }
+                val order = mutableListOf<Int>()
+                http.withPackDownloads(items, ExternalImportValidator(), { java.io.File.createTempFile("rom-", ".part", root) }) {
+                        index, staged ->
+                    val result = checkNotNull(staged).await()
+                    if (index == 0) assertEquals(limit, requests.size)
+                    if (index == 2) assertTrue(result.exceptionOrNull() is ExternalImportHttpException)
+                    else assertArrayEquals(byteArrayOf(index.toByte()), checkNotNull(result.getOrThrow()).readBytes())
+                    order.add(index)
+                }
+                assertEquals(items.indices.toList(), order)
+                assertEquals(order, requests.sorted())
+                assertTrue(root.listFiles()!!.isEmpty())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun archivePackCancellationJoinsWritersAndCleansStaging() {
+        val root = Files.createTempDirectory("archive-cancel").toFile()
+        try {
+            val started = CountDownLatch(2)
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                started.countDown()
+                failWhenCanceled(chain.call())
+            }.build())
+            val items = List(2) { RbPackItem("rom", "nes", filename = "$it.nes", size = 1, url = archiveUrl) }
+            assertThrows(java.util.concurrent.CancellationException::class.java) {
+                runBlocking {
+                    http.withPackDownloads(items, ExternalImportValidator(),
+                        { java.io.File.createTempFile("rom-", ".part", root) }) { _, _ ->
+                        assertTrue(started.await(5, TimeUnit.SECONDS))
+                        throw java.util.concurrent.CancellationException("cancel pack")
+                    }
+                }
+            }
+            assertTrue(root.listFiles()!!.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun archiveFullResponseOverCapDoesNotReplaceExistingFile() {
+        val root = Files.createTempDirectory("archive-limit").toFile()
+        try {
+            val target = root.resolve("sample.nes").apply { writeText("existing") }
+            val data = ByteArray(3 * 1024 * 1024 + 1)
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                reply(chain.request()).body(data.toResponseBody()).build()
+            }.build())
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    http.downloadToFile(RbPackPart(target.name, proxyUrl), target, data.size - 1L,
+                        ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+                }
+            }
+            assertEquals("existing", target.readText())
+            assertEquals(listOf(target), root.listFiles()!!.toList())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun archivePackDoesNotQueuePastLargeOrNonArchiveItems() = runBlocking {
+        val root = Files.createTempDirectory("archive-mixed").toFile()
+        try {
+            val requests = ConcurrentLinkedQueue<String>()
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                requests.add(request.url.toString())
+                reply(request).body("a".toResponseBody()).build()
+            }.build())
+            val rom = RbPackItem("rom", "nes", filename = "sample.nes", size = 1L, url = archiveUrl)
+            val items = listOf(rom, rom.copy(size = 3L * 1024 * 1024),
+                rom.copy(url = "https://notarchive.org/sample.nes"), rom.copy(type = "bios"),
+                rom.copy(parts = listOf(RbPackPart("other.nes", archiveUrl))), rom.copy(url = proxyUrl))
+            http.withPackDownloads(items, ExternalImportValidator(),
+                { java.io.File.createTempFile("rom-", ".part", root) }) { index, staged ->
+                if (index == 0 || index == items.lastIndex) {
+                    assertEquals("a", checkNotNull(staged!!.await().getOrThrow()).readText())
+                } else {
+                    assertNull(staged)
+                    assertEquals(listOf(archiveUrl), requests.toList())
+                }
+            }
+            assertEquals(listOf(archiveUrl, proxyUrl), requests.toList())
+            assertTrue(root.listFiles()!!.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun ignoredArchiveProbeResumesWithoutRepeatingTheProbe() = runBlocking {
+        val root = Files.createTempDirectory("archive-resume").toFile()
+        try {
+            val ranges = mutableListOf<String?>()
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                ranges.add(request.header("Range"))
+                if (ranges.size == 1) {
+                    reply(request).header("ETag", "\"v1\"").body(stalledBody()).build()
+                } else {
+                    assertEquals("\"v1\"", request.header("If-Range"))
+                    reply(request, 206).header("ETag", "\"v1\"").header("Content-Range", "bytes 3-5/6")
+                        .body("def".toResponseBody()).build()
+                }
+            }.build())
+            val target = root.resolve("sample.nes")
+            http.downloadToFile(RbPackPart(target.name, proxyUrl), target, ExternalImportValidator.MAX_ROM_BYTES,
+                ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+            assertEquals(listOf("bytes=0-0", "bytes=3-"), ranges)
+            assertEquals("abcdef", target.readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+
+    @Test fun archiveFirstSliceIsUsedExactlyOnceAndResumesFromItsWrittenOffset() = runBlocking {
+        val root = Files.createTempDirectory("archive-prefix").toFile()
+        val data = ByteArray(3 * 1024 * 1024) { (it + (it ushr 18)).toByte() }
+        val chunk = data.size / 4
+        val requests = ConcurrentLinkedQueue<String>()
+        try {
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val range = checkNotNull(request.header("Range"))
+                requests.add(range)
+                val (start, end) = range.substringAfter('=').split('-').map(String::toInt)
+                val body = if (start == 0) stalledBody(data.copyOf(10001), chunk.toLong())
+                    else data.copyOfRange(start, end + 1).toResponseBody()
+                reply(request, 206).header("Content-Range", "bytes $start-$end/${data.size}")
+                    .header("ETag", "\"v1\"").body(body).build()
+            }.build())
+            val target = root.resolve("test.bin")
+            val size = data.size.toLong()
+            http.downloadToFile(RbPackPart(target.name, proxyUrl, size), target, size,
+                ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+            assertEquals("bytes=0-${chunk - 1}", requests.first())
+            assertEquals(5, requests.size)
+            assertTrue(requests.contains("bytes=10001-${chunk - 1}"))
+            assertArrayEquals(data, target.readBytes())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private val bundleProxy = "https://retrobit-rom.pages.dev/api/rom?url="
+    private val parent = "https://archive.org/download/retrobit-test/retrobit-test-part01.zip"
+
+    @Test fun onlyPlainRetrobitBundlesAreEligible() {
+        fun parse(target: String) = ArchiveBundle.from(bundleProxy + java.net.URLEncoder.encode(target, "UTF-8"))
+        assertNull(parse("$parent/a.bin?token=x"))
+        assertNull(parse("$parent/a%2Fb.bin"))
+        assertNull(parse("https://archive.org/download/demo/demo.zip/a.bin"))
+        assertNull(parse("https://other.test/download/retrobit-demo/demo.zip/a.bin"))
+        assertNull(ArchiveBundle.from(proxyUrl))
+        assertNull(ArchiveBundle.from("$bundleProxy$parent/a.bin&token=abc"))
+        val bundle = checkNotNull(parse("$parent/folder/a.bin"))
+        for (size in listOf(0, 21, 22, 32, 4096, 65536)) {
+            assertNull(bundle.locate(ByteArray(size), 100000, 9000))
+        }
+    }
+
+    @Test fun storedBundleUsesOnlyMemberRangesAndVerifiesHeaderAndCrc() = runBlocking {
+        val root = Files.createTempDirectory("stored-bundle").toFile()
+        val name = "folder/Örnek + sample.bin"
+        val url = bundleProxy + java.net.URLEncoder.encode("$parent/folder/%C3%96rnek%20%2B%20sample.bin", "UTF-8")
+        val data = ByteArray(8 * 1024 * 1024) { (it * 19 + (it ushr 17)).toByte() }
+        val zip = ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(zip).use { out ->
+            for ((path, bytes) in listOf("skip.bin" to ByteArray(123), name to data, "after.bin" to ByteArray(37))) {
+                out.putNextEntry(java.util.zip.ZipEntry(path).apply {
+                    method = java.util.zip.ZipEntry.STORED
+                    size = bytes.size.toLong()
+                    compressedSize = size
+                    crc = java.util.zip.CRC32().apply { update(bytes) }.value
+                })
+                out.write(bytes)
+                out.closeEntry()
+            }
+        }
+        val container = zip.toByteArray()
+        val header = 30 + "skip.bin".length + 123
+        val payload = header + 30 + name.toByteArray().size
+        try {
+            for (fault in listOf("none", "crc", "name", "tag", "ignored")) {
+                val requested = ConcurrentLinkedQueue<IntRange>()
+                val fallback = ConcurrentLinkedQueue<Request>()
+                val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                    val q = chain.request()
+                    assertEquals("retrobit-rom.pages.dev", q.url.host)
+                    assertTrue(!q.header("X-Retrobit-Sig").isNullOrBlank())
+                    val range = q.header("Range")
+                    if (q.url.toString() == url) {
+                        fallback.add(q)
+                        assertNull(range)
+                        reply(q).body(data.toResponseBody()).build()
+                    } else {
+                        assertEquals(parent, q.url.queryParameter("url"))
+                        val suffix = range == "bytes=-32768"
+                        val span = if (suffix) (container.size - 32768)..container.lastIndex else {
+                            assertEquals("\"v1\"", q.header("If-Range"))
+                            val (a, b) = checkNotNull(range).substringAfter('=').split('-').map(String::toInt)
+                            assertTrue(a >= header && b < payload + data.size)
+                            (a..b).also { requested.add(it) }
+                        }
+                        val slice = container.copyOfRange(span.first, span.last + 1)
+                        if (span.first == header && fault == "crc") slice[128] = (slice[128].toInt() xor 1).toByte()
+                        if (span.first == header && fault == "name") slice[30] = 0
+                        val version = if (fault == "tag" && !suffix) "\"v2\"" else "\"v1\""
+                        reply(q, if (fault == "ignored" && suffix) 200 else 206)
+                            .header("Content-Range", "bytes ${span.first}-${span.last}/${container.size}")
+                            .header("ETag", version).body(slice.toResponseBody()).build()
+                    }
+                }.build())
+                val target = root.resolve("sample.bin")
+                val total = data.size.toLong()
+                http.downloadToFile(RbPackPart(target.name, url, total), target, total,
+                    ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+                if (fault == "none") {
+                    assertEquals(6, requested.size)
+                    assertEquals(payload - header + data.size, requested.sumOf { it.last - it.first + 1 })
+                    assertTrue(fallback.isEmpty())
+                } else assertEquals(1, fallback.size)
+                assertArrayEquals(data, target.readBytes())
+                assertEquals(listOf(target), root.listFiles()!!.toList())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun largeDirectArchiveKeepsPerRangeRedirectsAndChecksEverySpan() = runBlocking {
+        val root = Files.createTempDirectory("archive-direct").toFile()
+        val data = ByteArray(5 * 1024 * 1024) { (it + (it ushr 15)).toByte() }
+        val requests = ConcurrentLinkedQueue<Request>()
+        try {
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                val q = chain.request()
+                requests.add(q)
+                val (start, end) = checkNotNull(q.header("Range")).substringAfter('=').split('-').map(String::toInt)
+                if (q.url.host == "archive.org") {
+                    reply(q, 302).header("Location", "https://mirror.archive.org/game.bin")
+                        .body("".toResponseBody()).build()
+                } else reply(q, 206).header("ETag", "\"mirror-$end\"")
+                    .header("Content-Range", "bytes $start-$end/${data.size}")
+                    .body(data.copyOfRange(start, end + 1).toResponseBody()).build()
+            }.build())
+            val target = root.resolve("test.bin")
+            val size = data.size.toLong()
+            http.downloadToFile(RbPackPart(target.name, archiveUrl, size), target, size,
+                ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+            assertEquals("bytes=0-0", requests.first().header("Range"))
+            assertEquals(7, requests.count { it.url.host == "archive.org" })
+            assertEquals(7, requests.count { it.url.host == "mirror.archive.org" })
+            assertArrayEquals(data, target.readBytes())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun discSplitsNeverReassignClaimedBytesOrOverrunTheNewBoundary() {
+        val mib = 1024 * 1024
+        val start = 3L * 1024 * mib
+        val span = DownloadSpan(0, start, start + 11L * mib)
+        assertEquals(mib, span.claim(start, mib))
+        val tail = checkNotNull(span.split(1))
+        assertEquals(start + 6L * mib, tail.first)
+        assertEquals(tail.first, span.limit)
+        assertEquals(5 * mib, span.claim(start + mib, 6 * mib))
+        assertNull(span.split(2))
+        assertEquals(0L, span.remaining)
+        assertEquals(5L * mib, tail.remaining)
+        assertEquals(start + 11L * mib, tail.limit)
+    }
+
+    @Test fun discWorkersShareTheSlowRangeWithoutRepeatingTheFirstRequest() = runBlocking {
+        val root = Files.createTempDirectory("archive-disc").toFile()
+        val total = 32 * 1024 * 1024 + 17
+        val data = ByteArray(total) { (it * 31 + (it ushr 16) + (it ushr 21)).toByte() }
+        try {
+            for (limited in listOf(true, false)) {
+                val workers = if (limited) 4 else 8
+                val name = if (limited) "disc.chd" else "disc.iso"
+                val target = root.resolve(name)
+                val slow = total * (workers - 1) / workers
+                val original = "bytes=$slow-${total - 1}"
+                val shared = CountDownLatch(1)
+                val calls = ConcurrentLinkedQueue<String>()
+                val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                    val request = chain.request()
+                    val range = checkNotNull(request.header("Range"))
+                    calls.add(range)
+                    val (lo, hi) = range.substringAfter('=').split('-').map(String::toInt)
+                    if (lo > slow) shared.countDown()
+                    if (range == original) assertTrue(shared.await(4, TimeUnit.SECONDS))
+                    val bytes = data.copyOfRange(lo, hi + 1)
+                    reply(request, 206).header("Content-Range", "bytes $lo-$hi/$total")
+                        .header("ETag", "\"disc-v1\"").body(bytes.toResponseBody()).build()
+                }.build(), limited)
+                val progress = mutableListOf<Long>()
+                val reserved = mutableListOf<Long>()
+                val written = http.downloadToFile(RbPackPart(name, "$archiveUrl/$name", total.toLong()),
+                    target, total.toLong(), ExternalImportValidator(), ByteArray(8192),
+                    reserve = { reserved.add(it) }) { bytes, _ -> progress.add(bytes) }
+                assertEquals(total.toLong(), written)
+                assertEquals(listOf(written), reserved)
+                assertEquals("bytes=0-${total / workers - 1}", calls.first())
+                assertEquals(1, calls.count { it.startsWith("bytes=0-") })
+                assertEquals(0L, shared.count)
+                assertTrue(calls.size in (workers + 1)..(workers * 3))
+                assertTrue(progress.zipWithNext().all { (a, b) -> a <= b })
+                assertEquals(written, progress.last())
+                assertArrayEquals(data, target.readBytes())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun weakValidatorDisablesSpeculativeDiscSplits() = runBlocking {
+        val root = Files.createTempDirectory("archive-weak-tag").toFile()
+        try {
+            val total = 32 * 1024 * 1024
+            val calls = ConcurrentLinkedQueue<String>()
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                val q = chain.request()
+                val range = checkNotNull(q.header("Range"))
+                calls.add(range)
+                val (lo, hi) = range.substringAfter('=').split('-').map(String::toInt)
+                reply(q, 206).header("Content-Range", "bytes $lo-$hi/$total")
+                    .header("ETag", "W/\"not-strong\"")
+                    .body(ByteArray(hi - lo + 1).toResponseBody()).build()
+            }.build(), constrained = true)
+            val target = root.resolve("demo.cso")
+            val written = http.downloadToFile(RbPackPart(target.name, archiveUrl, total.toLong()), target,
+                total.toLong(), ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+            assertEquals(total.toLong(), written)
+            assertEquals(4, calls.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun differentDiscMirrorVersionRetriesOnlyThatSliceOnTheVerifiedMirror() = runBlocking {
+        val root = Files.createTempDirectory("archive-disc-repair").toFile()
+        try {
+            val total = 32 * 1024 * 1024
+            val chunk = total / 8
+            val data = ByteArray(total) { (it + (it ushr 17)).toByte() }
+            val wrong = "bytes=$chunk-${2 * chunk - 1}"
+            val retried = ConcurrentLinkedQueue<String>()
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                val q = chain.request()
+                val range = checkNotNull(q.header("Range"))
+                val (lo, hi) = range.substringAfter('=').split('-').map(String::toInt)
+                if (q.url.host == "archive.org") {
+                    val host = if (range == wrong) "stale" else "good"
+                    reply(q, 302).header("Location", "https://$host.archive.org/disc.chd")
+                        .body("".toResponseBody()).build()
+                } else {
+                    // Another worker may have claimed the suffix during the retry delay.
+                    if (lo == chunk) {
+                        assertTrue(hi < 2 * chunk)
+                        retried.add(q.url.host)
+                    }
+                    val stale = q.url.host == "stale.archive.org"
+                    reply(q, 206).header("ETag", if (stale) "\"other\"" else "\"good\"")
+                        .header("Content-Range", "bytes $lo-$hi/$total")
+                        .body((if (stale) ByteArray(hi - lo + 1) else data.copyOfRange(lo, hi + 1)).toResponseBody())
+                        .build()
+                }
+            }.build())
+            val target = root.resolve("disc.chd")
+            http.downloadToFile(RbPackPart(target.name, archiveUrl, total.toLong()), target,
+                total.toLong(), ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+            assertEquals(listOf("stale.archive.org", "good.archive.org"), retried.toList())
+            assertArrayEquals(data, target.readBytes())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun slowDiscStartRenegotiatesBeforeUsingASingleStream() = runBlocking {
+        val root = Files.createTempDirectory("archive-disc-timeout").toFile()
+        try {
+            val total = 32 * 1024 * 1024
+            val calls = ConcurrentLinkedQueue<String>()
+            val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+                val q = chain.request()
+                val range = checkNotNull(q.header("Range"))
+                calls.add(range)
+                if (calls.size == 1) throw SocketTimeoutException("slow first mirror")
+                val (lo, hi) = range.substringAfter('=').split('-').map(String::toInt)
+                reply(q, 206).header("Content-Range", "bytes $lo-$hi/$total")
+                    .body(ByteArray(hi - lo + 1).toResponseBody()).build()
+            }.build(), constrained = true)
+            val target = root.resolve("sample.chd")
+            val written = http.downloadToFile(RbPackPart(target.name, archiveUrl, total.toLong()), target,
+                total.toLong(), ExternalImportValidator(), ByteArray(8192)) { _, _ -> }
+            assertEquals(total.toLong(), written)
+            assertEquals(6, calls.size)
+            assertEquals("bytes=0-0", calls.elementAt(1))
         } finally {
             root.deleteRecursively()
         }

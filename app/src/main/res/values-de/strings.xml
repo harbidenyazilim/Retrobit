@@ -719,7 +719,7 @@
     <string name="help_bios_title">Status der BIOS-Dateien</string>
     <string name="help_bios_desc">Eigene BIOS-Dateien im privaten Systemverzeichnis von Retrobit:</string>
     <string name="help_controls_shortcuts_title">Tastenkürzel im Spiel</string>
-    <string name="help_controls_shortcuts_body">• Pause / Menü: Start + Select, L1 + R1 + Start oder L3 + R3\n• Schnellvorlauf: R2 halten (oder in der Steuerung belegen)\n• Bis zu 4 Spieler: Mische USB-/Bluetooth-Gamepads, Wi-Fi-PhonePads und eine echte Tastatur ganz nach Bedarf.</string>
+    <string name="help_controls_shortcuts_body">• Pause / Menü: Start + Select, L1 + R1 + Start oder L3 + R3\n• L1 + R1 gedrückt halten · Schnellvorlauf\n• Bis zu 4 Spieler: Mische USB-/Bluetooth-Gamepads, Wi-Fi-PhonePads und eine echte Tastatur ganz nach Bedarf.</string>
     <string name="help_controls_gamepad_title">Automatische Gamepad-Erkennung &amp; Feinabstimmung</string>
     <string name="help_controls_gamepad_body">Controller von Xbox, PlayStation, Nintendo, 8BitDo, Logitech sowie generische Android-Controller werden automatisch erkannt. Passe unter Einstellungen → Gamepad radiale Totzone, Stick-Reaktionskurve, Vibration, Turbo-Autofire, Vorgaben pro Konsole und den visuellen Live-Controller-Tester an.</string>
     <string name="help_controls_keyboard_title">Belegung der echten Tastatur</string>
@@ -850,7 +850,7 @@
     <string name="external_import_cloud_play">Zum Regal hinzufügen &amp; spielen</string>
     <string name="external_import_save_device">Auf Gerät speichern</string>
     <string name="catalog_sources">Online-Katalogquellen (JSON)</string>
-    <string name="catalog_source">Online-Katalogquelle (JSON)</string>
+    <string name="catalog_source">Online-Katalog</string>
     <string name="catalog_add">Quelle hinzufügen</string>
     <string name="catalog_remove">Entfernen</string>
     <string name="catalog_close">Schließen</string>
@@ -879,11 +879,11 @@
     <string name="catalog_progress">Import läuft %1$d/%2$d · %3$s</string>
     <string name="catalog_privacy_note">Adressen von Online-Katalogen werden nur auf diesem Gerät gespeichert, wenn du sie hinzufügst. Das Öffnen eines Katalogs sendet Suchen und Filter an diese Quelle.</string>
     <string name="catalog_sync_title">Bibliotheks-Abgleich</string>
-    <string name="catalog_sync_none">Nur als Katalog hinzufügen</string>
-    <string name="catalog_sync_verified">Alle überprüften Spiele zum Regal hinzufügen (0 MB)</string>
-    <string name="catalog_sync_all">Gesamtes Archiv zum Regal hinzufügen (0 MB)</string>
+    <string name="catalog_sync_none">Spiele selbst auswählen</string>
+    <string name="catalog_sync_verified">Nur geprüfte Spiele</string>
+    <string name="catalog_sync_all">Gesamtes Archiv</string>
     <string name="catalog_sync_progress">Wird zum Regal hinzugefügt: %1$d / %2$d</string>
-    <string name="catalog_sync_button">Ins Regal abgleichen</string>
+    <string name="catalog_sync_button">Zur Bibliothek hinzufügen</string>
     <string name="catalog_sync_done">%1$d Spiele zum Regal hinzugefügt (0 MB).</string>
     <string name="catalog_sync_already_added">Alle Spiele sind bereits in deinem Regal.</string>
     <string name="catalog_sync_failed">Der Katalog-Abgleich konnte nicht abgeschlossen werden.</string>
@@ -998,4 +998,15 @@
     <string name="arcade_manage_pass">Cloud-Pass verwalten</string>
     <string name="arcade_supporter_perk_style">Eigene Wortmarken, Animationen und atmosphärische Effekte</string>
     <string name="arcade_supporter_perk_library">Eigene Cover, Covergrößen und TV-Demomodus</string>
+    <string name="catalog_browse">Spiele auswählen</string>
+    <string name="catalog_sync_starting">Katalog wird gelesen…</string>
+    <string name="rom_tag_hack">Hack</string>
+    <string name="rom_tag_pirate">Raubkopie</string>
+    <string name="rom_tag_bootleg">Bootleg</string>
+    <string name="rom_tag_unlicensed">Nicht lizenziert</string>
+    <string name="rom_tag_homebrew">Homebrew</string>
+    <string name="rom_tag_translation">Übersetzung</string>
+    <string name="player_speed_hold">L1 + R1 gedrückt halten</string>
+    <string name="import_zip_batch">Archiv %1$d / %2$d</string>
+    <string name="cloud_connecting">Verbindung wird hergestellt…</string>
 </resources>

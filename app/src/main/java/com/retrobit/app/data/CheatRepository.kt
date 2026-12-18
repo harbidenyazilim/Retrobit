@@ -3,25 +3,33 @@ package com.retrobit.app.data
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.zip.ZipInputStream
 
 /**
  * Cheats come from libretro-database (CC BY-SA 4.0), the community collection RetroArch ships.
- * The repository is keyed by No-Intro file names, so a system's file list is fetched once,
- * cached on disk and matched locally against the user's ROM name; only the chosen `.cht` is
- * downloaded. Packs and their on/off switches stay on the device.
+ * Match against bundled or cached filenames first. Only a matching cheat pack
+ * needs downloading. Packs and their on/off switches stay on the device.
  */
-class CheatRepository internal constructor(filesDir: File) {
-    constructor(context: Context) : this(context.filesDir)
+class CheatRepository internal constructor(
+    filesDir: File,
+    private val bundledPaths: (() -> InputStream)? = null,
+    private val fetchText: ((String) -> String)? = null
+) {
+    constructor(context: Context) : this(context.filesDir, { context.assets.open("cheat_paths.zip") })
 
     @Serializable
     data class CheatEntry(
@@ -64,6 +72,8 @@ class CheatRepository internal constructor(filesDir: File) {
     private val indexDir = File(filesDir, "cheat_index")
     private val applyingMarker = File(packsDir, "applying.marker")
     private val sessionMarker = File(packsDir, "session.marker")
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val systemShas = java.util.Collections.synchronizedMap(mutableMapOf<String, String>())
     @Volatile
     private var jsDelivrAllChtCache: List<String>? = null
@@ -150,58 +160,36 @@ class CheatRepository internal constructor(filesDir: File) {
             if (systems.isEmpty()) return@withContext Result.NotFound
             val romName = fileName.substringBeforeLast('.').ifBlank { title }
             val queryNames = listOf(title, romName).distinct()
-            var anyIndexSucceeded = false
+            var indexFailed = false
+            var downloadFailed = false
 
-            // Pass 1: Search indexed cheat databases across primary and fallback systems.
+            // Preserve primary-system priority when a game has multiple editions.
             for (system in systems) {
                 ensureActive()
                 val index = try {
-                    indexFor(system).also { anyIndexSucceeded = true }
+                    indexFor(system)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
+                    indexFailed = true
                     Log.w(TAG, "cheat index failed for $system", error)
                     emptyList()
                 }
                 if (index.isEmpty()) continue
                 val hit = pick(index, queryNames) ?: continue
-                val downloaded = downloadCht(system, hit) ?: continue
+                val downloaded = downloadCht(system, hit)
+                if (downloaded == null) {
+                    downloadFailed = true
+                    continue
+                }
                 val entries = parse(downloaded.second)
                 if (entries.isNotEmpty()) {
                     return@withContext Result.Found(CheatPack(downloaded.first, hit, entries))
                 }
             }
 
-            // Pass 2: Direct CDN/raw probing fallback (works even if GitHub & jsDelivr index APIs are rate-limited).
-            val directBases = buildSet {
-                val clean = cleanBaseName(title)
-                val cleanRom = cleanBaseName(romName)
-                if (clean.length >= 2) {
-                    add("$clean (USA).cht")
-                    add("$clean (Europe).cht")
-                    add("$clean (World).cht")
-                    add("$clean (USA, Europe).cht")
-                    add("$clean (USA) (GameShark).cht")
-                    add("$clean (USA) (Action Replay).cht")
-                    add("$clean (USA) (Game Genie).cht")
-                    add("$clean.cht")
-                }
-                if (cleanRom.length >= 2 && cleanRom != clean) {
-                    add("$cleanRom.cht")
-                }
-            }
-            for (system in systems.take(2)) {
-                for (candidate in directBases) {
-                    ensureActive()
-                    val downloaded = downloadCht(system, candidate) ?: continue
-                    val entries = parse(downloaded.second)
-                    if (entries.isNotEmpty()) {
-                        return@withContext Result.Found(CheatPack(downloaded.first, candidate, entries))
-                    }
-                }
-            }
-
-            if (!anyIndexSucceeded) Result.Failed(true) else Result.NotFound
+            // A complete local index can answer a miss without probing dozens of guessed URLs.
+            if (indexFailed || downloadFailed) Result.Failed(true) else Result.NotFound
         }
 
     /** Merges freshly fetched codes with the switches the player already set. */
@@ -214,7 +202,7 @@ class CheatRepository internal constructor(filesDir: File) {
         )
     }
 
-    private fun downloadCht(system: String, path: String): Pair<String, String>? {
+    private suspend fun downloadCht(system: String, path: String): Pair<String, String>? {
         val encoded = "${encodePath(system)}/${encodePath(path)}"
         val mirrors = listOf(
             "https://cdn.jsdelivr.net/gh/libretro/libretro-database@master/cht/$encoded",
@@ -222,6 +210,7 @@ class CheatRepository internal constructor(filesDir: File) {
             "https://fastly.jsdelivr.net/gh/libretro/libretro-database@master/cht/$encoded"
         )
         for (url in mirrors) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val text = runCatching { readText(url) }.getOrNull()
             if (!text.isNullOrBlank()) return url to text
         }
@@ -231,24 +220,56 @@ class CheatRepository internal constructor(filesDir: File) {
     private suspend fun indexFor(system: String): List<String> {
         val cacheFile = File(indexDir, "index_${system.replace(' ', '_')}.json")
         val now = System.currentTimeMillis()
-        runCatching {
-            if (cacheFile.isFile) {
-                val stored = json.decodeFromString<StoredIndex>(cacheFile.readText())
-                if (now - stored.fetchedAt in 0 until INDEX_TTL_MS && stored.files.isNotEmpty()) {
-                    return stored.files
+        val stored = if (cacheFile.isFile) runCatching {
+            json.decodeFromString<StoredIndex>(cacheFile.readText())
+        }.getOrNull() else null
+        if (stored != null && now - stored.fetchedAt in 0 until INDEX_TTL_MS) return stored.files
+
+        // Seed the per-system cache from the APK. An expired cache stays useful while
+        // the online index refreshes, even on a slow or disconnected handheld.
+        if (stored != null) {
+            if (refreshing.add(system)) refreshScope.launch {
+                try {
+                    refreshIndex(system, cacheFile)
+                } catch (error: Exception) {
+                    Log.w(TAG, "cheat refresh failed for $system", error)
+                } finally {
+                    refreshing.remove(system)
                 }
             }
+            return stored.files
         }
+        bundledPaths?.let { open ->
+            val files = runCatching {
+                ZipInputStream(open()).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        if (entry.name == system) return@use zip.bufferedReader().readLines()
+                    }
+                    null
+                }
+            }.getOrNull()
+            if (files != null) {
+                runCatching { storeIndex(cacheFile, files) }
+                return files
+            }
+        }
+        return refreshIndex(system, cacheFile)
+    }
+
+    private fun storeIndex(cacheFile: File, files: List<String>) {
+        indexDir.mkdirs()
+        AtomicFiles.write(cacheFile) {
+            it.write(json.encodeToString(StoredIndex(System.currentTimeMillis(), files)).toByteArray())
+        }
+    }
+
+    private fun refreshIndex(system: String, cacheFile: File): List<String> {
         // Prefer jsDelivr package index (no 60/hr GitHub IP rate limit); fall back to GitHub Trees API.
         val files = runCatching { fetchIndexJsDelivr(system) }
             .getOrNull()?.takeIf { it.isNotEmpty() }
             ?: fetchIndexGitHub(system)
-        if (files.isNotEmpty()) {
-            indexDir.mkdirs()
-            AtomicFiles.write(cacheFile) {
-                it.write(json.encodeToString(StoredIndex(now, files)).toByteArray())
-            }
-        }
+        if (files.isNotEmpty()) storeIndex(cacheFile, files)
         return files
     }
 
@@ -304,9 +325,10 @@ class CheatRepository internal constructor(filesDir: File) {
     }
 
     private fun readText(url: String): String {
+        fetchText?.let { return it(url) }
         val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 7000
-        connection.readTimeout = 10000
+        connection.connectTimeout = 3000
+        connection.readTimeout = if (url.endsWith(".cht")) 4000 else 10000
         connection.instanceFollowRedirects = true
         connection.setRequestProperty("User-Agent", "Retrobit")
         try {
@@ -387,7 +409,7 @@ class CheatRepository internal constructor(filesDir: File) {
          * - Tier 1: strong token/prefix fuzzy match when subtitles differ (e.g. "Pokemon Red" -> "Pokemon - Red Version").
          */
         internal fun pick(files: List<String>, names: List<String>): String? {
-            val wanted = names.map { normalize(it) }.filter { it.length >= 3 }.toSet()
+            val wanted = names.map { normalize(it) }.filter { it.length >= 2 }.toSet()
             if (wanted.isEmpty()) return null
             val wantedTokens = wanted.map { it.split(' ').filter { tok -> tok.isNotEmpty() } }
             val romRegions = names.flatMap { regionsOf(it) }.toSet()
@@ -403,9 +425,10 @@ class CheatRepository internal constructor(filesDir: File) {
             }
 
             // Pass 1: exact normalized match
-            val exactMatches = files.mapNotNull { file ->
-                val titleKey = normalize(file)
-                if (titleKey !in wanted) return@mapNotNull null
+            val normalized = files.map { normalize(it) }
+            val exactMatches = files.mapIndexedNotNull { i, file ->
+                val titleKey = normalized[i]
+                if (titleKey !in wanted) return@mapIndexedNotNull null
                 val (regions, regionScore) = scoreRegions(file)
                 Hit(file, 2, 1000, regions, regionScore, variantRank(file))
             }
@@ -418,12 +441,13 @@ class CheatRepository internal constructor(filesDir: File) {
             }
 
             // Pass 2: fuzzy token & prefix match (e.g. subtitle/version differences)
-            val fuzzyMatches = files.mapNotNull { file ->
-                val titleKey = normalize(file)
-                if (titleKey.length < 3) return@mapNotNull null
+            val fuzzyMatches = files.mapIndexedNotNull { i, file ->
+                val titleKey = normalized[i]
+                if (titleKey.length < 3) return@mapIndexedNotNull null
                 val fileTokens = titleKey.split(' ').filter { it.isNotEmpty() }
                 var best = 0
                 for ((idx, w) in wanted.withIndex()) {
+                    if (w.length < 3) continue
                     val wTokens = wantedTokens[idx]
                     val common = fileTokens.count { it in wTokens }
                     if (common < 2) continue
@@ -441,7 +465,7 @@ class CheatRepository internal constructor(filesDir: File) {
                     }
                     if (score > best) best = score
                 }
-                if (best <= 0) return@mapNotNull null
+                if (best <= 0) return@mapIndexedNotNull null
                 val (regions, regionScore) = scoreRegions(file)
                 Hit(file, 1, best, regions, regionScore, variantRank(file))
             }
@@ -473,26 +497,21 @@ class CheatRepository internal constructor(filesDir: File) {
                 }
                 .toSet()
 
-        private fun cleanBaseName(name: String): String =
-            name.substringAfterLast('/')
-                .substringBeforeLast('.')
-                .replace(Regex("\\([^)]*\\)"), " ")
-                .replace(Regex("\\[[^]]*]"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
+        private val decoration = Regex("""\([^)]*\)|\[[^]]*]""")
+        private val loneUnderscore = Regex("""\s+_\s+""")
+        private val punctuation = Regex("[^a-z0-9]+")
 
         /** No-Intro and scene names only differ in decoration, so compare canonical title words. */
         private fun normalize(name: String): String {
             val stripped = name.substringAfterLast('/')
                 .substringBeforeLast('.')
-                .replace(Regex("\\([^)]*\\)"), " ")
-                .replace(Regex("\\[[^]]*]"), " ")
+                .replace(decoration, " ")
                 // The database writes a literal ampersand as a lone underscore.
-                .replace(Regex("\\s+_\\s+"), " and ")
+                .replace(loneUnderscore, " and ")
                 .replace('_', ' ')
                 .replace("&", " and ")
                 .lowercase(Locale.ROOT)
-                .replace(Regex("[^a-z0-9]+"), " ")
+                .replace(punctuation, " ")
                 .trim()
             val tokens = stripped.split(' ')
                 .filter { it.isNotEmpty() && it != "the" }

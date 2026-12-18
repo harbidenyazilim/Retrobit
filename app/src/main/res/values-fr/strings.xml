@@ -719,7 +719,7 @@
     <string name="help_bios_title">État des fichiers BIOS</string>
     <string name="help_bios_desc">Fichiers BIOS fournis par l\'utilisateur, stockés dans le répertoire système privé de Retrobit :</string>
     <string name="help_controls_shortcuts_title">Raccourcis en jeu</string>
-    <string name="help_controls_shortcuts_body">• Pause / Menu : Start + Select, L1 + R1 + Start, ou L3 + R3\n• Avance rapide : maintiens R2 (ou associe-la dans Commandes)\n• Jusqu\'à 4 joueurs : combine sans souci manettes USB/Bluetooth, PhonePad en Wi-Fi et clavier physique.</string>
+    <string name="help_controls_shortcuts_body">• Pause / Menu : Start + Select, L1 + R1 + Start, ou L3 + R3\n• Maintenir L1 + R1 · Avance rapide\n• Jusqu\'à 4 joueurs : combine sans souci manettes USB/Bluetooth, PhonePad en Wi-Fi et clavier physique.</string>
     <string name="help_controls_gamepad_title">Détection automatique &amp; réglage de la manette</string>
     <string name="help_controls_gamepad_body">Les manettes Xbox, PlayStation, Nintendo, 8BitDo, Logitech et les manettes Android génériques sont reconnues automatiquement. Va dans Paramètres → Manette pour régler la zone morte radiale, la courbe de réponse des sticks, la vibration, le tir turbo, les préréglages par console et le testeur de manette visuel en direct.</string>
     <string name="help_controls_keyboard_title">Affectation du clavier physique</string>
@@ -850,7 +850,7 @@
     <string name="external_import_cloud_play">Ajouter à l\'étagère et jouer</string>
     <string name="external_import_save_device">Enregistrer sur l\'appareil</string>
     <string name="catalog_sources">Sources de catalogue en ligne (JSON)</string>
-    <string name="catalog_source">Source de catalogue en ligne (JSON)</string>
+    <string name="catalog_source">Catalogue en ligne</string>
     <string name="catalog_add">Ajouter une source</string>
     <string name="catalog_remove">Retirer</string>
     <string name="catalog_close">Fermer</string>
@@ -879,11 +879,11 @@
     <string name="catalog_progress">Importation %1$d/%2$d · %3$s</string>
     <string name="catalog_privacy_note">Les adresses de catalogue en ligne ne sont enregistrées sur cet appareil que si tu choisis de les ajouter. Ouvrir un catalogue envoie les recherches et les filtres à cette source.</string>
     <string name="catalog_sync_title">Synchronisation de la bibliothèque</string>
-    <string name="catalog_sync_none">Ajouter seulement comme catalogue</string>
-    <string name="catalog_sync_verified">Ajouter tous les jeux vérifiés à l\'étagère (0 Mo)</string>
-    <string name="catalog_sync_all">Ajouter toute l\'archive à l\'étagère (0 Mo)</string>
+    <string name="catalog_sync_none">Choisir les jeux manuellement</string>
+    <string name="catalog_sync_verified">Jeux vérifiés uniquement</string>
+    <string name="catalog_sync_all">Toute la collection</string>
     <string name="catalog_sync_progress">Ajout à l\'étagère : %1$d / %2$d</string>
-    <string name="catalog_sync_button">Synchroniser vers l\'étagère</string>
+    <string name="catalog_sync_button">Ajouter à la bibliothèque</string>
     <string name="catalog_sync_done">%1$d jeux ajoutés à l\'étagère (0 Mo).</string>
     <string name="catalog_sync_already_added">Tous les jeux sont déjà sur ton étagère.</string>
     <string name="catalog_sync_failed">La synchronisation du catalogue n\'a pas pu être terminée.</string>
@@ -998,4 +998,15 @@
     <string name="arcade_manage_pass">Gérer le Pass Cloud</string>
     <string name="arcade_supporter_perk_style">Logotypes originaux, animations et effets d\'ambiance</string>
     <string name="arcade_supporter_perk_library">Pochettes personnalisées, tailles des pochettes et mode démo TV</string>
+    <string name="catalog_browse">Choisir les jeux</string>
+    <string name="catalog_sync_starting">Lecture du catalogue…</string>
+    <string name="rom_tag_hack">Hack</string>
+    <string name="rom_tag_pirate">Pirate</string>
+    <string name="rom_tag_bootleg">Bootleg</string>
+    <string name="rom_tag_unlicensed">Sans licence</string>
+    <string name="rom_tag_homebrew">Homebrew</string>
+    <string name="rom_tag_translation">Traduction</string>
+    <string name="player_speed_hold">Maintenir L1 + R1</string>
+    <string name="import_zip_batch">Archive %1$d / %2$d</string>
+    <string name="cloud_connecting">Connexion…</string>
 </resources>

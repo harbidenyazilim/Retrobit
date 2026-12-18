@@ -251,6 +251,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun catalogItemFor(game: LibraryGame): RbPackItem? =
         if (game.isCloudRom) externalImporter.decodeCloudPayload(game.pendingEntry)?.item else null
 
+    suspend fun catalogTagsFor(game: LibraryGame): List<String> = withContext(Dispatchers.IO) {
+        catalogItemFor(game)?.tags ?: externalImporter.snapshotTags(game.consoleId, game.fileName)
+    }
+
     fun catalogRegionFor(game: LibraryGame): String? =
         catalogItemFor(game)?.region?.takeIf(String::isNotBlank)
 
@@ -745,9 +749,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(vmErrorHandler) { settingsRepository.setAllowExternalLocalNetwork(allowed) }
     }
 
-    suspend fun browseCatalog(source: CustomCatalogSource, console: String?, query: String, offset: Int) =
+    suspend fun browseCatalog(
+        source: CustomCatalogSource, console: String?, query: String, offset: Int, tag: String? = null
+    ) =
         externalImporter.fetchCatalog(source, settings.value.allowExternalLocalNetwork, console,
-            query.trim().takeIf { it.isNotEmpty() }, offset = offset,
+            query.trim().takeIf { it.isNotEmpty() }, offset = offset, tag = tag,
             limit = if (DeviceClass.isConstrained(app)) 30 else 50)
 
     fun requestCatalogPack(source: CustomCatalogSource, pack: OpenCatalogPack) = prepareExternalImport {
@@ -1000,6 +1006,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _syncingCatalog = MutableStateFlow(false)
     val syncingCatalog: StateFlow<Boolean> = _syncingCatalog.asStateFlow()
 
+    private val _catalogSyncFinished = MutableStateFlow(false)
+    val catalogSyncFinished = _catalogSyncFinished.asStateFlow()
+
+    fun consumeCatalogSyncFinished() {
+        _catalogSyncFinished.value = false
+    }
+
     private var catalogSyncJob: kotlinx.coroutines.Job? = null
     private var catalogSyncCancelledByUser = false
 
@@ -1027,33 +1040,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         total = total
                     )
                 }
-                if (totalAdded > 0) {
-                    completeOnboarding()
-                    refreshStorage()
-                    emit(R.string.catalog_sync_done, totalAdded)
-                } else {
-                    emit(R.string.catalog_sync_already_added)
-                }
+                completeOnboarding()
+                _catalogSyncFinished.value = true
+                if (totalAdded > 0) emit(R.string.catalog_sync_done, totalAdded)
+                else emit(R.string.catalog_sync_already_added)
             } catch (error: CancellationException) {
-                if (catalogSyncCancelledByUser) {
-                    if (totalAdded > 0) {
-                        completeOnboarding()
-                        refreshStorage()
-                        emit(R.string.catalog_sync_done, totalAdded)
-                    } else {
-                        emit(R.string.catalog_sync_cancelled)
-                    }
-                }
+                if (catalogSyncCancelledByUser) emit(R.string.catalog_sync_cancelled)
                 throw error
             } catch (_: Exception) {
-                if (totalAdded > 0) {
-                    completeOnboarding()
-                    refreshStorage()
-                    emit(R.string.catalog_sync_done, totalAdded)
-                } else {
-                    emit(R.string.catalog_sync_failed)
-                }
+                emit(R.string.catalog_sync_failed)
             } finally {
+                if (totalAdded > 0) refreshStorage()
                 catalogSyncCancelledByUser = false
                 catalogSyncJob = null
                 _catalogSyncProgress.value = null
@@ -1076,9 +1073,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (request is ExternalImportRequest.CatalogFeed) {
             viewModelScope.launch(vmErrorHandler) {
                 val saved = addCustomCatalogSource(request.source.url, request.source.name.orEmpty())
-                _openCatalogSource.value = saved
-                emit(R.string.catalog_source_added)
-                if (catalogSyncMode != com.retrobit.app.data.external.CatalogShelfSyncMode.NONE) {
+                if (catalogSyncMode == com.retrobit.app.data.external.CatalogShelfSyncMode.NONE) {
+                    _openCatalogSource.value = saved
+                    emit(R.string.catalog_source_added)
+                } else {
                     syncCatalogToShelf(saved, catalogSyncMode)
                 }
             }
@@ -1201,8 +1199,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         activeImportJob = viewModelScope.launch(vmErrorHandler) {
             try {
                 var merged: ImportResult? = null
-                for (uri in uris) {
-                    val pass = importer.importCollection(uri, lowStorage) { _importProgress.value = it }
+                val progress = com.retrobit.app.data.ArchiveBatchProgress(uris.size)
+                for ((index, uri) in uris.withIndex()) {
+                    val pass = importer.importCollection(uri, lowStorage) {
+                        _importProgress.value = progress.update(index, it)
+                    }
+                    _importProgress.value = progress.completed(index)
                     merged = merged?.let { acc -> mergeZipImportResults(acc, pass) } ?: pass
                 }
                 merged?.let(::finishZipImport)

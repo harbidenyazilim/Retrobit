@@ -746,7 +746,7 @@
     <string name="help_bios_title">Estado de archivos BIOS</string>
     <string name="help_bios_desc">Archivos BIOS propios almacenados en la carpeta privada del sistema de Retrobit:</string>
     <string name="help_controls_shortcuts_title">Atajos dentro del juego</string>
-    <string name="help_controls_shortcuts_body">• Pausa / Menú: Start + Select, L1 + R1 + Start o L3 + R3\n• Avance rápido: mantén R2\n• Hasta 4 jugadores: combina mandos USB/Bluetooth, PhonePad Wi-Fi y teclado físico sin cortes.</string>
+    <string name="help_controls_shortcuts_body">• Pausa / Menú: Start + Select, L1 + R1 + Start o L3 + R3\n• Mantén L1 + R1 · Avance rápido\n• Hasta 4 jugadores: combina mandos USB/Bluetooth, PhonePad Wi-Fi y teclado físico sin cortes.</string>
     <string name="help_controls_gamepad_title">Detección automática y ajuste de mandos</string>
     <string name="help_controls_gamepad_body">Los mandos Xbox, PlayStation, Nintendo, 8BitDo, Logitech y Android genéricos se detectan automáticamente. Usa Ajustes → Mando para calibrar la zona muerta radial, curva analógica, vibración, turbo, preajustes por consola y el probador visual en vivo.</string>
     <string name="help_controls_keyboard_title">Mapa de teclado físico</string>
@@ -877,7 +877,7 @@
     <string name="external_import_cloud_play">Añadir a la estantería y jugar</string>
     <string name="external_import_save_device">Guardar en el dispositivo</string>
     <string name="catalog_sources">Fuentes de catálogo en línea (JSON)</string>
-    <string name="catalog_source">Fuente de catálogo en línea (JSON)</string>
+    <string name="catalog_source">Catálogo en línea</string>
     <string name="catalog_add">Añadir fuente</string>
     <string name="catalog_remove">Eliminar</string>
     <string name="catalog_close">Cerrar</string>
@@ -906,11 +906,11 @@
     <string name="catalog_progress">Importando %1$d/%2$d · %3$s</string>
     <string name="catalog_privacy_note">Las direcciones de catálogos en línea se guardan en este dispositivo solo cuando eliges añadirlas. Al abrir un catálogo, las búsquedas y los filtros se envían a esa fuente.</string>
     <string name="catalog_sync_title">Sincronización de la biblioteca</string>
-    <string name="catalog_sync_none">Añadir solo como catálogo</string>
-    <string name="catalog_sync_verified">Añadir todos los juegos verificados a la estantería (0 MB)</string>
-    <string name="catalog_sync_all">Añadir todo el archivo a la estantería (0 MB)</string>
+    <string name="catalog_sync_none">Elegir juegos manualmente</string>
+    <string name="catalog_sync_verified">Solo juegos verificados</string>
+    <string name="catalog_sync_all">Todo el archivo</string>
     <string name="catalog_sync_progress">Añadiendo a la estantería: %1$d / %2$d</string>
-    <string name="catalog_sync_button">Sincronizar a la estantería</string>
+    <string name="catalog_sync_button">Añadir a la biblioteca</string>
     <string name="catalog_sync_done">%1$d juegos añadidos a la estantería (0 MB).</string>
     <string name="catalog_sync_already_added">Todos los juegos ya están en tu estantería.</string>
     <string name="catalog_sync_failed">No se pudo completar la sincronización del catálogo.</string>
@@ -1025,4 +1025,15 @@
     <string name="arcade_manage_pass">Gestionar el pase Cloud</string>
     <string name="arcade_supporter_perk_style">Logotipos originales, animaciones y efectos atmosféricos</string>
     <string name="arcade_supporter_perk_library">Carátulas personalizadas, tamaños de carátula y modo demo en TV</string>
+    <string name="catalog_browse">Elegir juegos</string>
+    <string name="catalog_sync_starting">Leyendo el catálogo…</string>
+    <string name="rom_tag_hack">Hack</string>
+    <string name="rom_tag_pirate">Pirata</string>
+    <string name="rom_tag_bootleg">Bootleg</string>
+    <string name="rom_tag_unlicensed">Sin licencia</string>
+    <string name="rom_tag_homebrew">Homebrew</string>
+    <string name="rom_tag_translation">Traducción</string>
+    <string name="player_speed_hold">Mantén L1 + R1</string>
+    <string name="import_zip_batch">Archivo %1$d / %2$d</string>
+    <string name="cloud_connecting">Conectando…</string>
 </resources>

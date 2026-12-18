@@ -6,6 +6,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -289,6 +290,15 @@ internal suspend fun awaitPendingSaveWrites() {
 /** Track physical shoulders per device, independently of in-game remapping. */
 internal class ShoulderChord {
     private val held = mutableMapOf<Int, Int>()
+    private val timers = mutableMapOf<Int, kotlinx.coroutines.Job>()
+
+    fun startHold(device: Int, scope: kotlinx.coroutines.CoroutineScope, onHeld: () -> Unit) {
+        timers[device] = scope.launch {
+            delay(600L)
+            timers.remove(device)
+            if (held[device] == 3) onHeld()
+        }
+    }
 
     fun update(device: Int, key: Int, down: Boolean): Boolean {
         val bit = when (key) {
@@ -299,10 +309,15 @@ internal class ShoulderChord {
         val old = held[device] ?: 0
         val next = if (down) old or bit else old and bit.inv()
         if (next == 0) held.remove(device) else held[device] = next
+        if (next != 3) timers.remove(device)?.cancel()
         return old != 3 && next == 3
     }
 
-    fun clear() = held.clear()
+    fun clear() {
+        held.clear()
+        timers.values.forEach { it.cancel() }
+        timers.clear()
+    }
 }
 
 class PlayerController {
@@ -437,7 +452,10 @@ class PlayerController {
     fun setEmulationPaused(paused: Boolean) {
         val current = view ?: return
         if (paused == emulationPaused || (paused && !coreLoaded)) return
-        if (paused) setFastForward(false)
+        if (paused) {
+            shoulders.clear()
+            setFastForward(false)
+        }
         emulationPaused = paused
         val now = SystemClock.elapsedRealtime()
         if (paused) pausedSince = now else pausedTotalMs += now - pausedSince
@@ -1509,6 +1527,11 @@ fun PlayerScreen(
         val original = window?.callback
         if (window == null || original == null) return@DisposableEffect onDispose { }
         val observer = object : Window.Callback by original {
+            override fun onWindowFocusChanged(hasFocus: Boolean) {
+                if (!hasFocus) controller.shoulders.clear()
+                original.onWindowFocusChanged(hasFocus)
+            }
+
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
                     if (!controller.inputReady || !controller.coreLoaded || controller.menuOpen || controller.emulationPaused) {
@@ -1518,9 +1541,14 @@ fun PlayerScreen(
                     } else if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                         controller.shoulders.update(event.deviceId, event.keyCode, true)
                     ) {
-                        controller.applySpeed(if (controller.fastForwardSpeed > 1) 1 else lastSpeed.coerceAtLeast(2))
-                        uiSpeed = controller.fastForwardSpeed
-                        status = context.getString(R.string.player_speed_row, "${uiSpeed}×")
+                        controller.shoulders.startHold(event.deviceId, scope) {
+                            if (controller.inputReady && controller.coreLoaded &&
+                                !controller.menuOpen && !controller.emulationPaused) {
+                                controller.applySpeed(if (controller.fastForwardSpeed > 1) 1 else lastSpeed.coerceAtLeast(2))
+                                uiSpeed = controller.fastForwardSpeed
+                                status = context.getString(R.string.player_speed_row, "${uiSpeed}×")
+                            }
+                        }
                     }
                 }
                 return original.dispatchKeyEvent(event)
@@ -2380,7 +2408,7 @@ fun PlayerScreen(
                 cloudFailure is ExternalImportHtmlException -> cloudFailure?.message
                 else -> null
             }
-            CloudLaunchOverlay(game.title, cloud, romFailed, failureMessage,
+            CloudLaunchOverlay(game, isTr, animatePlayer, cloud, romFailed, failureMessage,
                 onRetry = { attempt++ }, onExit = exitPlayer)
         } else if (startupChoice != null && !startupFailed && (coreFailed || romFailed || core == null)) {
             CoreSetup(
@@ -3291,60 +3319,140 @@ private fun OutOfJetonsOverlay(
 
 @Composable
 private fun CloudLaunchOverlay(
-    title: String, launch: CloudLaunch, failed: Boolean, failureMessage: String?,
+    game: LibraryGame, isTr: Boolean, animate: Boolean, launch: CloudLaunch, failed: Boolean, failureMessage: String?,
     onRetry: () -> Unit, onExit: () -> Unit
 ) {
     val progress by launch.progress.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
-    val accent = MaterialTheme.colorScheme.primary
+    val console = remember(game.consoleId) { ConsoleCatalog.get(game.consoleId) }
+    val app = LocalContext.current.applicationContext as RetrobitApplication
+    var cover by remember(game) { mutableStateOf(game.coverUrl) }
+    LaunchedEffect(game) {
+        if (cover.isNullOrBlank()) {
+            try {
+                cover = app.container.coverRepository.coverForLibrary(game)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // An unavailable cover must not block game launch.
+            }
+        }
+    }
+    val accent = consoleColor(console)
     Box(Modifier.fillMaxSize().background(Color(0xFF080B13)), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.padding(16.dp).widthIn(max = 460.dp).fillMaxWidth()
+            Modifier.safeDrawingPadding().padding(12.dp).widthIn(max = 500.dp).fillMaxWidth()
                 .background(Color(0xFF151C29), RoundedCornerShape(20.dp))
-                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
-                .verticalScroll(rememberScrollState()).padding(24.dp),
+                .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+                .verticalScroll(rememberScrollState()).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val headline = if (failed) failureMessage ?: stringResource(R.string.cloud_download_failed)
-                else stringResource(R.string.cloud_downloading_title)
-            Text(headline,
-                color = if (failed) MaterialTheme.colorScheme.error else accent,
-                style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, color = Color.White, textAlign = TextAlign.Center)
-            Text(stringResource(R.string.cloud_downloading_hint), color = Color.White.copy(alpha = 0.78f),
-                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            if (progress?.biosSaved == true) {
-                Text(stringResource(R.string.cloud_bios_saved), color = accent,
-                    style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                com.retrobit.app.ui.components.GameCover(cover, game.title, console,
+                    Modifier.width(78.dp).height(98.dp), framed = false)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(consoleGradient(accent)),
+                            contentAlignment = Alignment.Center) {
+                            ConsoleGlyph(console?.glyph, Modifier.size(21.dp))
+                        }
+                        Text(console?.localizedName(isTr) ?: game.consoleId, color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(game.title, style = MaterialTheme.typography.titleLarge, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, color = Color.White)
+                }
             }
             if (failed) {
+                Text(failureMessage ?: stringResource(R.string.cloud_download_failed),
+                    color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     PlayerAction(stringResource(R.string.retry), true, onRetry, Modifier.focusRequester(focus))
                     PlayerAction(stringResource(R.string.player_exit), onClick = onExit)
                 }
             } else {
-                val stageLabel = if (progress?.stage == CloudLoadStage.BIOS) R.string.cloud_stage_bios
-                    else R.string.cloud_stage_game
-                val stageTarget = progress?.filename?.takeIf { it.isNotBlank() } ?: title
-                Text(stringResource(stageLabel, stageTarget), color = Color.White, textAlign = TextAlign.Center)
-                val total = progress?.totalBytes?.takeIf { it > 0 }
-                val bytes = progress?.downloadedBytes ?: 0L
-                fun mb(value: Long) = String.format(java.util.Locale.getDefault(), "%.1f MB", value / 1048576.0)
-                if (total != null) {
-                    val fraction = (bytes.toFloat() / total).coerceIn(0f, 1f)
-                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                    Text("${mb(bytes)} / ${mb(total)} (${(fraction * 100).toInt()}%)", color = Color.White)
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(mb(bytes), color = Color.White)
-                }
+                CloudTransferBar(progress, accent, animate)
                 PlayerAction(stringResource(R.string.cancel), true, onExit, Modifier.focusRequester(focus))
             }
         }
     }
     LaunchedEffect(failed, launch) { withFrameNanos { }; runCatching { focus.requestFocus() } }
+}
+
+@Composable
+private fun CloudTransferBar(progress: CloudLoadProgress?, accent: Color, animate: Boolean) {
+    val bytes = progress?.downloadedBytes ?: 0L
+    val fraction = progress?.fraction
+    val stage = progress?.stage
+    val stageText = when (stage) {
+        null -> stringResource(R.string.cloud_connecting)
+        CloudLoadStage.BIOS -> stringResource(R.string.cloud_downloading_bios)
+        CloudLoadStage.GAME -> stringResource(R.string.cloud_downloading_title)
+        CloudLoadStage.PREPARING -> stringResource(R.string.player_core_preparing)
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stageText, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        if (fraction != null) {
+            val prefix = if (progress.estimated) "≈" else ""
+            Text("$prefix${(fraction * 100).toInt()}%", color = Color.White,
+                style = MaterialTheme.typography.titleMedium)
+        }
+    }
+    val bar = Modifier.fillMaxWidth().height(9.dp).clip(CircleShape)
+    val track = Color.White.copy(alpha = 0.14f)
+    if (fraction != null) {
+        LinearProgressIndicator(progress = { fraction }, modifier = bar, color = accent, trackColor = track)
+    } else LinearProgressIndicator(modifier = bar, color = accent, trackColor = track)
+    val context = LocalContext.current
+    var elapsed by remember(stage) { mutableStateOf(0L) }
+    LaunchedEffect(stage) {
+        val start = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(1000L)
+            elapsed = (SystemClock.elapsedRealtime() - start) / 1000
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        fun size(n: Long) = android.text.format.Formatter.formatShortFileSize(context, n)
+        val stats = buildString {
+            append(size(bytes))
+            progress?.totalBytes?.takeIf { it > 0 }?.let { append(" / ${size(it)}") }
+            if (elapsed >= 2 && bytes > 0 && stage == CloudLoadStage.GAME) {
+                append("  ·  ${size(bytes / elapsed)}/s")
+            }
+        }
+        Text(stats, Modifier.weight(1f), color = Color.White.copy(alpha = 0.82f),
+            style = MaterialTheme.typography.labelMedium)
+        if (elapsed >= 2) {
+            if (animate) DownloadPixels(accent)
+            Text(android.text.format.DateUtils.formatElapsedTime(elapsed),
+                style = MaterialTheme.typography.labelMedium, color = Color.White)
+        }
+    }
+    if (progress?.biosSaved == true) {
+        Text(stringResource(R.string.cloud_bios_saved), color = Color.White, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun DownloadPixels(accent: Color) {
+    val animation = androidx.compose.animation.core.rememberInfiniteTransition(label = "cloud")
+    val phase by animation.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(tween(1200, easing = LinearEasing)),
+        label = "packet"
+    )
+    Canvas(Modifier.size(44.dp, 14.dp)) {
+        val pixel = 5.dp.toPx()
+        repeat(5) { i ->
+            val pulse = (1f + kotlin.math.cos((phase - i / 5f) * 2f * Math.PI.toFloat())) / 2f
+            drawRect(accent, androidx.compose.ui.geometry.Offset(i * 9.dp.toPx(), (size.height - pixel) * (1f - pulse)),
+                androidx.compose.ui.geometry.Size(pixel, pixel), alpha = 0.35f + 0.65f * pulse)
+        }
+    }
 }
 
 @Composable
@@ -3834,7 +3942,7 @@ private fun PlayerMenu(
                                 )
                                 MenuRow(
                                     Icons.Rounded.Speed,
-                                    "${stringResource(R.string.player_speed_row, "${fastForwardSpeed}×")} (L1+R1)",
+                                    "${stringResource(R.string.player_speed_row, "${fastForwardSpeed}×")} (${stringResource(R.string.player_speed_hold)})",
                                     true, onCycleSpeed, compact = true
                                 )
                                 val ffAudioRes = when (ffAudioMode) {

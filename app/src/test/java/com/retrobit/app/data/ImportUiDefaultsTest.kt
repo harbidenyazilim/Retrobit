@@ -7,6 +7,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImportUiDefaultsTest {
+    @Test fun nestedArchivesEachOccupyOneStepInTheParent() {
+        val batch = ArchiveBatchProgress(1)
+        val values = mutableListOf<Float>()
+        val parent = RomImporter.CollectionProgress { values += batch.update(0, it).fraction!! }
+        parent.expect(2)
+        parent.opening("first.zip")
+        val child = parent.child()
+        child.expect(2)
+        child.advance("one.nes")
+        child.advance("two.nes")
+        parent.advance("first.zip")
+        parent.opening("second.zip")
+        assertEquals(listOf(0f, 0.25f, 0.5f, 0.5f, 0.5f), values)
+    }
+
+    @Test fun archiveBatchIncludesScanningAndNeverFinishesEarly() {
+        val batch = ArchiveBatchProgress(2)
+        assertEquals(0.25f, batch.update(0, ImportProgress(1, 2)).fraction!!, 0f)
+        assertEquals(0.5f, batch.update(0, ImportProgress(2, 2)).fraction!!, 0f)
+        assertEquals(0.5f, batch.update(1, ImportProgress(scanning = true)).fraction!!, 0f)
+        assertEquals(0.75f, batch.update(1, ImportProgress(1, 2)).fraction!!, 0f)
+        assertEquals(0.75f, batch.update(1, ImportProgress(scanning = true)).fraction!!, 0f)
+        assertTrue(batch.update(1, ImportProgress(2, 2)).fraction!! < 1f)
+        assertEquals(1f, batch.completed(1).fraction!!, 0f)
+    }
+
+
     @Test
     fun firstRunLanguageFollowsSystem() {
         assertEquals(SettingsData.LANGUAGE_SYSTEM, SettingsData().language)

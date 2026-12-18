@@ -123,6 +123,8 @@ import com.retrobit.app.data.external.OpenCatalogBios
 import com.retrobit.app.data.external.OpenCatalogItem
 import com.retrobit.app.data.external.OpenCatalogPack
 import com.retrobit.app.messageResId
+import com.retrobit.app.ui.`import`.CatalogSyncOptions
+import com.retrobit.app.ui.`import`.actionLabel
 import com.retrobit.app.ui.components.LocalIsTv
 import com.retrobit.app.ui.components.LocalPadUse
 import com.retrobit.app.ui.components.RequestFocusOnWindowFocus
@@ -152,7 +154,9 @@ fun CustomCatalogScreen(
     var adding by remember { mutableStateOf(false) }
     var pendingRemoval by remember { mutableStateOf<CustomCatalogSource?>(null) }
     var pendingSyncSource by remember { mutableStateOf<CustomCatalogSource?>(null) }
-    val syncingCatalog by vm.syncingCatalog.collectAsStateWithLifecycle()
+    LaunchedEffect(initialSource) {
+        if (initialSource == null) pendingSyncSource = settings.customCatalogSources.singleOrNull()
+    }
     val arcadeWallet by vm.arcadeWallet.collectAsStateWithLifecycle()
     val onBack = {
         when {
@@ -205,20 +209,6 @@ fun CustomCatalogScreen(
                         onClick = vm::openArcadeShop,
                         compact = true
                     )
-                    if (!adding && selected != null) {
-                        OutlinedButton(
-                            onClick = { pendingSyncSource = selected },
-                            enabled = !syncingCatalog,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.height(34.dp).catalogControl(scaleOnFocus = !constrained)
-                        ) {
-                            Text(
-                                stringResource(R.string.catalog_sync_button),
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1
-                            )
-                        }
-                    }
                     TextButton(onClick = onBack, modifier = Modifier.focusRequester(closeFocus)
                         .focusProperties {
                             down = if (!adding && selected != null) searchFieldFocus else FocusRequester.Default
@@ -269,7 +259,7 @@ fun CustomCatalogScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Surface(
-                                            onClick = { selected = entry },
+                                            onClick = { pendingSyncSource = entry },
                                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                             shape = MaterialTheme.shapes.medium,
                                             modifier = Modifier.weight(1f).catalogControl(MaterialTheme.shapes.medium,
@@ -293,45 +283,27 @@ fun CustomCatalogScreen(
         }
     }
     pendingSyncSource?.let { syncSource ->
-        val verifiedFocus = remember { FocusRequester() }
+        var mode by remember(syncSource) { mutableStateOf(CatalogShelfSyncMode.VERIFIED_ONLY) }
         AlertDialog(
             onDismissRequest = { pendingSyncSource = null },
-            title = { Text(stringResource(R.string.catalog_sync_title)) },
+            title = { Text(syncSource.displayName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(syncSource.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        stringResource(R.string.cloud_play_notice),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    if (LocalPadUse.current) RequestFocusOnWindowFocus(verifiedFocus)
-                    Button(
-                        onClick = {
-                            pendingSyncSource = null
-                            vm.syncCatalogToShelf(syncSource, CatalogShelfSyncMode.VERIFIED_ONLY)
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().focusRequester(verifiedFocus)
-                            .catalogControl(RoundedCornerShape(10.dp), scaleOnFocus = false)
-                    ) { Text(stringResource(R.string.catalog_sync_verified)) }
-                    OutlinedButton(
-                        onClick = {
-                            pendingSyncSource = null
-                            vm.syncCatalogToShelf(syncSource, CatalogShelfSyncMode.ALL_ARCHIVE)
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                            .catalogControl(RoundedCornerShape(10.dp), scaleOnFocus = false)
-                    ) { Text(stringResource(R.string.catalog_sync_all)) }
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CatalogSyncOptions(mode) { mode = it }
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                Button(onClick = {
+                    pendingSyncSource = null
+                    if (mode == CatalogShelfSyncMode.NONE) selected = syncSource
+                    else vm.syncCatalogToShelf(syncSource, mode)
+                }, modifier = Modifier.catalogControl(scaleOnFocus = false)) {
+                    Text(stringResource(mode.actionLabel))
+                }
+            },
             dismissButton = {
-                TextButton(
-                    onClick = { pendingSyncSource = null },
-                    modifier = Modifier.catalogControl(scaleOnFocus = false)
-                ) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { pendingSyncSource = null },
+                    modifier = Modifier.catalogControl(scaleOnFocus = false)) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -361,46 +333,39 @@ fun CustomCatalogScreen(
 }
 
 @Composable
+internal fun CatalogSyncDialog(vm: AppViewModel) {
+    val progress by vm.catalogSyncProgress.collectAsStateWithLifecycle()
+    val total = progress?.total ?: 0
+    val fetched = progress?.fetchedSoFar ?: 0
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(stringResource(R.string.catalog_sync_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (total > 0) {
+                    val fraction = (fetched.toFloat() / total).coerceIn(0f, 1f)
+                    Text(stringResource(R.string.catalog_sync_progress, fetched, total) + "  ·  ${(fraction * 100).toInt()}%")
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    Text(stringResource(R.string.catalog_sync_starting))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = vm::cancelCatalogSync, modifier = Modifier.catalogControl(scaleOnFocus = false)) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
+}
+
+@Composable
 private fun CatalogProgress(vm: AppViewModel) {
     val preparing by vm.preparingExternalImport.collectAsStateWithLifecycle()
     val progress by vm.externalImportProgress.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
-    val syncProgress by vm.catalogSyncProgress.collectAsStateWithLifecycle()
-    val syncing by vm.syncingCatalog.collectAsStateWithLifecycle()
     if (preparing) LinearProgressIndicator(Modifier.fillMaxWidth())
-    syncProgress?.let { sync ->
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                if (sync.total > 0) stringResource(R.string.catalog_sync_progress, sync.fetchedSoFar, sync.total)
-                else stringResource(R.string.catalog_sync_title),
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (syncing) {
-                TextButton(
-                    onClick = vm::cancelCatalogSync,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    modifier = Modifier.catalogControl(scaleOnFocus = false)
-                ) {
-                    Text(stringResource(R.string.cancel), style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-        if (sync.total > 0) {
-            LinearProgressIndicator(
-                progress = { (sync.fetchedSoFar.toFloat() / sync.total.toFloat()).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-    }
     progress?.let {
         Row(
             Modifier.fillMaxWidth(),
@@ -486,8 +451,7 @@ private fun CatalogSourceForm(vm: AppViewModel, constrained: Boolean, onSaved: (
                     val saved = vm.addCustomCatalogSource(validatedUrl, savedName)
                     if (syncMode != CatalogShelfSyncMode.NONE) {
                         vm.syncCatalogToShelf(saved, syncMode)
-                    }
-                    onSaved(saved)
+                    } else onSaved(saved)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: ExternalImportValidationException) {
@@ -533,48 +497,7 @@ private fun CatalogSourceForm(vm: AppViewModel, constrained: Boolean, onSaved: (
                     down = if (url.text.isNotBlank() && !saving) submitFocus else clearFocus
                 )
         )
-        Text(
-            stringResource(R.string.catalog_sync_title),
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-        listOf(
-            CatalogShelfSyncMode.VERIFIED_ONLY to R.string.catalog_sync_verified,
-            CatalogShelfSyncMode.ALL_ARCHIVE to R.string.catalog_sync_all,
-            CatalogShelfSyncMode.NONE to R.string.catalog_sync_none
-        ).forEach { (mode, labelRes) ->
-            val selectedMode = syncMode == mode
-            Surface(
-                selected = selectedMode,
-                onClick = { syncMode = mode },
-                shape = RoundedCornerShape(10.dp),
-                color = if (selectedMode) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(
-                    if (selectedMode) 1.5.dp else 1.dp,
-                    if (selectedMode) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier.fillMaxWidth()
-                    .catalogControl(RoundedCornerShape(10.dp), scaleOnFocus = false)
-            ) {
-                Text(
-                    stringResource(labelRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (selectedMode) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selectedMode) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                )
-            }
-        }
-        if (syncMode != CatalogShelfSyncMode.NONE) {
-            Text(
-                stringResource(R.string.cloud_play_notice),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.secondary
-            )
-        }
+        CatalogSyncOptions(syncMode) { syncMode = it }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -584,7 +507,7 @@ private fun CatalogSourceForm(vm: AppViewModel, constrained: Boolean, onSaved: (
                 enabled = url.text.isNotBlank() && !saving,
                 onClick = submit,
                 modifier = Modifier.focusRequester(submitFocus).catalogControl(scaleOnFocus = !constrained)
-            ) { Text(stringResource(R.string.catalog_add)) }
+            ) { Text(stringResource(syncMode.actionLabel)) }
             OutlinedButton(
                 enabled = (url.text.isNotEmpty() || name.text.isNotEmpty()) && !saving,
                 onClick = clearFields,
@@ -701,15 +624,18 @@ private fun CatalogBrowser(
     var query by remember(source) { mutableStateOf("") }
     var console by remember(source) { mutableStateOf<String?>(null) }
     var section by remember(source) { mutableStateOf(CatalogSection.ITEMS) }
-    var offset by remember(source, console, query, localNetwork) { mutableIntStateOf(0) }
+    var selectedTag by remember(source) { mutableStateOf<String?>(null) }
+    var hasTags by remember(source) { mutableStateOf(false) }
+    val tag = selectedTag.takeIf { section == CatalogSection.ITEMS }
+    var offset by remember(source, console, query, tag, localNetwork) { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }
-    val games = remember(source, console, query, localNetwork) { CatalogRows(OpenCatalogItem::id) }
-    val packs = remember(source, console, query, localNetwork) { CatalogRows(OpenCatalogPack::id) }
-    val bios = remember(source, console, query, localNetwork) { CatalogRows(OpenCatalogBios::id) }
-    var nextOffset by remember(source, console, query, localNetwork) { mutableStateOf<Int?>(null) }
+    val games = remember(source, console, query, tag, localNetwork) { CatalogRows(OpenCatalogItem::id) }
+    val packs = remember(source, console, query, tag, localNetwork) { CatalogRows(OpenCatalogPack::id) }
+    val bios = remember(source, console, query, tag, localNetwork) { CatalogRows(OpenCatalogBios::id) }
+    var nextOffset by remember(source, console, query, tag, localNetwork) { mutableStateOf<Int?>(null) }
     val choices = remember(source) { CatalogRows<String> { it } }
-    var loading by remember(source, console, query, localNetwork) { mutableStateOf(true) }
-    var loadError by remember(source, console, query, localNetwork) { mutableStateOf<CatalogLoadError?>(null) }
+    var loading by remember(source, console, query, tag, localNetwork) { mutableStateOf(true) }
+    var loadError by remember(source, console, query, tag, localNetwork) { mutableStateOf<CatalogLoadError?>(null) }
     var footerFocused by remember { mutableStateOf(false) }
     val searchButtonFocus = remember { FocusRequester() }
     val searchInputFocus = remember { FocusRequester() }
@@ -730,14 +656,15 @@ private fun CatalogBrowser(
     }
     // Key LazyGridState per category/filter so switching categories never anchors to the "footer"
     // item while new rows load and always lands cleanly at the top of the ROM list.
-    val grid = remember(source, console, query, section, localNetwork) { LazyGridState() }
+    val grid = remember(source, console, query, tag, section, localNetwork) { LazyGridState() }
     val wide = LocalConfiguration.current.screenWidthDp >= 640
     val columns = if (wide || LocalIsTv.current) 2 else 1
-    LaunchedEffect(source, console, query, section, localNetwork) { grid.scrollToItem(0) }
-    LaunchedEffect(source, console, query, localNetwork, offset, attempt) {
+    LaunchedEffect(source, console, query, tag, section, localNetwork) { grid.scrollToItem(0) }
+    LaunchedEffect(source, console, query, tag, localNetwork, offset, attempt) {
         loading = true
         try {
-            val page = vm.browseCatalog(source, console, query, offset)
+            val page = vm.browseCatalog(source, console, query, offset, tag)
+            if (page.items.any { !it.tags.isNullOrEmpty() }) hasTags = true
             // The final page removes the footer. Transfer its focus before appending the results.
             if (footerFocused && page.nextOffset == null) focusManager.moveFocus(FocusDirection.Up)
             games.append(page.items)
@@ -771,7 +698,7 @@ private fun CatalogBrowser(
         CatalogSection.BIOS -> bios.rows.size
     }
     val hasFooterAction = loadError != null || nextOffset != null
-    var focusFooter by remember(source, console, query, section, localNetwork) { mutableStateOf(false) }
+    var focusFooter by remember(source, console, query, tag, section, localNetwork) { mutableStateOf(false) }
     LaunchedEffect(focusFooter, rowCount, hasFooterAction) {
         if (!focusFooter || !hasFooterAction) return@LaunchedEffect
         if (grid.layoutInfo.visibleItemsInfo.none { it.key == "footer" }) {
@@ -954,6 +881,17 @@ private fun CatalogBrowser(
                                 bulkMode = !bulkMode
                                 if (!bulkMode) selectedBulk.clear()
                             }
+                        )
+                    }
+                }
+                if (section == CatalogSection.ITEMS && hasTags) {
+                    items(catalogTagLabels.keys.toList(), key = { "tag:$it" }, contentType = { "filter" }) { key ->
+                        CatalogFilterPill(
+                            label = stringResource(catalogTagLabels.getValue(key)),
+                            selected = key == tag,
+                            constrained = constrained,
+                            upFocus = tabsFocus,
+                            onClick = { selectedTag = if (key == tag) null else key }
                         )
                     }
                 }
@@ -1284,7 +1222,32 @@ private fun CatalogCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                CatalogTags(game?.tags, MaterialTheme.colorScheme.tertiaryContainer)
             }
+        }
+    }
+}
+
+private val catalogTagLabels = mapOf(
+    "hack" to R.string.rom_tag_hack,
+    "pirate" to R.string.rom_tag_pirate,
+    "bootleg" to R.string.rom_tag_bootleg,
+    "unlicensed" to R.string.rom_tag_unlicensed,
+    "homebrew" to R.string.rom_tag_homebrew,
+    "translation" to R.string.rom_tag_translation
+)
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun CatalogTags(tags: List<String>?, accent: Color) {
+    if (tags.isNullOrEmpty()) return
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        tags.distinct().forEach { tag ->
+            val label = catalogTagLabels[tag] ?: return@forEach
+            CatalogPill(stringResource(label), accent)
         }
     }
 }

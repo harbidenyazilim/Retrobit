@@ -106,6 +106,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.retrobit.app.AppViewModel
 import com.retrobit.app.R
+import com.retrobit.app.ui.components.importStageLabel
 import com.retrobit.app.data.ConsoleCatalog
 import com.retrobit.app.data.DeviceClass
 import com.retrobit.app.data.LibraryGame
@@ -307,7 +308,15 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
         return
     }
 
-    if (catalogVisible) CustomCatalogScreen(
+    val syncingCatalog by vm.syncingCatalog.collectAsStateWithLifecycle()
+    val syncFinished by vm.catalogSyncFinished.collectAsStateWithLifecycle()
+    if (syncingCatalog) {
+        LaunchedEffect(Unit) {
+            catalogVisible = false
+            catalogInitialSource = null
+        }
+        com.retrobit.app.ui.screens.CatalogSyncDialog(vm)
+    } else if (catalogVisible && !syncFinished) CustomCatalogScreen(
         vm = vm,
         initialSource = catalogInitialSource,
         onClose = {
@@ -341,6 +350,15 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
         return
     }
 
+    LaunchedEffect(syncFinished, currentRoute) {
+        if (syncFinished && currentRoute != null) {
+            catalogVisible = false
+            catalogInitialSource = null
+            if (currentRoute != "systems") navController.popBackStack("systems", inclusive = false)
+            vm.consumeCatalogSyncFinished()
+        }
+    }
+
     // Leave library-dependent destinations when an import starts.
     LaunchedEffect(importing) {
         if (importing && !canOpenRouteDuringImport(currentRoute.orEmpty())) {
@@ -371,7 +389,7 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
     // resets on any key or tap, and the slideshow runs in its own dialog window so the screen
     // underneath keeps its focus for when the user comes back.
     val attractEnabled = isTv && settings.supporterUnlocked && settings.attractMode &&
-        !importing && currentRoute != "arcade" && lifecycleState == Lifecycle.State.RESUMED
+        !importing && !syncingCatalog && !catalogVisible && currentRoute != "arcade" && lifecycleState == Lifecycle.State.RESUMED
     val idle = remember { AttractIdleClock() }
     val input = if (!attractEnabled) Modifier else Modifier
         .onPreviewKeyEvent { event ->
@@ -427,7 +445,6 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
                         onArcade = { open("arcade") },
                         onSelectRomFolder = onSelectRomFolder,
                         onCustomCatalog = {
-                            catalogInitialSource = settings.customCatalogSources.singleOrNull()
                             catalogVisible = true
                         }
                     )
@@ -897,8 +914,7 @@ private fun StartupGate(error: Boolean, onRetry: () -> Unit) {
 @Composable
 private fun ImportStatusPill(vm: AppViewModel, modifier: Modifier = Modifier) {
     val progress = vm.importProgress.collectAsStateWithLifecycle().value
-    val scanning = progress == null || progress.scanning
-    val fraction = progress?.fraction?.takeUnless { scanning }
+    val fraction = progress?.fraction
     Surface(
         modifier = modifier.width(300.dp),
         shape = RoundedCornerShape(22.dp),
@@ -910,7 +926,7 @@ private fun ImportStatusPill(vm: AppViewModel, modifier: Modifier = Modifier) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(if (scanning) R.string.import_stage_prepare else R.string.import_stage_games),
+                    importStageLabel(progress),
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,

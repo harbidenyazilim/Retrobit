@@ -18,6 +18,9 @@ Google Play Billing 9.1.0 includes the following transitive dependencies:
 Libretro-Thumbnails filename index (assets/boxart_index.bin)
 Retrobit derives this offline lookup index from public repository file listings at https://github.com/libretro-thumbnails. The APK contains filenames from those listings and no box-art images from the project. Optional artwork is fetched at runtime when a user looks up a cover. Opening the library or importing games can also trigger cover requests automatically.
 
+Libretro database cheat filename index (assets/cheat_paths.zip)
+Retrobit derives this index from file listings by libretro-database contributors at https://github.com/libretro/libretro-database/tree/master/cht. The build tool filters these paths by console and compresses them. Cheat files are downloaded on demand.
+
 The Apache License 2.0 text is included as Apache-2.0.txt. Font licenses are provided in their individual OFL files in this directory.
 
 Retrobit adapted selected GPL-3.0 architecture, algorithms, and fixes for cheat handling,
