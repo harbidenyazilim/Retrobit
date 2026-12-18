@@ -1127,9 +1127,11 @@ private fun SystemInfo(
 // TV's default focus pivot puts the left edge at 30% of the row, which
 // competes with scrollToItem and leaves two half-cards after focus returns.
 @OptIn(ExperimentalFoundationApi::class)
-private object CenterCarouselFocus : BringIntoViewSpec {
+private object SelectionDrivenCarousel : BringIntoViewSpec {
+    // onCardFocused updates the selection. Let the one LazyList effect below
+    // move it, even when several D-pad events arrive during a scroll.
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-        offset + (size - containerSize) / 2f
+        0f
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1181,7 +1183,7 @@ internal fun SystemCarousel(
         val available = (maxHeight - 16.dp).coerceIn(64.dp, 118.dp)
         val panelHeight = if (tv) available else minOf(available, (panelWidth * 0.68f).coerceAtLeast(64.dp))
         val side = ((rowWidth - panelWidth) / 2).coerceAtLeast(0.dp)
-        CompositionLocalProvider(LocalBringIntoViewSpec provides CenterCarouselFocus) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides SelectionDrivenCarousel) {
             LazyRow(
                 state = listState,
                 flingBehavior = rememberSnapFlingBehavior(listState),
