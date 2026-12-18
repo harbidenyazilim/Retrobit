@@ -1,6 +1,8 @@
 package com.retrobit.app.ui
 
 import com.retrobit.app.ui.components.LocalConstrained
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.retrobit.app.ui.components.LocalUiEffects
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.data.UiEffect
@@ -245,15 +247,8 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
         }
     }
 
-    // Cover work only runs while the app is on screen, and restarts once an import has landed so
-    // new games pick up their artwork without the next visit to the library paying for it.
-    LaunchedEffect(lifecycleState, libraryLoaded) {
-        if (lifecycleState == Lifecycle.State.RESUMED) {
-            vm.checkPendingReviewAndShop()
-            if (libraryLoaded) vm.prefetchCovers()
-        } else {
-            vm.cancelPrefetch()
-        }
+    LaunchedEffect(lifecycleState) {
+        if (lifecycleState == Lifecycle.State.RESUMED) vm.checkPendingReviewAndShop()
     }
     LaunchedEffect(pendingInAppReview, lifecycleState) {
         if (pendingInAppReview && lifecycleState == Lifecycle.State.RESUMED) {
@@ -266,10 +261,6 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
             vm.consumeInAppReview()
         }
     }
-    LaunchedEffect(importing) {
-        if (!importing) vm.prefetchCovers()
-    }
-
     if (!settingsLoaded || !libraryLoaded) {
         StartupGate(error = libraryError, onRetry = vm::retryLibraryLoad)
         return
@@ -306,6 +297,22 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
     if (!splashDismissed) {
         RetrobitSplashOverlay(onFinished = { splashDismissed = true })
         return
+    }
+
+    // One owner for background indexing. On TV, let the first interactive frame draw
+    // before competing with navigation for CPU. Visible covers still load on demand.
+    val deferIndex = LocalConstrained.current
+    LaunchedEffect(lifecycleState, importing, deferIndex) {
+        if (lifecycleState != Lifecycle.State.RESUMED || importing) return@LaunchedEffect
+        try {
+            if (deferIndex) androidx.compose.runtime.withFrameNanos { }
+            vm.library.map { it.size }.distinctUntilChanged().collect {
+                vm.cancelPrefetch()
+                vm.prefetchCovers()
+            }
+        } finally {
+            vm.cancelPrefetch()
+        }
     }
 
     val syncingCatalog by vm.syncingCatalog.collectAsStateWithLifecycle()

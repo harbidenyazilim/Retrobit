@@ -241,6 +241,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val coverLoading = mutableSetOf<String>()
     private var prefetchJob: Job? = null
+    private var hydrationJob: Job? = null
 
     private val _gameMetadata = MutableStateFlow<Map<String, GameMetadata>>(emptyMap())
     val gameMetadata: StateFlow<Map<String, GameMetadata>> = _gameMetadata.asStateFlow()
@@ -405,11 +406,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = library.value
         if (snapshot.isEmpty() || _importing.value) return
         val customMap = settings.value.customCovers
-        viewModelScope.launch(Dispatchers.Default + vmErrorHandler) {
+        hydrationJob?.cancel()
+        hydrationJob = viewModelScope.launch(Dispatchers.Default + vmErrorHandler) {
             coverRepository.ensureCacheLoaded()
             val currentCovers = _coverUrls.value
             val batch = HashMap<String, String?>()
             for (game in snapshot) {
+                if (!isActive) return@launch
                 val key = "lib:${game.id}"
                 val custom = customMap[game.id]?.takeIf { File(it).exists() }
                 if (custom != null) {
@@ -447,16 +450,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ?: covers["lib:${game.id}"]
             ?: game.coverUrl
 
-    /**
-     * Resolves covers for the entire library in one ~40 ms offline batch against the bundled
-     * 24,262-title Libretro-Thumbnails index (zero HTTP HEAD storms on large 3,700+ ROM sets).
-     * Games absent from the index still fall back lazily via [ensureCover] when visible on screen.
-     */
+    /** Only index the current snapshot. Visible misses still use ensureCover. */
     fun prefetchCovers() {
+        val snapshot = library.value
+        if (snapshot.isEmpty() || prefetchJob?.isActive == true || _importing.value) return
         hydrateKnownCovers()
-        if (prefetchJob?.isActive == true || _importing.value) return
-        prefetchJob = viewModelScope.launch(Dispatchers.Default) {
-            val snapshot = library.first { it.isNotEmpty() }
+        prefetchJob = viewModelScope.launch(Dispatchers.Default + vmErrorHandler) {
             if (!isActive || _importing.value) return@launch
             val resolved = coverRepository.resolveIndexedBatch(snapshot)
             if (resolved.isNotEmpty()) {
@@ -473,6 +472,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelPrefetch() {
+        hydrationJob?.cancel()
+        hydrationJob = null
         prefetchJob?.cancel()
         prefetchJob = null
     }
@@ -837,7 +838,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val targetGame = added.firstOrNull() ?: games.first()
                 emit(R.string.cloud_game_added, if (added.isNotEmpty()) added.size else games.size)
                 refreshStorage()
-                prefetchCovers()
                 if (request is ExternalImportRequest.Rom) {
                     playLibrary(targetGame)
                 }
@@ -887,7 +887,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val added = libraryRepository.addLibraryGames(games)
                 emit(R.string.cloud_game_added, if (added.isNotEmpty()) added.size else games.size)
                 refreshStorage()
-                prefetchCovers()
             } else {
                 emit(R.string.external_import_invalid)
             }
@@ -1169,7 +1168,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _importing.value = false
                 _importProgress.value = null
                 refreshBiosFiles()
-                if (library.value.isNotEmpty()) prefetchCovers()
             }
         }
     }
@@ -1210,7 +1208,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _importing.value = false
                 _importProgress.value = null
                 refreshBiosFiles()
-                if (library.value.isNotEmpty()) prefetchCovers()
             }
         }
     }

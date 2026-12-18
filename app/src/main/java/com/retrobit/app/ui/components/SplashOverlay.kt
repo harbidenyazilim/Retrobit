@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -112,7 +111,7 @@ fun RetrobitSplashOverlay(onFinished: () -> Unit) {
         launch {
             dividerWidth.animateTo(1f, tween(420, easing = SplashOut))
         }
-        launch {
+        if (!constrained) launch {
             sweepProgress.animateTo(1.35f, tween(680, easing = LinearEasing))
         }
         delay(150)
@@ -129,7 +128,7 @@ fun RetrobitSplashOverlay(onFinished: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .alpha(exitAlpha.value)
+            .graphicsLayer { alpha = exitAlpha.value }
             .background(Brush.verticalGradient(listOf(SplashBgTop, SplashBgBottom)))
             .focusRequester(focusRequester)
             .focusable()
@@ -208,7 +207,7 @@ fun RetrobitSplashOverlay(onFinished: () -> Unit) {
                 Box(
                     Modifier
                         .size(logoSize + 44.dp)
-                        .alpha(glowAlpha.value)
+                        .graphicsLayer { alpha = glowAlpha.value }
                         .background(
                             Brush.radialGradient(
                                 listOf(
@@ -252,9 +251,12 @@ fun RetrobitSplashOverlay(onFinished: () -> Unit) {
 
             Box(
                 modifier = Modifier
-                    .width((if (isTv) 220.dp else 180.dp) * dividerWidth.value.coerceAtLeast(0.01f))
+                    .width(if (isTv) 220.dp else 180.dp)
                     .height(2.5.dp)
-                    .alpha(dividerWidth.value)
+                    .graphicsLayer {
+                        scaleX = dividerWidth.value.coerceAtLeast(0.01f)
+                        alpha = dividerWidth.value
+                    }
                     .clip(RoundedCornerShape(50))
                     .background(
                         Brush.horizontalGradient(
@@ -273,7 +275,7 @@ fun RetrobitSplashOverlay(onFinished: () -> Unit) {
                 letterSpacing = if (isTv) 3.8.sp else 2.8.sp,
                 color = SplashGold.copy(alpha = 0.92f),
                 textAlign = TextAlign.Center,
-                modifier = Modifier.alpha(sloganAlpha.value)
+                modifier = Modifier.graphicsLayer { alpha = sloganAlpha.value }
             )
         }
     }
