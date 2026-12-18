@@ -1,6 +1,10 @@
 package com.retrobit.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.runtime.CompositionLocalProvider
 import com.retrobit.app.ui.components.LocalConstrained
 import com.retrobit.app.ui.components.LocalUiEffects
 import com.retrobit.app.data.UiEffect
@@ -1120,6 +1124,15 @@ private fun SystemInfo(
     }
 }
 
+// TV's default focus pivot puts the left edge at 30% of the row, which
+// competes with scrollToItem and leaves two half-cards after focus returns.
+@OptIn(ExperimentalFoundationApi::class)
+private object CenterCarouselFocus : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        offset + (size - containerSize) / 2f
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SystemCarousel(
     systems: List<CarouselEntry>,
@@ -1168,32 +1181,34 @@ internal fun SystemCarousel(
         val available = (maxHeight - 16.dp).coerceIn(64.dp, 118.dp)
         val panelHeight = if (tv) available else minOf(available, (panelWidth * 0.68f).coerceAtLeast(64.dp))
         val side = ((rowWidth - panelWidth) / 2).coerceAtLeast(0.dp)
-        LazyRow(
-            state = listState,
-            flingBehavior = rememberSnapFlingBehavior(listState),
-            contentPadding = PaddingValues(horizontal = side),
-            horizontalArrangement = Arrangement.spacedBy(spacing),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.width(rowWidth).fillMaxHeight()
-        ) {
-            itemsIndexed(systems, key = { _, c -> c.id }, contentType = { _, _ -> "system" }) { i, console ->
-                val requester = remember(console.id) { FocusRequester() }
-                DisposableEffect(console.id) {
-                    cardRequesters[console.id] = requester
-                    onDispose { cardRequesters.remove(console.id) }
+        CompositionLocalProvider(LocalBringIntoViewSpec provides CenterCarouselFocus) {
+            LazyRow(
+                state = listState,
+                flingBehavior = rememberSnapFlingBehavior(listState),
+                contentPadding = PaddingValues(horizontal = side),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.width(rowWidth).fillMaxHeight()
+            ) {
+                itemsIndexed(systems, key = { _, c -> c.id }, contentType = { _, _ -> "system" }) { i, console ->
+                    val requester = remember(console.id) { FocusRequester() }
+                    DisposableEffect(console.id) {
+                        cardRequesters[console.id] = requester
+                        onDispose { cardRequesters.remove(console.id) }
+                    }
+                    SystemPanel(
+                        console = console,
+                        count = if (console.isGameCorner) GameId.entries.size else counts[console.id] ?: 0,
+                        distance = abs(i - index).coerceAtMost(2),
+                        focused = focused && i == index,
+                        focusRequester = requester,
+                        onFocused = { onCardFocused(i) },
+                        onTap = { onTapPanel(i) },
+                        height = panelHeight,
+                        compact = !tv && panelWidth < 155.dp,
+                        modifier = Modifier.width(panelWidth)
+                    )
                 }
-                SystemPanel(
-                    console = console,
-                    count = if (console.isGameCorner) GameId.entries.size else counts[console.id] ?: 0,
-                    distance = abs(i - index).coerceAtMost(2),
-                    focused = focused && i == index,
-                    focusRequester = requester,
-                    onFocused = { onCardFocused(i) },
-                    onTap = { onTapPanel(i) },
-                    height = panelHeight,
-                    compact = !tv && panelWidth < 155.dp,
-                    modifier = Modifier.width(panelWidth)
-                )
             }
         }
     }
