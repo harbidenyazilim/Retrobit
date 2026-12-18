@@ -10,6 +10,7 @@ import com.retrobit.app.RetrobitApplication
 import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.ui.screens.PhonePadLan
+import com.retrobit.app.ui.screens.PhonePadLobby
 import com.swordfish.libretrodroid.LibretroDroid
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,6 +39,11 @@ class PhonePadPlayerLatencyTest {
         if (rom.exists()) check(rom.readBytes().contentEquals(cartridge)) else rom.writeBytes(cartridge)
         val game = LibraryGame("qa-phonepad-input-probe-v2", "Game Boy input probe v2", "gb",
             rom.absolutePath, fileName = rom.name)
+        // MuMu exposes a permanent emulated pad. The cartridge reads only port 1.
+        val ports = ControllerPorts()
+        val hardware = android.view.InputDevice.getDeviceIds().toList()
+            .mapNotNull { android.view.InputDevice.getDevice(it) }
+            .filter { ports.isPadCached(it) }.take(3)
         val previous = runBlocking { container.settingsRepository.settings.first() }
         try {
             runBlocking {
@@ -45,24 +51,35 @@ class PhonePadPlayerLatencyTest {
                 if (container.libraryRepository.library.value.none { it.id == game.id }) {
                     check(container.libraryRepository.addLibraryGames(listOf(game)).any { it.id == game.id })
                 }
+                hardware.forEachIndexed { i, pad ->
+                    container.settingsRepository.setGamepadDevicePlayer(pad.descriptor, i + 2)
+                }
                 container.settingsRepository.setStartupBehavior(SettingsData.STARTUP_FRESH)
                 container.settingsRepository.setAutoSaveState(false)
             }
             val intent = Intent(context, RetroPlayerActivity::class.java)
                 .putExtra(RetroPlayerActivity.EXTRA_LIBRARY_ID, game.id)
+            val start = SystemClock.elapsedRealtime()
             ActivityScenario.launch<RetroPlayerActivity>(intent).use {
-                val code = PhonePadLan.newCode()
-                lateinit var host: PhonePadLan.Host
-                instrumentation.runOnMainSync { host = PhonePadLan.Host(code) }
+                Log.i("RetroPerf", "activity_ms=${SystemClock.elapsedRealtime()-start}")
+                lateinit var code: String
+                instrumentation.runOnMainSync {
+                    PhonePadLobby.start()
+                    code = checkNotNull(PhonePadLobby.code)
+                }
                 try {
                     if (useExternalPeer) verifyExternalTaps(context.cacheDir, code)
                     else measureLoopback(code)
                 } finally {
-                    instrumentation.runOnMainSync { host.close() }
+                    instrumentation.runOnMainSync { PhonePadLobby.stop() }
                 }
             }
         } finally {
             runBlocking {
+                hardware.forEach { container.settingsRepository.setGamepadDevicePlayer(it.descriptor, null) }
+                previous.gamepadDevicePlayers.forEach { (key, seat) ->
+                    container.settingsRepository.setGamepadDevicePlayer(key, seat)
+                }
                 container.settingsRepository.setStartupBehavior(previous.startupBehavior)
                 container.settingsRepository.setAutoSaveState(previous.autoSaveState)
             }
@@ -76,6 +93,7 @@ class PhonePadPlayerLatencyTest {
             ready.set(connected && layout.substringBefore('/') == "gb")
         }.use { client ->
             await("Game Boy layout acknowledgement", timeout = 25_000) { ready.get() }
+            instrumentation.runOnMainSync { PhonePadLobby.showCode = false }
             awaitFreshCartridge()
             val samples = List(32) { index ->
                 val start = SystemClock.elapsedRealtimeNanos()

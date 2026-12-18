@@ -102,6 +102,20 @@ class PhonePadCoreReadTest {
         val resetFrame = resetQueued.get(3, TimeUnit.SECONDS)
         compose.waitUntil(5_000) { frames.get() >= resetFrame + 5 }
         assertEquals(2, ram(view, 0))
+
+        // Measure the Java input queue through the actual core. This excludes the
+        // physical transport and display, and includes the observation round trip.
+        val samples = List(24) { i ->
+            val start = android.os.SystemClock.elapsedRealtimeNanos()
+            view.sendKeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_A, 0)
+            compose.waitUntil(5_000) { ram(view, 0) == 3 + i }
+            val micros = (android.os.SystemClock.elapsedRealtimeNanos()-start)/1000
+            view.sendKeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_A, 0)
+            compose.waitUntil(5_000) { ram(view, 1) == 0 }
+            micros
+        }.sorted()
+        android.util.Log.i("RetroPerf", "core_key_us p50=${samples[11]} p95=${samples[22]}")
+
     }
 
     private fun ram(view: GLRetroView, address: Int): Int {
