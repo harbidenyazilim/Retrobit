@@ -713,7 +713,7 @@
     <string name="help_bios_title">Situação dos arquivos de BIOS</string>
     <string name="help_bios_desc">Arquivos de BIOS fornecidos por você, guardados no diretório privado de sistema do Retrobit:</string>
     <string name="help_controls_shortcuts_title">Atalhos dentro do jogo</string>
-    <string name="help_controls_shortcuts_body">• Pausa / menu: Start + Select, L1 + R1 + Start ou L3 + R3\n• Segure L1 + R1 · Avanço rápido\n• Até 4 jogadores: misture gamepads USB/Bluetooth, PhonePads por Wi-Fi e um teclado físico, tudo junto.</string>
+    <string name="help_controls_shortcuts_body">• Pausa / menu: Start + Select, L1 + R1 + Start ou L3 + R3\n• Segure L1 + R2 · Avanço rápido (1 s)\n• Até 4 jogadores: misture gamepads USB/Bluetooth, PhonePads por Wi-Fi e um teclado físico, tudo junto.</string>
     <string name="help_controls_gamepad_title">Detecção automática e ajuste do gamepad</string>
     <string name="help_controls_gamepad_body">Controles Xbox, PlayStation, Nintendo, 8BitDo, Logitech e genéricos de Android são reconhecidos automaticamente. Use Configurações → Gamepad para ajustar a zona morta radial, a curva de resposta dos analógicos, a vibração, o turbo, os presets por console e o testador visual de controle ao vivo.</string>
     <string name="help_controls_keyboard_title">Mapeamento de teclado físico</string>
@@ -1000,7 +1000,7 @@
     <string name="rom_tag_unlicensed">Sem licença</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Tradução</string>
-    <string name="player_speed_hold">Segure L1 + R1</string>
+    <string name="player_speed_hold">Segure L1 + R2 (1 s)</string>
     <string name="import_zip_batch">Arquivo %1$d / %2$d</string>
     <string name="cloud_connecting">Conectando…</string>
 </resources>

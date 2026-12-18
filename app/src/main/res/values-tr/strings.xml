@@ -713,7 +713,7 @@
     <string name="help_bios_title">BIOS dosyaları durumu</string>
     <string name="help_bios_desc">Retrobit\'in özel sistem klasöründe yüklü kullanıcı BIOS dosyaları:</string>
     <string name="help_controls_shortcuts_title">Oyun içi kısayollar</string>
-    <string name="help_controls_shortcuts_body">• Duraklat / Menü: Start + Select, L1 + R1 + Start veya L3 + R3\n• Oyun hızını değiştir: L1 ve R1 tuşlarını birlikte basılı tut\n• 4 oyuncuya kadar: USB/Bluetooth gamepad\'leri, Wi-Fi PhonePad\'leri ve fiziksel klavyeyi birlikte kullanabilirsin.</string>
+    <string name="help_controls_shortcuts_body">• Duraklat / Menü: Start + Select, L1 + R1 + Start veya L3 + R3\n• Oyun hızını değiştir: L1 ve R2 tuşlarını birlikte basılı tut (1 sn)\n• 4 oyuncuya kadar: USB/Bluetooth gamepad\'leri, Wi-Fi PhonePad\'leri ve fiziksel klavyeyi birlikte kullanabilirsin.</string>
     <string name="help_controls_gamepad_title">Gamepad otomatik tanıma ve hassasiyet</string>
     <string name="help_controls_gamepad_body">Xbox, PlayStation, Nintendo, 8BitDo, Logitech ve genel Android gamepad\'ler otomatik tanınır. Ayarlar → Gamepad menüsünden dairesel ölü bölge, analog eğri, titreşim, turbo, konsol hazır ayarları ve canlı görsel gamepad test aracına ulaşabilirsin.</string>
     <string name="help_controls_keyboard_title">Fiziksel klavye tuşları</string>
@@ -1000,7 +1000,7 @@
     <string name="rom_tag_unlicensed">Lisanssız</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Çeviri</string>
-    <string name="player_speed_hold">L1 + R1 basılı tut</string>
+    <string name="player_speed_hold">L1 + R2 basılı tut (1 sn)</string>
     <string name="import_zip_batch">Arşiv %1$d / %2$d</string>
     <string name="cloud_connecting">Bağlanıyor…</string>
 </resources>

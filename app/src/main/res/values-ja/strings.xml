@@ -710,7 +710,7 @@
     <string name="help_bios_title">BIOSファイルの状態</string>
     <string name="help_bios_desc">ユーザーが用意し、Retrobitの内部システムフォルダーに保存されたBIOSファイル:</string>
     <string name="help_controls_shortcuts_title">プレイ中のショートカット</string>
-    <string name="help_controls_shortcuts_body">• ポーズ / メニュー: Start + Select、L1 + R1 + Start、または L3 + R3\n• L1 + R1 を長押し · 早送り\n• 最大4プレイヤー: USB/Bluetoothのゲームパッド、Wi-Fi PhonePad、外付けキーボードを、そのまま混ぜて使えます。</string>
+    <string name="help_controls_shortcuts_body">• ポーズ / メニュー: Start + Select、L1 + R1 + Start、または L3 + R3\n• L1 + R2 を長押し · 早送り (1秒)\n• 最大4プレイヤー: USB/Bluetoothのゲームパッド、Wi-Fi PhonePad、外付けキーボードを、そのまま混ぜて使えます。</string>
     <string name="help_controls_gamepad_title">ゲームパッドの自動検出と調整</string>
     <string name="help_controls_gamepad_body">Xbox、PlayStation、Nintendo、8BitDo、Logitech、汎用のAndroidコントローラーは自動的に認識されます。設定 → ゲームパッドで、円形のデッドゾーン、スティックの応答カーブ、振動、ターボ連射、コンソール別のプリセット、実際に動かして確かめるコントローラーテスターを調整できます。</string>
     <string name="help_controls_keyboard_title">外付けキーボードの割り当て</string>
@@ -997,7 +997,7 @@
     <string name="rom_tag_unlicensed">非公認</string>
     <string name="rom_tag_homebrew">ホームブリュー</string>
     <string name="rom_tag_translation">翻訳</string>
-    <string name="player_speed_hold">L1 + R1 を長押し</string>
+    <string name="player_speed_hold">L1 + R2 を長押し (1秒)</string>
     <string name="import_zip_batch">アーカイブ %1$d / %2$d</string>
     <string name="cloud_connecting">接続中…</string>
 </resources>

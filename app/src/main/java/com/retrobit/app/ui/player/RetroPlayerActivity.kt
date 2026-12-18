@@ -442,6 +442,7 @@ class RetroPlayerActivity : AppCompatActivity() {
         val source = PhysicalKeySource(event.deviceId, key, bindingId)
         val remapped = if (key == event.keyCode) event else GamepadInput.remap(event, key)
         val sampleLatency = PhonePadLan.isRemoteDevice(event.deviceId) || ports.isPadKeyCached(event.source, event.device)
+        if (sampleLatency && event.action == KeyEvent.ACTION_DOWN) controller.lastPadId = event.deviceId
         return dispatchPhysicalKeyEvent(remapped, source, eventTime, receivedAt, sampleLatency)
     }
 
@@ -464,9 +465,21 @@ class RetroPlayerActivity : AppCompatActivity() {
         return handled
     }
 
+    private fun speedKey(device: Int, key: Int, down: Boolean, axis: Boolean = false) {
+        if (key != KeyEvent.KEYCODE_BUTTON_L1 && key != KeyEvent.KEYCODE_BUTTON_R2) return
+        if (controller.shoulders.update(device, key, down, axis)) {
+            controller.shoulders.startHold(device, lifecycleScope) {
+                if (hasWindowFocus() && gameplayInputActive() && !controller.emulationPaused) {
+                    controller.onSpeedHold?.invoke()
+                }
+            }
+        }
+    }
+
     private fun dispatchPhysicalKeyEvent(event: KeyEvent, source: PhysicalKeySource): Boolean {
         val deviceId = event.deviceId
         val physical = GamepadInput.canonicalKey(event.keyCode)
+        if (event.action == KeyEvent.ACTION_UP || event.isCanceled) speedKey(deviceId, physical, false)
         val confirm = physical in setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)
         if (event.action == KeyEvent.ACTION_UP && event.isCanceled) {
             if (confirm) GamepadKeyGuard.consumeCenterUp()
@@ -529,6 +542,7 @@ class RetroPlayerActivity : AppCompatActivity() {
             uiSounds?.observeKey(event)
         }
         if (gameplay) {
+            if (down && !wasDown && event.repeatCount == 0 && !event.isCanceled) speedKey(deviceId, physical, true)
             if (physical in menuComboKeys) trackComboKey(event.deviceId)
         }
         if (!gameplay && physical in menuComboKeys && !down && menuCombo.release(source)) {
@@ -906,6 +920,9 @@ class RetroPlayerActivity : AppCompatActivity() {
         val source = deviceId to key
         val target = port to gamepadKey(key, device)
         val previous = if (pressed) axisCoreTargets.put(source, target) else axisCoreTargets.remove(source)
+        if (key == KeyEvent.KEYCODE_BUTTON_R2 && pressed != (previous != null)) {
+            speedKey(deviceId, key, pressed, axis = true)
+        }
         var forwarded = false
         if (previous != null && previous != target) forwarded = syncCoreKey(view, previous)
         val targetForwarded = syncCoreKey(view, target, sampleMotionDeviceId = deviceId)
@@ -1011,6 +1028,7 @@ class RetroPlayerActivity : AppCompatActivity() {
     }
 
     private fun releaseDeviceInput(deviceId: Int) {
+        controller.shoulders.clear()
         ports.seatFor(deviceId)?.let { port ->
             physicalDirection[port] = 0
             stickDirection[port] = 0
@@ -1046,6 +1064,7 @@ class RetroPlayerActivity : AppCompatActivity() {
     }
 
     private fun resetInput() {
+        controller.shoulders.clear()
         physicalDirection.fill(0)
         stickDirection.fill(0)
         controller.view?.let { view -> for (port in sentDirection.indices) sendMirror(view, port) }

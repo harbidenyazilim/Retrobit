@@ -51,7 +51,6 @@ import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
-import android.view.Window
 import com.retrobit.app.ui.components.GamepadProfiles
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Tv
@@ -294,23 +293,26 @@ internal class ShoulderChord {
 
     fun startHold(device: Int, scope: kotlinx.coroutines.CoroutineScope, onHeld: () -> Unit) {
         timers[device] = scope.launch {
-            delay(600L)
+            delay(1_000L)
             timers.remove(device)
-            if (held[device] == 3) onHeld()
+            if (active(held[device] ?: 0)) onHeld()
         }
     }
 
-    fun update(device: Int, key: Int, down: Boolean): Boolean {
+    private fun active(bits: Int) = bits and 1 != 0 && bits and 6 != 0
+
+    // Some pads report R2 twice. Releasing either source must leave the other active.
+    fun update(device: Int, key: Int, down: Boolean, axis: Boolean = false): Boolean {
         val bit = when (key) {
             KeyEvent.KEYCODE_BUTTON_L1 -> 1
-            KeyEvent.KEYCODE_BUTTON_R1 -> 2
+            KeyEvent.KEYCODE_BUTTON_R2 -> if (axis) 4 else 2
             else -> return false
         }
         val old = held[device] ?: 0
         val next = if (down) old or bit else old and bit.inv()
         if (next == 0) held.remove(device) else held[device] = next
-        if (next != 3) timers.remove(device)?.cancel()
-        return old != 3 && next == 3
+        if (!active(next)) timers.remove(device)?.cancel()
+        return !active(old) && active(next)
     }
 
     fun clear() {
@@ -321,7 +323,9 @@ internal class ShoulderChord {
 }
 
 class PlayerController {
+    internal var lastPadId: Int? = null
     internal val shoulders = ShoulderChord()
+    internal var onSpeedHold: (() -> Unit)? = null
     var session: RetainedPlayerSession = RetainedPlayerSession()
     @Volatile var consoleId: String = ""
     @Volatile var writesAllowed: Boolean = false
@@ -382,7 +386,8 @@ class PlayerController {
     var onSaveWriteFailed: (() -> Unit)? = null
 
     fun resolvedShader(id: String): String {
-        if (lightweightGeolith(consoleId, constrainedDevice)) return SettingsData.SHADER_DEFAULT
+        if (lightweightGeolith(consoleId, constrainedDevice) && id != SettingsData.SHADER_CRT)
+            return SettingsData.SHADER_DEFAULT
         if (id == SettingsData.SHADER_AUTO) return SettingsData.automaticShader(consoleId, romName, constrainedDevice)
         val handheld = ConsoleCatalog.isHandheld(consoleId) || (consoleId == "genesis" && romName.endsWith(".gg", true))
         return if (handheld && (id == SettingsData.SHADER_APERTURE || id == SettingsData.SHADER_SCANLINE)) {
@@ -391,6 +396,7 @@ class PlayerController {
     }
 
     fun shaderConfigFor(id: String): ShaderConfig {
+        if (lightweightGeolith(consoleId, constrainedDevice)) return ShaderConfig.Default
         return when (resolvedShader(id)) {
             // Sharp reconstructs the source pixels. Only the overlay modulates the scanlines.
             SettingsData.SHADER_CRT -> ShaderConfig.Sharp
@@ -1005,6 +1011,20 @@ internal fun crtOverlayAspect(consoleId: String, romName: String, screenSize: St
     return if (consoleId == "neogeo") 320f / 224f else touchScreenAspect(consoleId, romName)
 }
 
+private val gearExtensions = setOf("gg", "sms", "sg")
+
+// The front-end draws the glass separately. Lock both layers to the same
+// viewport while the overlay is visible, even across core geometry changes.
+internal fun playerViewportAspect(consoleId: String, romName: String, screenSize: String, shader: String): Float {
+    val overlay = shader == SettingsData.SHADER_CRT || shader in SettingsData.SUPPORTER_SHADERS
+    // Gearsystem's 1:1 PAR reports a zero display aspect. This version of
+    // LibretroDroid only falls back to width / height for *negative* aspects.
+    val gear = consoleId == "genesis" && romName.substringAfterLast('.').lowercase() in gearExtensions
+    return if (gear || (overlay && (consoleId == "genesis" || consoleId == "neogeo"))) {
+        crtOverlayAspect(consoleId, romName, screenSize)
+    } else ScreenSize.ratioOf(screenSize)
+}
+
 internal fun playerPrefersLowLatencyAudio(consoleId: String, constrained: Boolean): Boolean =
     consoleId != "gba" && !constrained
 
@@ -1015,13 +1035,16 @@ internal fun neoGeoBootDuration(mvs: Boolean, firstPlay: Boolean, restoring: Boo
     if (mvs && firstPlay && !restoring) 2_400L else 950L
 
 @Composable
-private fun NeoGeoBootMask(mvs: Boolean, duration: Long, running: Boolean, animate: Boolean, onDone: () -> Unit) {
+private fun NeoGeoBootMask(surface: SurfaceView?, mvs: Boolean, restoring: Boolean, duration: Long, running: Boolean, animate: Boolean, onDone: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val constrained = LocalConstrained.current
     val opacity = remember { Animatable(1f) }
     val progress = remember { Animatable(0f) }
-    var remaining by remember(duration) { androidx.compose.runtime.mutableLongStateOf(duration) }
-    LaunchedEffect(running, animate, duration, lifecycle) {
+    // The constrained box advances more slowly through MVS power-on diagnostics.
+    val baseDuration = if (constrained && mvs && !restoring) 4_500L else duration
+    var remaining by remember(baseDuration) { androidx.compose.runtime.mutableLongStateOf(baseDuration) }
+    var checks by remember(surface) { mutableIntStateOf(0) }
+    LaunchedEffect(running, animate, baseDuration, lifecycle, surface) {
         if (!running) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // Only count time while the game can advance, never while the menu is paused.
@@ -1035,70 +1058,32 @@ private fun NeoGeoBootMask(mvs: Boolean, duration: Long, running: Boolean, anima
                 remaining = (remaining - (SystemClock.uptimeMillis() - start)).coerceAtLeast(0L)
                 sweep?.cancel()
             }
+            // Slow boxes may still be displaying the MVS green memory test.
+            // Stop on the first normal picture, failed copy or bounded timeout.
+            if (surface != null && mvs && !restoring) {
+                while (checks < 24) {
+                    checks++
+                    val pixels = kotlinx.coroutines.withTimeoutOrNull(450L) { sampleStartupPicture(surface) } ?: break
+                    val blank = pixels.all { (it and 0xf0f0f0) == 0 }
+                    if (!isMvsMemoryTest(pixels) && (!blank || checks > 6)) break
+                    delay(200)
+                }
+            }
             if (animate) opacity.animateTo(0f, tween(180))
             onDone()
         }
     }
-    val gold = Color(0xFFFFCB72)
-    val cyan = Color(0xFF5CE6F0)
-    val crimson = Color(0xFFFF4166)
-    Box(
-        Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }.background(Color(0xFF080A0E)),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val phase = if (animate && !constrained) progress.value else 0.35f
-            val sweepX = size.width * (-0.32f + phase * 1.65f)
-            val slant = size.height * 0.46f
-            val bandWidth = size.width * 0.065f
-            listOf(crimson, gold, cyan).forEachIndexed { index, tint ->
-                val x = sweepX + (index - 1) * bandWidth * 1.4f
-                val band = Path().apply {
-                    moveTo(x + slant, 0f)
-                    lineTo(x + slant + bandWidth, 0f)
-                    lineTo(x + bandWidth, size.height)
-                    lineTo(x, size.height)
-                    close()
-                }
-                drawPath(band, tint.copy(alpha = if (index == 1) 0.20f else 0.14f))
-                drawLine(tint.copy(alpha = 0.50f), Offset(x + slant, 0f), Offset(x, size.height), 1.dp.toPx())
-            }
-            if (!constrained) {
-                val lineSpacing = 5.dp.toPx()
-                repeat((size.height / lineSpacing).toInt()) { line ->
-                    val y = line * lineSpacing
-                    drawLine(Color.White.copy(alpha = 0.04f), Offset(0f, y), Offset(size.width, y))
-                }
-            }
-        }
-        Column(
-            modifier = Modifier.padding(horizontal = 18.dp).widthIn(max = 390.dp).fillMaxWidth()
-                .background(Color(0xF20B0F15), CutCornerShape(14.dp))
-                .border(1.dp, gold.copy(alpha = 0.38f), CutCornerShape(14.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("NEO GEO", color = gold, style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Black, letterSpacing = 4.sp, maxLines = 1)
-            Text("24-BIT PRO-GEAR · ${if (mvs) "MVS" else "AES"}", color = cyan,
-                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-                val segments = 18
-                val pitch = size.width / segments
-                val filled = if (animate) (progress.value * segments).toInt().coerceAtLeast(1) else segments
-                repeat(segments) { index ->
-                    val tint = when (index) {
-                        in 0..5 -> gold
-                        in 6..11 -> cyan
-                        else -> crimson
-                    }
-                    drawRect(tint.copy(alpha = if (index < filled) 0.95f else 0.19f),
-                        topLeft = Offset(index * pitch, 0f), size = Size(pitch * 0.8f, size.height))
-                }
-            }
-        }
+    NeoGeoMarquee(mvs, constrained, { if (animate) progress.value else 1f },
+        Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
+}
+
+internal fun isMvsMemoryTest(pixels: IntArray): Boolean {
+    var green = 0
+    for (rgb in pixels) {
+        val g = rgb ushr 8 and 255
+        if (g > 150 && g > (rgb ushr 16 and 255) + 80 && g > (rgb and 255) + 65) green++
     }
+    return green > pixels.size / 3
 }
 
 @Composable
@@ -1109,6 +1094,21 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as RetrobitApplication }
+    // Core options are applied once, so wait for persisted preferences before creating the view.
+    val storedSettings = app.container.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = null).value ?: return
+    PlayerContent(game, controller, onExit, app, storedSettings)
+}
+
+@Composable
+private fun PlayerContent(
+    game: LibraryGame,
+    controller: PlayerController,
+    onExit: (String) -> Unit,
+    app: RetrobitApplication,
+    storedSettings: SettingsData
+) {
+    val context = LocalContext.current
     val wallet = remember(app) { ArcadeWalletRepository.get(app) }
     val coreManager = app.container.coreManager
     val libraryRepository = app.container.libraryRepository
@@ -1116,15 +1116,13 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
 
     val console = remember(game.consoleId) { ConsoleCatalog.get(game.consoleId) }
-    val romName = game.pendingEntry?.takeUnless {
+    var romFile by remember(game.id) { mutableStateOf<File?>(null) }
+    val romName = romFile?.name ?: game.pendingEntry?.takeUnless {
         game.isCloudRom || it.substringAfterLast("!/") == NeoGeoZipConverter.PENDING_NEO_ZIP_MARKER
     } ?: game.fileName.ifBlank { game.filePath }
     val lightGeolith = lightweightGeolith(game.consoleId, app.container.constrained)
     var core by remember(game.id) { mutableStateOf(coreManager.coreFor(game.consoleId, romName)) }
     val isTr = remember { java.util.Locale.getDefault().language == "tr" }
-    // Core options are applied once, so wait for persisted preferences before creating the view.
-    val storedSettings = app.container.settingsRepository.settings
-        .collectAsStateWithLifecycle(initialValue = null).value ?: return
     val deviceLayout = rememberDeviceLayout(storedSettings.layoutMode)
     val isTv = deviceLayout == SettingsData.LAYOUT_TV
     val padPresent = isTv || rememberGamepadPresent()
@@ -1141,7 +1139,7 @@ fun PlayerScreen(
     controller.savesDir = coreManager.savesDirectory
     controller.gameId = game.id
     controller.consoleId = game.consoleId
-    DisposableEffect(game.id) {
+    DisposableEffect(game.id, romName) {
         val link = PhoneConsoleLink.publish(context, game.consoleId, romName) {
             controller.coreLoaded && controller.inputReady && !controller.menuOpen
         }
@@ -1223,7 +1221,7 @@ fun PlayerScreen(
     val effectivePs1Enhanced = displayOverride?.ps1EnhancedRes ?: consoleDisplay?.ps1EnhancedRes ?: storedSettings.ps1EnhancedRes
     val requestedShader = displayOverride?.shader ?: consoleDisplay?.shader ?: storedSettings.defaultShader
     controller.romName = romName
-    val preferredShader = if (lightGeolith) SettingsData.SHADER_DEFAULT else requestedShader.let {
+    val preferredShader = if (lightGeolith && requestedShader != SettingsData.SHADER_CRT) SettingsData.SHADER_DEFAULT else requestedShader.let {
         if (!supporterUnlocked && it in SettingsData.SUPPORTER_SHADERS) {
             SettingsData.SHADER_DEFAULT
         } else {
@@ -1286,7 +1284,6 @@ fun PlayerScreen(
 
     var attempt by remember { mutableIntStateOf(0) }
     var coreFile by remember { mutableStateOf<File?>(null) }
-    var romFile by remember { mutableStateOf<File?>(null) }
     var romFailed by remember { mutableStateOf(false) }
     var tokenBlocked by remember(game.id) { mutableStateOf(false) }
     var cacheFailure by remember { mutableStateOf<Int?>(null) }
@@ -1520,44 +1517,15 @@ fun PlayerScreen(
     var runtimeVars by remember(game.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var uiSpeed by remember(game.id) { mutableIntStateOf(controller.fastForwardSpeed) }
     val lastSpeed by rememberUpdatedState(storedSettings.lastFastForwardSpeed)
-    // RetroPlayerActivity consumes gamepad keys before Compose. Observe at the window boundary
-    // and always forward the original event, including both single-button downs and releases.
-    DisposableEffect(context, game.id, controller) {
-        val window = (context as? ComponentActivity)?.window
-        val original = window?.callback
-        if (window == null || original == null) return@DisposableEffect onDispose { }
-        val observer = object : Window.Callback by original {
-            override fun onWindowFocusChanged(hasFocus: Boolean) {
-                if (!hasFocus) controller.shoulders.clear()
-                original.onWindowFocusChanged(hasFocus)
-            }
-
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
-                    if (!controller.inputReady || !controller.coreLoaded || controller.menuOpen || controller.emulationPaused) {
-                        controller.shoulders.clear()
-                    } else if (event.action == KeyEvent.ACTION_UP || event.isCanceled) {
-                        controller.shoulders.update(event.deviceId, event.keyCode, false)
-                    } else if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
-                        controller.shoulders.update(event.deviceId, event.keyCode, true)
-                    ) {
-                        controller.shoulders.startHold(event.deviceId, scope) {
-                            if (controller.inputReady && controller.coreLoaded &&
-                                !controller.menuOpen && !controller.emulationPaused) {
-                                controller.applySpeed(if (controller.fastForwardSpeed > 1) 1 else lastSpeed.coerceAtLeast(2))
-                                uiSpeed = controller.fastForwardSpeed
-                                status = context.getString(R.string.player_speed_row, "${uiSpeed}×")
-                            }
-                        }
-                    }
-                }
-                return original.dispatchKeyEvent(event)
-            }
+    DisposableEffect(controller, game.id) {
+        controller.onSpeedHold = {
+            controller.applySpeed(if (controller.fastForwardSpeed > 1) 1 else lastSpeed.coerceAtLeast(2))
+            uiSpeed = controller.fastForwardSpeed
+            status = context.getString(R.string.player_speed_row, "${uiSpeed}×")
         }
-        window.callback = observer
         onDispose {
             controller.shoulders.clear()
-            if (window.callback === observer) window.callback = original
+            controller.onSpeedHold = null
         }
     }
     val cloud = remember(game.id, attempt) { CloudLaunch() }
@@ -2338,7 +2306,8 @@ fun PlayerScreen(
                         )
                     }
                     GLRetroView(ctx, data).also { view ->
-                        view.aspectRatioOverride = ScreenSize.ratioOf(effectiveScreenSize)
+                        view.aspectRatioOverride = playerViewportAspect(game.consoleId, readyRom.name,
+                            effectiveScreenSize, controller.resolvedShader(currentShader))
                         view.fastForwardAudioMode = storedSettings.ffAudioMode
                         view.audioFilter = desiredAudioFilter(game.consoleId, controller.romName, effectiveSmoothSound)
                         // Activity routes ROM input; the native surface must never steal menu focus.
@@ -2373,9 +2342,13 @@ fun PlayerScreen(
             )
             }
             val resolved = controller.resolvedShader(currentShader)
+            val viewport = playerViewportAspect(game.consoleId, readyRom.name, effectiveScreenSize, resolved)
+            LaunchedEffect(playerView, viewport) {
+                playerView?.let { if (it.aspectRatioOverride != viewport) it.aspectRatioOverride = viewport }
+            }
             val overlay = resolved == SettingsData.SHADER_CRT || resolved in SettingsData.SUPPORTER_SHADERS ||
                 (game.consoleId == "n64" && (resolved == SettingsData.SHADER_LCD || resolved == SettingsData.SHADER_SHARP))
-            if (overlay && !lightGeolith && glError == null) {
+            if (overlay && glError == null) {
                 val ratio = crtOverlayAspect(game.consoleId, readyRom.name, effectiveScreenSize)
                 val align = when (storedSettings.viewportAlignment) {
                     SettingsData.VIEWPORT_TOP -> Alignment.TopCenter
@@ -2560,11 +2533,13 @@ fun PlayerScreen(
         if (showNeoGeoBoot && !frameTimedOut && !frozen) {
             key(viewGeneration) {
                 NeoGeoBootMask(
+                    surface = playerView,
+                    restoring = restoringStartup,
                     mvs = mvsBoot,
                     duration = neoGeoBootDuration(mvsBoot, firstPlay, restoringStartup),
                     running = firstFrameRendered && sessionReady && !menuVisible &&
                         quickSaveSlot == null && !slotBusy,
-                    animate = animatePlayer,
+                    animate = storedSettings.animates(UiEffect.PLAYER),
                     onDone = { neoGeoBootRevealed = true }
                 )
             }
@@ -2826,7 +2801,8 @@ fun PlayerScreen(
                     onCycleScreenSize = {
                         val idx = ScreenSize.ALL_VALUES.indexOf(effectiveScreenSize)
                         val next = ScreenSize.ALL_VALUES[(idx + 1) % ScreenSize.ALL_VALUES.size]
-                        controller.view?.aspectRatioOverride = ScreenSize.ratioOf(next)
+                        controller.view?.aspectRatioOverride = playerViewportAspect(game.consoleId,
+                            controller.romName, next, controller.resolvedShader(currentShader))
                         scope.launch {
                             app.container.settingsRepository.updateGameDisplayPrefs(game.id) {
                                 it.copy(screenSize = next)
@@ -2886,7 +2862,9 @@ fun PlayerScreen(
                     },
                     onModalInputReset = { controller.onInputReset?.invoke() },
                     onPickerVisibility = { controller.pickerOpen = it },
-                    gamepadPrefs = effectiveGamepad,
+                    gamepadPrefs = effectiveGamepad.copy(turboKeys = storedSettings.effectiveTurboKeys(game.id, game.consoleId)),
+                    romName = romName,
+                    lastPad = { controller.lastPadId?.let { android.view.InputDevice.getDevice(it) } },
                     onSaveGamepad = { prefs, applyConsole ->
                         controller.resetControllerInput()
                         if (applyConsole) {
@@ -3669,6 +3647,8 @@ private fun PlayerMenu(
     onModalInputReset: () -> Unit,
     onPickerVisibility: (Boolean) -> Unit,
     gamepadPrefs: GamepadPrefs,
+    romName: String,
+    lastPad: () -> android.view.InputDevice?,
     onSaveGamepad: suspend (GamepadPrefs, Boolean) -> Unit,
     overlayVisible: Boolean,
     showControlsToggle: Boolean,
@@ -3970,7 +3950,7 @@ private fun PlayerMenu(
                                 MenuRow(
                                     Icons.Rounded.Tv,
                                     stringResource(R.string.player_shader, stringResource(shaderLabelRes(currentShader))),
-                                    !lightweightGeolith(game.consoleId, LocalConstrained.current), { shaderPickerOpen = true }, compact = true
+                                    true, { shaderPickerOpen = true }, compact = true
                                 )
                                 MenuRow(
                                     Icons.Rounded.Tv,
@@ -4039,7 +4019,11 @@ private fun PlayerMenu(
                                         { editingTouch = true }, compact = true)
                                 }
                                 MenuRow(Icons.Rounded.SportsEsports, stringResource(R.string.player_gamepad_edit), true,
-                                    { gamepadDraft = gamepadPrefs.copy(mapping = gamepadPrefs.mapping.toMap()) }, compact = true)
+                                    {
+                                        val layout = GamepadProfiles.effectiveLayoutForDevice(lastPad(),
+                                            storedSettings.gamepadDeviceLayouts, gamepadPrefs.layout)
+                                        gamepadDraft = gamepadPrefs.copy(layout = layout, mapping = gamepadPrefs.mapping.toMap())
+                                    }, compact = true)
                                 if (showPhonePad) {
                                     PhonePadMenuRow { phonePadContext.openPhonepad(storedSettings.layoutMode) }
                                 }
@@ -4107,6 +4091,10 @@ private fun PlayerMenu(
     gamepadDraft?.let { initial ->
         CompositionLocalProvider(LocalMenuAccent provides accent) {
             PlayerGamepadEditor(
+                consoleId = game.consoleId,
+                romName = romName,
+                preset = storedSettings.effectiveConsolePreset(game.id, game.consoleId),
+                deviceLayout = lastPad()?.descriptor?.let { storedSettings.gamepadDeviceLayouts[it] },
                 initial = initial,
                 defaultTurboRateHz = storedSettings.gamepadTurboRateHz,
                 consoleName = console?.localizedName(isTr) ?: game.consoleId,
@@ -4117,7 +4105,9 @@ private fun PlayerMenu(
     }
     if (shaderPickerOpen) {
         CompositionLocalProvider(LocalMenuAccent provides accent) {
-            val allShaders = remember { SettingsData.FREE_SHADERS + SettingsData.SUPPORTER_SHADERS }
+            val allShaders = if (lightweightGeolith(game.consoleId, LocalConstrained.current)) {
+                listOf(SettingsData.SHADER_AUTO, SettingsData.SHADER_DEFAULT, SettingsData.SHADER_CRT)
+            } else remember { SettingsData.FREE_SHADERS + SettingsData.SUPPORTER_SHADERS }
             val shaderFocus = remember { FocusRequester() }
             val backFocus = remember { FocusRequester() }
             PlayerModal(
@@ -4562,6 +4552,10 @@ private fun togglePairSwap(mapping: Map<Int, Int>, a: Int, b: Int): Map<Int, Int
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerGamepadEditor(
+    consoleId: String,
+    romName: String,
+    preset: String,
+    deviceLayout: String?,
     initial: GamepadPrefs,
     defaultTurboRateHz: Int,
     consoleName: String,
@@ -4614,6 +4608,7 @@ private fun PlayerGamepadEditor(
     val activeRateHz = (draft.turboRateHz ?: defaultTurboRateHz).coerceIn(5, 20)
 
     PlayerModal(stringResource(R.string.player_gamepad_edit), onBack = onDismiss) {
+        ControllerDiagram(consoleId, consoleName, romName, preset, draft, deviceLayout)
         Text(
             stringResource(R.string.player_gamepad_instant_save_hint),
             style = MaterialTheme.typography.labelSmall,
@@ -5238,7 +5233,7 @@ private fun ShaderPackOverlay(packId: String, modifier: Modifier = Modifier) {
             drawRect(brush)
             drawRect(vignette)
             drawRect(sheen, size = topBand)
-            drawPath(rim, Color(0xD9080605))
+            drawPath(rim, Color(0xFF080605))
             drawPath(glass, Color(0x33FFE5C5), style = reflection)
         }
     })

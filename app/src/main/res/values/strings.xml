@@ -716,7 +716,7 @@
     <string name="help_bios_title">BIOS files status</string>
     <string name="help_bios_desc">User-supplied BIOS files stored inside Retrobit\'s private system directory:</string>
     <string name="help_controls_shortcuts_title">In-game shortcuts</string>
-    <string name="help_controls_shortcuts_body">• Pause / Menu: Start + Select, L1 + R1 + Start, or L3 + R3\n• Toggle fast-forward: hold L1 and R1 together\n• Up to 4 players: mix USB/Bluetooth gamepads, Wi-Fi PhonePads, and a physical keyboard seamlessly.</string>
+    <string name="help_controls_shortcuts_body">• Pause / Menu: Start + Select, L1 + R1 + Start, or L3 + R3\n• Toggle fast-forward: hold L1 and R2 together (1 s)\n• Up to 4 players: mix USB/Bluetooth gamepads, Wi-Fi PhonePads, and a physical keyboard seamlessly.</string>
     <string name="help_controls_gamepad_title">Gamepad auto-detection &amp; tuning</string>
     <string name="help_controls_gamepad_body">Xbox, PlayStation, Nintendo, 8BitDo, Logitech, and generic Android controllers are recognized automatically. Use Settings → Gamepad to adjust radial deadzone, stick response curve, rumble, turbo autofire, per-console presets, and the live visual controller tester.</string>
     <string name="help_controls_keyboard_title">Physical keyboard mapping</string>
@@ -1003,7 +1003,7 @@
     <string name="rom_tag_unlicensed">Unlicensed</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Translation</string>
-    <string name="player_speed_hold">Hold L1 + R1</string>
+    <string name="player_speed_hold">Hold L1 + R2 (1 s)</string>
     <string name="import_zip_batch">Archive %1$d / %2$d</string>
     <string name="cloud_connecting">Connecting…</string>
 </resources>

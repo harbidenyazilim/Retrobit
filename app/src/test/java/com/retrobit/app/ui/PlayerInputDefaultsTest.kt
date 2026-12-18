@@ -24,16 +24,18 @@ class PlayerInputDefaultsTest {
         var toggles = 0
         fun pressBoth() {
             chord.update(1, KeyEvent.KEYCODE_BUTTON_L1, true)
-            if (chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, true)) chord.startHold(1, this) { toggles++ }
+            if (chord.update(1, KeyEvent.KEYCODE_BUTTON_R2, true)) chord.startHold(1, this) { toggles++ }
         }
         pressBoth()
         kotlinx.coroutines.delay(30)
         assertEquals(0, toggles)
-        chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, false)
+        chord.update(1, KeyEvent.KEYCODE_BUTTON_R2, false)
         pressBoth()
         chord.clear()
         pressBoth()
         kotlinx.coroutines.delay(700)
+        assertEquals(0, toggles)
+        kotlinx.coroutines.delay(450)
         assertEquals(1, toggles)
         pressBoth()
         kotlinx.coroutines.delay(650)
@@ -62,7 +64,8 @@ class PlayerInputDefaultsTest {
             }
             controller.consoleId = "neogeo"
             controller.constrainedDevice = true
-            assertEquals(SettingsData.SHADER_DEFAULT, controller.resolvedShader(SettingsData.SHADER_CRT))
+            assertEquals(SettingsData.SHADER_DEFAULT, controller.resolvedShader(SettingsData.SHADER_AUTO))
+            assertEquals(SettingsData.SHADER_CRT, controller.resolvedShader(SettingsData.SHADER_CRT))
             assertEquals(ShaderConfig.Default, controller.shaderConfigFor(SettingsData.SHADER_CRT))
         } finally {
             controller.dispose()
@@ -95,10 +98,23 @@ class PlayerInputDefaultsTest {
         }
     }
 
+    @Test fun triggerAxisAndDigitalButtonShareOneHold() {
+        val chord = ShoulderChord()
+        val key = KeyEvent.KEYCODE_BUTTON_R2
+        check(!chord.update(1, KeyEvent.KEYCODE_BUTTON_L1, true))
+        check(!chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, true))
+        check(chord.update(1, key, true, axis = true))
+        check(!chord.update(1, key, true))
+        check(!chord.update(1, key, false, axis = true))
+        check(!chord.update(1, key, true))
+        check(!chord.update(1, key, false))
+        check(chord.update(1, key, true))
+    }
+
     @Test fun shouldersToggleOnlyOnTheSamePadsChordEdge() {
         val chord = ShoulderChord()
         val left = KeyEvent.KEYCODE_BUTTON_L1
-        val right = KeyEvent.KEYCODE_BUTTON_R1
+        val right = KeyEvent.KEYCODE_BUTTON_R2
         assertFalse(chord.update(1, left, true))
         assertFalse(chord.update(2, right, true))
         assertTrue(chord.update(1, right, true))
@@ -107,5 +123,17 @@ class PlayerInputDefaultsTest {
         assertTrue(chord.update(1, left, true))
         chord.clear()
         assertFalse(chord.update(1, left, true))
+    }
+
+    @Test fun padLabelsFollowTheCoreAndSwappedKeys() {
+        val a = KeyEvent.KEYCODE_BUTTON_A
+        val b = KeyEvent.KEYCODE_BUTTON_B
+        fun label(console: String, rom: String, prefs: GamepadPrefs = GamepadPrefs()) =
+            com.retrobit.app.ui.player.mappedConsoleKeys(console, rom, "default", prefs)[a]
+        assertEquals("B", label("neogeo", "test.neo"))
+        assertEquals("A", label("neogeo", "test.neo", GamepadPrefs(SettingsData.GAMEPAD_CUSTOM, mapOf(a to b))))
+        assertEquals("2", label("genesis", "test.sms"))
+        assertEquals("2", label("genesis", "test.sg"))
+        assertEquals("C", label("genesis", "test.md"))
     }
 }

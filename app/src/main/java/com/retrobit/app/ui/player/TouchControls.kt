@@ -362,6 +362,23 @@ private fun radialFourButtons(
     TouchButton(top, 0.56f, 0.20f, 50.dp, topColor, KeyEvent.KEYCODE_BUTTON_X)
 )
 
+internal fun consoleKeyLabels(console: String, rom: String, digital: Boolean): Map<Int, String> {
+    val layout = touchLayoutFor(console, rom, if (digital) TouchLayoutProfiles.DIGITAL else "")
+    return buildMap {
+        layout.face.filter { it.key != 0 }.forEach {
+            put(it.key, when (it.label) {
+                PS_CROSS -> "×"
+                PS_TRIANGLE -> "△"
+                PS_CIRCLE -> "○"
+                PS_SQUARE -> "□"
+                else -> it.label
+            })
+        }
+        (layout.left + layout.right + layout.center).forEach { put(it.key, it.label) }
+        if (console == "genesis" && rom.endsWith(".sms", true)) put(KeyEvent.KEYCODE_BUTTON_START, "PAUSE")
+    }
+}
+
 private fun touchLayoutFor(consoleId: String, romName: String, profile: String = ""): TouchLayout {
     val ext = romName.substringAfterLast('.', "").lowercase(Locale.ROOT)
     val useRadial = profile == SettingsData.TOUCH_PRESET_RADIAL
@@ -378,7 +395,7 @@ private fun touchLayoutFor(consoleId: String, romName: String, profile: String =
             left = listOf(L1), right = listOf(R1)
         )
         // Master System and Game Gear only have buttons 1 and 2 plus Pause/Start.
-        "genesis" -> if (ext == "sms" || ext == "gg") {
+        "genesis" -> if (ext == "sms" || ext == "gg" || ext == "sg") {
             TouchLayout(twoButtons("1", "2", Neutral), 168.dp, 116.dp, center = listOf(START))
         } else {
             TouchLayout(

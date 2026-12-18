@@ -740,7 +740,7 @@
     <string name="help_bios_title">Estado de archivos BIOS</string>
     <string name="help_bios_desc">Archivos BIOS propios almacenados en la carpeta privada del sistema de Retrobit:</string>
     <string name="help_controls_shortcuts_title">Atajos dentro del juego</string>
-    <string name="help_controls_shortcuts_body">• Pausa / Menú: Start + Select, L1 + R1 + Start o L3 + R3\n• Mantén L1 + R1 · Avance rápido\n• Hasta 4 jugadores: combina mandos USB/Bluetooth, PhonePad Wi-Fi y teclado físico sin cortes.</string>
+    <string name="help_controls_shortcuts_body">• Pausa / Menú: Start + Select, L1 + R1 + Start o L3 + R3\n• Mantén L1 + R2 · Avance rápido (1 s)\n• Hasta 4 jugadores: combina mandos USB/Bluetooth, PhonePad Wi-Fi y teclado físico sin cortes.</string>
     <string name="help_controls_gamepad_title">Detección automática y ajuste de mandos</string>
     <string name="help_controls_gamepad_body">Los mandos Xbox, PlayStation, Nintendo, 8BitDo, Logitech y Android genéricos se detectan automáticamente. Usa Ajustes → Mando para calibrar la zona muerta radial, curva analógica, vibración, turbo, preajustes por consola y el probador visual en vivo.</string>
     <string name="help_controls_keyboard_title">Mapa de teclado físico</string>
@@ -1027,7 +1027,7 @@
     <string name="rom_tag_unlicensed">Sin licencia</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Traducción</string>
-    <string name="player_speed_hold">Mantén L1 + R1</string>
+    <string name="player_speed_hold">Mantén L1 + R2 (1 s)</string>
     <string name="import_zip_batch">Archivo %1$d / %2$d</string>
     <string name="cloud_connecting">Conectando…</string>
 </resources>

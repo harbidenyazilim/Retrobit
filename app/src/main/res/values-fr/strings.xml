@@ -713,7 +713,7 @@
     <string name="help_bios_title">État des fichiers BIOS</string>
     <string name="help_bios_desc">Fichiers BIOS fournis par l\'utilisateur, stockés dans le répertoire système privé de Retrobit :</string>
     <string name="help_controls_shortcuts_title">Raccourcis en jeu</string>
-    <string name="help_controls_shortcuts_body">• Pause / Menu : Start + Select, L1 + R1 + Start, ou L3 + R3\n• Maintenir L1 + R1 · Avance rapide\n• Jusqu\'à 4 joueurs : combine sans souci manettes USB/Bluetooth, PhonePad en Wi-Fi et clavier physique.</string>
+    <string name="help_controls_shortcuts_body">• Pause / Menu : Start + Select, L1 + R1 + Start, ou L3 + R3\n• Maintenir L1 + R2 · Avance rapide (1 s)\n• Jusqu\'à 4 joueurs : combine sans souci manettes USB/Bluetooth, PhonePad en Wi-Fi et clavier physique.</string>
     <string name="help_controls_gamepad_title">Détection automatique &amp; réglage de la manette</string>
     <string name="help_controls_gamepad_body">Les manettes Xbox, PlayStation, Nintendo, 8BitDo, Logitech et les manettes Android génériques sont reconnues automatiquement. Va dans Paramètres → Manette pour régler la zone morte radiale, la courbe de réponse des sticks, la vibration, le tir turbo, les préréglages par console et le testeur de manette visuel en direct.</string>
     <string name="help_controls_keyboard_title">Affectation du clavier physique</string>
@@ -1000,7 +1000,7 @@
     <string name="rom_tag_unlicensed">Sans licence</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Traduction</string>
-    <string name="player_speed_hold">Maintenir L1 + R1</string>
+    <string name="player_speed_hold">Maintenir L1 + R2 (1 s)</string>
     <string name="import_zip_batch">Archive %1$d / %2$d</string>
     <string name="cloud_connecting">Connexion…</string>
 </resources>

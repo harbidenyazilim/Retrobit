@@ -713,7 +713,7 @@
     <string name="help_bios_title">Status der BIOS-Dateien</string>
     <string name="help_bios_desc">Eigene BIOS-Dateien im privaten Systemverzeichnis von Retrobit:</string>
     <string name="help_controls_shortcuts_title">Tastenkürzel im Spiel</string>
-    <string name="help_controls_shortcuts_body">• Pause / Menü: Start + Select, L1 + R1 + Start oder L3 + R3\n• L1 + R1 gedrückt halten · Schnellvorlauf\n• Bis zu 4 Spieler: Mische USB-/Bluetooth-Gamepads, Wi-Fi-PhonePads und eine echte Tastatur ganz nach Bedarf.</string>
+    <string name="help_controls_shortcuts_body">• Pause / Menü: Start + Select, L1 + R1 + Start oder L3 + R3\n• L1 + R2 gedrückt halten · Schnellvorlauf (1 s)\n• Bis zu 4 Spieler: Mische USB-/Bluetooth-Gamepads, Wi-Fi-PhonePads und eine echte Tastatur ganz nach Bedarf.</string>
     <string name="help_controls_gamepad_title">Automatische Gamepad-Erkennung &amp; Feinabstimmung</string>
     <string name="help_controls_gamepad_body">Controller von Xbox, PlayStation, Nintendo, 8BitDo, Logitech sowie generische Android-Controller werden automatisch erkannt. Passe unter Einstellungen → Gamepad radiale Totzone, Stick-Reaktionskurve, Vibration, Turbo-Autofire, Vorgaben pro Konsole und den visuellen Live-Controller-Tester an.</string>
     <string name="help_controls_keyboard_title">Belegung der echten Tastatur</string>
@@ -1000,7 +1000,7 @@
     <string name="rom_tag_unlicensed">Nicht lizenziert</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Übersetzung</string>
-    <string name="player_speed_hold">L1 + R1 gedrückt halten</string>
+    <string name="player_speed_hold">L1 + R2 gedrückt halten (1 s)</string>
     <string name="import_zip_batch">Archiv %1$d / %2$d</string>
     <string name="cloud_connecting">Verbindung wird hergestellt…</string>
 </resources>

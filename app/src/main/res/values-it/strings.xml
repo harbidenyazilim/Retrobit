@@ -713,7 +713,7 @@
     <string name="help_bios_title">Stato dei file BIOS</string>
     <string name="help_bios_desc">File BIOS forniti dall\'utente, conservati nella cartella di sistema privata di Retrobit:</string>
     <string name="help_controls_shortcuts_title">Scorciatoie in gioco</string>
-    <string name="help_controls_shortcuts_body">• Pausa / Menu: Start + Select, L1 + R1 + Start oppure L3 + R3\n• Tieni premuti L1 + R1 · Avanzamento rapido\n• Fino a 4 giocatori: combina gamepad USB/Bluetooth, PhonePad Wi-Fi e una tastiera fisica senza pensieri.</string>
+    <string name="help_controls_shortcuts_body">• Pausa / Menu: Start + Select, L1 + R1 + Start oppure L3 + R3\n• Tieni premuti L1 + R2 · Avanzamento rapido (1 s)\n• Fino a 4 giocatori: combina gamepad USB/Bluetooth, PhonePad Wi-Fi e una tastiera fisica senza pensieri.</string>
     <string name="help_controls_gamepad_title">Rilevamento e regolazione del gamepad</string>
     <string name="help_controls_gamepad_body">I controller Xbox, PlayStation, Nintendo, 8BitDo, Logitech e generici per Android vengono riconosciuti da soli. In Impostazioni → Gamepad puoi regolare deadzone radiale, curva di risposta delle levette, vibrazione, turbo, preset per console e il tester visivo in tempo reale.</string>
     <string name="help_controls_keyboard_title">Mappatura tastiera fisica</string>
@@ -1000,7 +1000,7 @@
     <string name="rom_tag_unlicensed">Senza licenza</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Traduzione</string>
-    <string name="player_speed_hold">Tieni premuti L1 + R1</string>
+    <string name="player_speed_hold">Tieni premuti L1 + R2 (1 s)</string>
     <string name="import_zip_batch">Archivio %1$d / %2$d</string>
     <string name="cloud_connecting">Connessione…</string>
 </resources>
