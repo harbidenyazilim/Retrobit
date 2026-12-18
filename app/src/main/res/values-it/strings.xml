@@ -369,13 +369,7 @@
     <string name="supporter_restore">Ripristina acquisto</string>
     <string name="supporter_restore_not_found">Per questo account non è stato trovato alcun acquisto del pacchetto sostenitore.</string>
     <string name="supporter_purchase_pending">Acquisto in sospeso su Google Play. Il pacchetto sostenitore si sblocca da sé quando il pagamento è confermato.</string>
-    <string name="supporter_unavailable">Questa versione non è collegata allo store. Sblocca con un CD-key.</string>
     <string name="supporter_store_unavailable">Lo store non è raggiungibile al momento. Controlla la connessione e riprova.</string>
-    <string name="supporter_cdkey_title">CD-key</string>
-    <string name="supporter_cdkey_desc">Verifica offline: la chiave resta su questo dispositivo.</string>
-    <string name="supporter_cdkey_hint">RB7-XXXX-XXXX-XXXX-XXXXXX</string>
-    <string name="supporter_cdkey_invalid">Questa chiave non è valida.</string>
-    <string name="supporter_cdkey_redeem">Sblocca</string>
     <string name="supporter_unlocked_msg">Pacchetto sostenitore sbloccato. Grazie!</string>
     <string name="supporter_purchase_failed">Impossibile completare l\'acquisto.</string>
     <string name="supporter_name_title">Nome sull\'albo dei sostenitori</string>

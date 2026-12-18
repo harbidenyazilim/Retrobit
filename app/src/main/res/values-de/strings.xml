@@ -369,13 +369,7 @@
     <string name="supporter_restore">Kauf wiederherstellen</string>
     <string name="supporter_restore_not_found">Für dieses Konto wurde kein Kauf des Supporter-Pakets gefunden.</string>
     <string name="supporter_purchase_pending">Der Kauf wartet noch in Google Play. Das Supporter-Paket wird nach erfolgreicher Bezahlung automatisch freigeschaltet.</string>
-    <string name="supporter_unavailable">Diese Version hat keine Store-Anbindung. Schalte stattdessen mit einem CD-Key frei.</string>
     <string name="supporter_store_unavailable">Der Store ist gerade nicht erreichbar. Prüfe die Verbindung und versuche es erneut.</string>
-    <string name="supporter_cdkey_title">CD-Key</string>
-    <string name="supporter_cdkey_desc">Wird offline geprüft; der Key bleibt auf diesem Gerät.</string>
-    <string name="supporter_cdkey_hint">RB7-XXXX-XXXX-XXXX-XXXXXX</string>
-    <string name="supporter_cdkey_invalid">Dieser Key ist ungültig.</string>
-    <string name="supporter_cdkey_redeem">Freischalten</string>
     <string name="supporter_unlocked_msg">Supporter-Paket freigeschaltet. Vielen Dank!</string>
     <string name="supporter_purchase_failed">Der Kauf konnte nicht abgeschlossen werden.</string>
     <string name="supporter_name_title">Name an der Supporter-Wand</string>

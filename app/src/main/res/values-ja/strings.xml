@@ -368,13 +368,7 @@
     <string name="supporter_restore">購入を復元</string>
     <string name="supporter_restore_not_found">このアカウントでサポーターパックの購入が見つかりませんでした。</string>
     <string name="supporter_purchase_pending">Google Playで支払いが保留中です。決済が終わると、サポーターパックは自動的にアンロックされます。</string>
-    <string name="supporter_unavailable">このビルドはストアに接続できません。代わりにCDキーでアンロックしてください。</string>
     <string name="supporter_store_unavailable">今ストアにアクセスできません。通信を確認して再試行してください。</string>
-    <string name="supporter_cdkey_title">CDキー</string>
-    <string name="supporter_cdkey_desc">オフラインで検証します。キーはこの端末にだけ残ります。</string>
-    <string name="supporter_cdkey_hint">RB7-XXXX-XXXX-XXXX-XXXXXX</string>
-    <string name="supporter_cdkey_invalid">このキーは有効ではありません。</string>
-    <string name="supporter_cdkey_redeem">アンロック</string>
     <string name="supporter_unlocked_msg">サポーターパックをアンロックしました。ありがとうございます!</string>
     <string name="supporter_purchase_failed">購入を完了できませんでした。</string>
     <string name="supporter_name_title">サポーターの壁に表示する名前</string>

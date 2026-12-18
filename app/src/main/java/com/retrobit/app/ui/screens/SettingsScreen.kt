@@ -876,9 +876,7 @@ private fun SettingsContent(
     var showRestoreDialog by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<SaveBackup?>(null) }
     var showGamepadRemapDialog by remember { mutableStateOf(false) }
-    var showCdKeyDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
-    var cdKeyError by remember { mutableStateOf(false) }
     val directAccess = directFileAccessAvailable()
     val backupWithAccess = rememberStorageAccessRequester { vm.backupSaves() }
     val backupAction: () -> Unit = if (directAccess) backupWithAccess else ({ vm.backupSaves() })
@@ -1034,7 +1032,6 @@ private fun SettingsContent(
                     supporterPending = supporterPending,
                     buyFocus = buyFocus,
                     onPreview = { showPremiumPreview = true },
-                    onCdKey = { showCdKeyDialog = true }
                 )
             }
             item {
@@ -2600,79 +2597,6 @@ private fun SettingsContent(
         }
     }
 
-    if (showCdKeyDialog && BuildConfig.CD_KEY_ENTRY) {
-        var keyInput by remember { mutableStateOf("") }
-        var checking by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = {
-                showCdKeyDialog = false
-                cdKeyError = false
-            },
-            title = {
-                BindPhonePadDialog {
-                    showCdKeyDialog = false
-                    cdKeyError = false
-                }
-                Text(stringResource(R.string.supporter_cdkey_title))
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        stringResource(R.string.supporter_cdkey_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = keyInput,
-                        onValueChange = {
-                            keyInput = it
-                            cdKeyError = false
-                        },
-                        singleLine = true,
-                        isError = cdKeyError,
-                        label = { Text(stringResource(R.string.supporter_cdkey_hint)) },
-                        supportingText = if (cdKeyError) {
-                            {
-                                Text(stringResource(R.string.supporter_cdkey_invalid))
-                            }
-                        } else {
-                            null
-                        }
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        checking = true
-                        vm.redeemSupporterKey(keyInput) { valid ->
-                            checking = false
-                            if (valid) {
-                                showCdKeyDialog = false
-                                cdKeyError = false
-                            } else {
-                                cdKeyError = true
-                            }
-                        }
-                    },
-                    enabled = keyInput.isNotBlank() && !checking
-                ) {
-                    Text(stringResource(R.string.supporter_cdkey_redeem))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showCdKeyDialog = false
-                        cdKeyError = false
-                    }
-                ) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
-    }
-
     if (showNameDialog) {
         var nameDraft by remember { mutableStateOf(settings.supporterName) }
         var listedDraft by remember { mutableStateOf(settings.supporterListed) }
@@ -3006,7 +2930,6 @@ private fun SupporterPitchSection(
     supporterPending: Boolean,
     buyFocus: FocusRequester,
     onPreview: () -> Unit,
-    onCdKey: () -> Unit
 ) {
     val context = LocalContext.current
     val unlocked = settings.supporterUnlocked
@@ -3132,10 +3055,7 @@ private fun SupporterPitchSection(
                 }
             } else {
                 Text(
-                    stringResource(
-                        if (BuildConfig.CD_KEY_ENTRY) R.string.supporter_unavailable
-                        else R.string.supporter_store_unavailable
-                    ),
+                    stringResource(R.string.supporter_store_unavailable),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -3150,17 +3070,6 @@ private fun SupporterPitchSection(
                 Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(16.dp), tint = SupporterGold)
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.premium_preview_open), style = MaterialTheme.typography.labelMedium)
-            }
-            if (BuildConfig.CD_KEY_ENTRY) {
-                TextButton(
-                    onClick = onCdKey,
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        stringResource(R.string.supporter_cdkey_title),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
             }
         }
         if (BuildConfig.SUPPORTER_TEST_UNLOCK) {

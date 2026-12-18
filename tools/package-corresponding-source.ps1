@@ -380,7 +380,7 @@ Android app:
 - Signing requires RETROBIT_STORE_FILE, RETROBIT_STORE_PASSWORD,
   RETROBIT_KEY_ALIAS, and RETROBIT_KEY_PASSWORD in the local environment.
 - To build an unsigned, unlocked AAB for local native comparison, run in Git Bash:
-    (unset RETROBIT_STORE_FILE RETROBIT_STORE_PASSWORD RETROBIT_KEY_ALIAS RETROBIT_KEY_PASSWORD RETROBIT_BILLING_KEY; ./gradlew stagePlayBundle -PsupporterTestUnlock=true -PallowCdKey=false)
+    (unset RETROBIT_STORE_FILE RETROBIT_STORE_PASSWORD RETROBIT_KEY_ALIAS RETROBIT_KEY_PASSWORD RETROBIT_BILLING_KEY; ./gradlew stagePlayBundle -PsupporterTestUnlock=true)
   This is a local verification build, not a distribution artifact. Compare each
   rebuilt ELF with its matching AAB entry; for mGBA, apply the pinned NDK's
   llvm-strip --strip-unneeded to a copy before comparing. Report exact matches

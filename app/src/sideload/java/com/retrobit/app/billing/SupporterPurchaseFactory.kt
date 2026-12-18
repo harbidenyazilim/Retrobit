@@ -3,7 +3,7 @@ package com.retrobit.app.billing
 import android.app.Activity
 import android.content.Context
 
-/** Direct APK build: no store connection, the CD-key path is the only unlock. */
+/** Direct APK build: no store connection. */
 class NoStoreSupporterGateway(
     private val onResult: (SupporterPurchaseResult) -> Unit
 ) : SupporterPurchaseGateway {

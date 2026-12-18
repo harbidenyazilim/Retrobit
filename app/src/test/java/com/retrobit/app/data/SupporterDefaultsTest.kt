@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SupporterDefaultsTest {
+    @org.junit.Test fun onlyPlayPurchasesOrExplicitTestSourcesSurvive() {
+        org.junit.Assert.assertTrue(SettingsData.acceptsSupporterSource("play", false))
+        org.junit.Assert.assertTrue(SettingsData.acceptsSupporterSource("test", true))
+        org.junit.Assert.assertFalse(SettingsData.acceptsSupporterSource("test", false))
+        org.junit.Assert.assertFalse(SettingsData.acceptsSupporterSource("legacy", true))
+        org.junit.Assert.assertFalse(SettingsData.acceptsSupporterSource(null, false))
+    }
+
 
     @Test
     fun cloudPassGrantsPerksWithoutChangingPermanentOwnership() {

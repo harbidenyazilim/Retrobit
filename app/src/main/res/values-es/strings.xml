@@ -371,13 +371,7 @@
     <string name="supporter_restore">Restaurar compra</string>
     <string name="supporter_restore_not_found">No se encontró ninguna compra del paquete de apoyo en esta cuenta.</string>
     <string name="supporter_purchase_pending">Compra pendiente en Google Play. El paquete de apoyo se desbloqueará automáticamente al completarse el pago.</string>
-    <string name="supporter_unavailable">Esta versión no tiene conexión con la tienda. Puedes desbloquear el paquete con una clave de CD.</string>
     <string name="supporter_store_unavailable">No se puede acceder a la tienda en este momento. Comprueba la conexión e inténtalo de nuevo.</string>
-    <string name="supporter_cdkey_title">Clave de CD</string>
-    <string name="supporter_cdkey_desc">Se verifica sin conexión; la clave queda en este dispositivo.</string>
-    <string name="supporter_cdkey_hint">RB7-XXXX-XXXX-XXXX-XXXXXX</string>
-    <string name="supporter_cdkey_invalid">Esa clave no es válida.</string>
-    <string name="supporter_cdkey_redeem">Desbloquear</string>
     <string name="supporter_unlocked_msg">Paquete de apoyo desbloqueado. ¡Gracias!</string>
     <string name="supporter_purchase_failed">No se pudo completar la compra.</string>
     <string name="supporter_name_title">Nombre en el muro de colaboradores</string>

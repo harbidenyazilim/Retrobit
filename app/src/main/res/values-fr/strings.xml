@@ -369,13 +369,7 @@
     <string name="supporter_restore">Restaurer l\'achat</string>
     <string name="supporter_restore_not_found">Aucun achat de pack supporter n\'a été trouvé pour ce compte.</string>
     <string name="supporter_purchase_pending">Achat en attente dans Google Play. Le pack supporter se débloque automatiquement dès que le paiement est validé.</string>
-    <string name="supporter_unavailable">Cette version n\'a pas de connexion à la boutique. Débloque avec une clé CD à la place.</string>
     <string name="supporter_store_unavailable">La boutique est injoignable pour le moment. Vérifie la connexion et réessaie.</string>
-    <string name="supporter_cdkey_title">Clé CD</string>
-    <string name="supporter_cdkey_desc">Vérifiée hors ligne ; la clé reste sur cet appareil.</string>
-    <string name="supporter_cdkey_hint">RB7-XXXX-XXXX-XXXX-XXXXXX</string>
-    <string name="supporter_cdkey_invalid">Cette clé n\'est pas valide.</string>
-    <string name="supporter_cdkey_redeem">Débloquer</string>
     <string name="supporter_unlocked_msg">Pack supporter débloqué. Merci !</string>
     <string name="supporter_purchase_failed">L\'achat n\'a pas pu être finalisé.</string>
     <string name="supporter_name_title">Nom sur le mur des supporters</string>

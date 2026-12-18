@@ -1,5 +1,6 @@
 package com.retrobit.app.data
 
+import com.retrobit.app.BuildConfig
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
@@ -199,6 +200,9 @@ class SettingsRepository(private val context: Context) {
     }
 
     internal val storedSettings: Flow<SettingsData> = context.settingsDataStore.data.map { prefs ->
+        val source = prefs[Keys.SUPPORTER_SOURCE]?.takeIf {
+            SettingsData.acceptsSupporterSource(it, BuildConfig.SUPPORTER_TEST_UNLOCK)
+        }
         val mappingStr = prefs[Keys.GAMEPAD_MAPPING].orEmpty()
         val customMapping = parseMapping(mappingStr)
         SettingsData(
@@ -234,8 +238,8 @@ class SettingsRepository(private val context: Context) {
             gamepadPauseOnDisconnect = prefs[Keys.GAMEPAD_PAUSE_DISCONNECT] ?: true,
             keyboardPlayerEnabled = prefs[Keys.KEYBOARD_PLAYER_ENABLED] ?: true,
             gameDisplayOverrides = parseDisplay(prefs[Keys.GAME_DISPLAY].orEmpty()),
-            supporterUnlocked = prefs[Keys.SUPPORTER_UNLOCKED] ?: false,
-            supporterSource = prefs[Keys.SUPPORTER_SOURCE] ?: "",
+            supporterUnlocked = source != null && prefs[Keys.SUPPORTER_UNLOCKED] == true,
+            supporterSource = source.orEmpty(),
             supporterName = prefs[Keys.SUPPORTER_NAME] ?: "",
             supporterListed = prefs[Keys.SUPPORTER_LISTED] ?: false,
             libraryShelf = prefs[Keys.LIBRARY_SHELF] ?: (prefs[Keys.RETRO_THEME_TEST] ?: true),
@@ -598,7 +602,19 @@ class SettingsRepository(private val context: Context) {
             .onFailure { Log.w(TAG, "gamepad device bindings decode failed (${it.javaClass.simpleName})") }
             .getOrNull()
 
+    internal suspend fun removeUnsupportedEntitlement() {
+        context.settingsDataStore.edit { prefs ->
+            val source = prefs[Keys.SUPPORTER_SOURCE]
+            if ((source != null || prefs[Keys.SUPPORTER_UNLOCKED] == true) &&
+                !SettingsData.acceptsSupporterSource(source, BuildConfig.SUPPORTER_TEST_UNLOCK)) {
+                prefs.remove(Keys.SUPPORTER_UNLOCKED)
+                prefs.remove(Keys.SUPPORTER_SOURCE)
+            }
+        }
+    }
+
     suspend fun setSupporter(unlocked: Boolean, source: String) {
+        require(!unlocked || SettingsData.acceptsSupporterSource(source, BuildConfig.SUPPORTER_TEST_UNLOCK))
         context.settingsDataStore.edit {
             it[Keys.SUPPORTER_UNLOCKED] = unlocked
             if (unlocked) {

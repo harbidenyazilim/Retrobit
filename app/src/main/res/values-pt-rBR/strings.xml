@@ -369,13 +369,7 @@
     <string name="supporter_restore">Restaurar compra</string>
     <string name="supporter_restore_not_found">Nenhuma compra do pacote supporter foi encontrada para esta conta.</string>
     <string name="supporter_purchase_pending">Compra pendente no Google Play. O pacote supporter é liberado automaticamente quando o pagamento for confirmado.</string>
-    <string name="supporter_unavailable">Esta versão não tem conexão com a loja. Libere com uma CD-key.</string>
     <string name="supporter_store_unavailable">A loja não está acessível agora. Verifique a conexão e tente de novo.</string>
-    <string name="supporter_cdkey_title">CD-key</string>
-    <string name="supporter_cdkey_desc">Verificada offline; a chave fica neste aparelho.</string>
-    <string name="supporter_cdkey_hint">RB7-XXXX-XXXX-XXXX-XXXXXX</string>
-    <string name="supporter_cdkey_invalid">Esta chave não é válida.</string>
-    <string name="supporter_cdkey_redeem">Liberar</string>
     <string name="supporter_unlocked_msg">Pacote supporter liberado. Obrigado!</string>
     <string name="supporter_purchase_failed">Não foi possível concluir a compra.</string>
     <string name="supporter_name_title">Nome no mural de supporters</string>

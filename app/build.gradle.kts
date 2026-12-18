@@ -13,9 +13,6 @@ val billingPublicKey = ((project.findProperty("billingPublicKey") as? String)
     ?: System.getenv("RETROBIT_BILLING_KEY").orEmpty())
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
-// CD-key entry is a sideload/testing path. Play release builds hide it unless explicitly
-// enabled with -PallowCdKey=true for an internal test.
-val cdKeyEntryOverride = (project.findProperty("allowCdKey") as? String)?.toBooleanStrictOrNull()
 val releaseStoreFile = System.getenv("RETROBIT_STORE_FILE")
 val releaseStorePassword = System.getenv("RETROBIT_STORE_PASSWORD")
 val releaseKeyAlias = System.getenv("RETROBIT_KEY_ALIAS")
@@ -93,21 +90,14 @@ android {
             dimension = "distribution"
             buildConfigField("boolean", "ALL_FILES_ACCESS", "false")
             buildConfigField("boolean", "PLAY_BILLING", "true")
-            buildConfigField("boolean", "CD_KEY_ENTRY", "${cdKeyEntryOverride ?: false}")
         }
         // Direct APK build: keeps broad storage access and the in-app folder browser.
         create("sideload") {
             dimension = "distribution"
             buildConfigField("boolean", "ALL_FILES_ACCESS", "true")
             buildConfigField("boolean", "PLAY_BILLING", "false")
-            buildConfigField("boolean", "CD_KEY_ENTRY", "${cdKeyEntryOverride ?: true}")
         }
     }
-
-    sourceSets.getByName("play").java.srcDir(
-        if (cdKeyEntryOverride == true) "src/cdkey/java" else "src/noCdkey/java"
-    )
-    sourceSets.getByName("sideload").java.srcDir("src/cdkey/java")
 
     signingConfigs {
         if (hasReleaseSigning) {
@@ -302,9 +292,6 @@ tasks.register("verifyStorePackage") {
             throw GradleException(
                 "supporterTestUnlock=true: bu paket yalnız test içindir, mağazaya yüklenemez."
             )
-        }
-        if (cdKeyEntryOverride == true) {
-            throw GradleException("allowCdKey=true: CD-key girişi üretim paketinde kullanılamaz.")
         }
         if (!hasReleaseSigning) {
             throw GradleException(

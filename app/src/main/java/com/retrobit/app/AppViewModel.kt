@@ -31,7 +31,6 @@ import com.retrobit.app.data.SaveOpFailure
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.data.snapUrlFor
 import com.retrobit.app.data.StorageUsage
-import com.retrobit.app.data.SupporterKeys
 import com.retrobit.app.data.TouchOrientationLayout
 import com.retrobit.app.data.external.CustomCatalogSource
 import com.retrobit.app.data.external.ExternalImportProgress
@@ -360,17 +359,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (warning) emit(R.string.library_migration_warning)
             }
         }
-        // The test toggle may have unlocked the same package before this build was installed;
-        // a non-test build must never inherit that state (no billing event is required).
-        viewModelScope.launch {
-            val current = settingsRepository.storedSettings.first()
-            if (current.supporterUnlocked &&
-                current.supporterSource == SettingsData.SUPPORTER_SOURCE_TEST &&
-                !BuildConfig.SUPPORTER_TEST_UNLOCK
-            ) {
-                settingsRepository.setSupporter(false, "")
-            }
-        }
+        viewModelScope.launch(vmErrorHandler) { settingsRepository.removeUnsupportedEntitlement() }
     }
 
     override fun onCleared() {
@@ -1745,22 +1734,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         restoreArcadePurchases()
     }
 
-    /** Validates offline on a worker thread; the KDF takes long enough to stall the UI thread. */
-    fun redeemSupporterKey(key: String, onResult: (Boolean) -> Unit) {
-        if (!BuildConfig.CD_KEY_ENTRY) {
-            onResult(false)
-            return
-        }
-        viewModelScope.launch {
-            val valid = withContext(Dispatchers.Default) { SupporterKeys.isValid(key) }
-            if (valid) {
-                settingsRepository.setSupporter(true, SettingsData.SUPPORTER_SOURCE_KEY)
-                emit(R.string.supporter_unlocked_msg)
-            }
-            onResult(valid)
-        }
-    }
-
     /** Toggles Supporter state in -PsupporterTestUnlock=true QA builds so both locked and unlocked paths stay testable. */
     fun setTestSupporterUnlocked(unlocked: Boolean) {
         if (!BuildConfig.SUPPORTER_TEST_UNLOCK) return
@@ -1974,10 +1947,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         val current = settingsRepository.storedSettings.first()
                         val stalePlayUnlock = current.supporterSource == SettingsData.SUPPORTER_SOURCE_PLAY &&
                             !BuildConfig.SUPPORTER_TEST_UNLOCK
-                        // A sideload key unlock must not survive installing the store build over it.
-                        val staleKeyUnlock = current.supporterSource == SettingsData.SUPPORTER_SOURCE_KEY &&
-                            !BuildConfig.CD_KEY_ENTRY
-                        if (current.supporterUnlocked && (stalePlayUnlock || staleKeyUnlock)) {
+                        if (current.supporterUnlocked && stalePlayUnlock) {
                             settingsRepository.setSupporter(false, "")
                         }
                     }

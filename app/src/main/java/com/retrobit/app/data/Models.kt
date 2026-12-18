@@ -536,9 +536,11 @@ data class SettingsData(
             CONSOLE_SORT_COUNT, CONSOLE_SORT_YEAR, CONSOLE_SORT_NAME, CONSOLE_SORT_CUSTOM
         )
 
-        const val SUPPORTER_SOURCE_KEY = "cdkey"
         const val SUPPORTER_SOURCE_PLAY = "play"
         const val SUPPORTER_SOURCE_TEST = "test"
+
+        internal fun acceptsSupporterSource(source: String?, testing: Boolean): Boolean =
+            source == SUPPORTER_SOURCE_PLAY || (testing && source == SUPPORTER_SOURCE_TEST)
 
         const val BACKDROP_DEFAULT = "default"
         const val BACKDROP_ART1 = "art1"

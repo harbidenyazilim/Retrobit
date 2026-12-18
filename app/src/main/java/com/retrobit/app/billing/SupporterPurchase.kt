@@ -24,7 +24,7 @@ interface SupporterPurchaseGateway {
 
 /**
  * The Play flavour provides a BillingClient-backed factory, the sideload flavour a stub that
- * reports the store as unavailable. The CD-key path works in both.
+ * reports the store as unavailable.
  */
 object SupporterPurchase {
     fun create(

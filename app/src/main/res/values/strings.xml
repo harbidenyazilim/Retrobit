@@ -371,13 +371,7 @@
     <string name="supporter_restore">Restore purchase</string>
     <string name="supporter_restore_not_found">No supporter pack purchase was found for this account.</string>
     <string name="supporter_purchase_pending">Purchase pending in Google Play. Supporter pack unlocks automatically once payment clears.</string>
-    <string name="supporter_unavailable">This build has no store connection. Unlock with a CD-key instead.</string>
     <string name="supporter_store_unavailable">The store is not reachable right now. Check the connection and try again.</string>
-    <string name="supporter_cdkey_title">CD-key</string>
-    <string name="supporter_cdkey_desc">Checked offline; the key stays on this device.</string>
-    <string name="supporter_cdkey_hint">RB7-XXXX-XXXX-XXXX-XXXXXX</string>
-    <string name="supporter_cdkey_invalid">That key is not valid.</string>
-    <string name="supporter_cdkey_redeem">Unlock</string>
     <string name="supporter_unlocked_msg">Supporter pack unlocked. Thank you!</string>
     <string name="supporter_purchase_failed">The purchase could not be completed.</string>
     <string name="supporter_name_title">Name on the supporters wall</string>

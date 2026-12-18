@@ -369,13 +369,7 @@
     <string name="supporter_restore">Satın alımı geri yükle</string>
     <string name="supporter_restore_not_found">Bu hesapta Destekçi paketi satın alımı bulunamadı.</string>
     <string name="supporter_purchase_pending">Ödeme Google Play\'de onay bekliyor. Ödeme tamamlandığında Destekçi paketi otomatik açılır.</string>
-    <string name="supporter_unavailable">Bu sürümde mağaza bağlantısı yok. Bunun yerine CD anahtarıyla açabilirsin.</string>
     <string name="supporter_store_unavailable">Mağazaya şu an ulaşılamıyor. Bağlantını kontrol edip tekrar dene.</string>
-    <string name="supporter_cdkey_title">CD anahtarı</string>
-    <string name="supporter_cdkey_desc">Çevrimdışı doğrulanır; anahtar bu cihazda kalır.</string>
-    <string name="supporter_cdkey_hint">RB7-XXXX-XXXX-XXXX-XXXXXX</string>
-    <string name="supporter_cdkey_invalid">Bu anahtar geçerli değil.</string>
-    <string name="supporter_cdkey_redeem">Aç</string>
     <string name="supporter_unlocked_msg">Destekçi paketi açıldı. Teşekkürler!</string>
     <string name="supporter_purchase_failed">Satın alma tamamlanamadı.</string>
     <string name="supporter_name_title">Destekçiler duvarındaki isim</string>
