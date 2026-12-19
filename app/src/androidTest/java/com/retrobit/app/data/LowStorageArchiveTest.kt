@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LowStorageArchiveTest {
     @Test
-    fun extractsOnlySelectedGameAndReplacesDisposableCache() = runBlocking {
+    fun extractsOnlySelectedPayloadAndReusesReadyCache() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as RetrobitApplication
         val folder = File(app.cacheDir, "showcase").apply { mkdirs() }
         val zip = File(folder, "low-storage-test.zip")
@@ -43,9 +43,13 @@ class LowStorageArchiveTest {
             assertEquals(2, app.container.libraryRepository.addLibraryGames(games).size)
             val first = requireNotNull(app.container.romImporter.prepareRom(game("first")))
             assertEquals("first", first.readText())
-            assertEquals(1, first.parentFile!!.listFiles()!!.size)
+            val folder = requireNotNull(first.parentFile)
+            assertEquals(setOf(first.name, ".ready"), folder.list()!!.toSet())
+            assertEquals(first.name, File(folder, ".ready").readText())
             val second = requireNotNull(app.container.romImporter.prepareRom(game("second")))
-            assertFalse(first.exists())
+            assertNotEquals(first.parentFile, second.parentFile)
+            // The cache keeps one previous cartridge even on constrained TVs.
+            assertEquals(first.canonicalFile, app.container.romImporter.prepareRom(game("first"))?.canonicalFile)
             assertEquals("second", second.readText())
             assertNull(app.container.romImporter.prepareRom(game("missing")))
             val nestedPath = "N64/Super Mario 64.zip!/Super Mario 64.z64"
