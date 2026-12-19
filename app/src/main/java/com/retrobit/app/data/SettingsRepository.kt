@@ -207,7 +207,7 @@ class SettingsRepository(private val context: Context) {
     private val expectedSeal by lazy { SupporterSeal.issue(context.packageName) }
 
     internal val storedSettings: Flow<SettingsData> = context.settingsDataStore.data.map { prefs ->
-        val source = prefs[Keys.SUPPORTER_SOURCE]?.takeIf {
+        val source = (prefs.asMap()[Keys.SUPPORTER_SOURCE] as? String)?.takeIf {
             SettingsData.acceptsSupporterSource(it, BuildConfig.SUPPORTER_TEST_UNLOCK) &&
                 (it != SettingsData.SUPPORTER_SOURCE_PLAY || runCatching {
                     SupporterSeal.matches(prefs[SupporterSeal.proof], expectedSeal)
@@ -248,7 +248,7 @@ class SettingsRepository(private val context: Context) {
             gamepadPauseOnDisconnect = prefs[Keys.GAMEPAD_PAUSE_DISCONNECT] ?: true,
             keyboardPlayerEnabled = prefs[Keys.KEYBOARD_PLAYER_ENABLED] ?: true,
             gameDisplayOverrides = parseDisplay(prefs[Keys.GAME_DISPLAY].orEmpty()),
-            supporterUnlocked = source != null && prefs[Keys.SUPPORTER_UNLOCKED] == true,
+            supporterUnlocked = source != null && prefs.asMap()[Keys.SUPPORTER_UNLOCKED] == true,
             supporterSource = source.orEmpty(),
             supporterName = prefs[Keys.SUPPORTER_NAME] ?: "",
             supporterListed = prefs[Keys.SUPPORTER_LISTED] ?: false,
@@ -614,8 +614,8 @@ class SettingsRepository(private val context: Context) {
 
     internal suspend fun removeUnsupportedEntitlement() {
         context.settingsDataStore.edit { prefs ->
-            val source = prefs[Keys.SUPPORTER_SOURCE]
-            if ((source != null || prefs[Keys.SUPPORTER_UNLOCKED] == true) &&
+            val source = prefs.asMap()[Keys.SUPPORTER_SOURCE] as? String
+            if ((prefs.contains(Keys.SUPPORTER_SOURCE) || prefs.asMap()[Keys.SUPPORTER_UNLOCKED] == true) &&
                 !SettingsData.acceptsSupporterSource(source, BuildConfig.SUPPORTER_TEST_UNLOCK)) {
                 prefs.remove(SupporterSeal.proof)
                 prefs.remove(Keys.SUPPORTER_UNLOCKED)

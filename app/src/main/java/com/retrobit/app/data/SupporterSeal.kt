@@ -41,29 +41,43 @@ internal object SupporterSeal {
     fun matches(stored: String?, expected: String): Boolean =
         stored != null && MessageDigest.isEqual(stored.toByteArray(), expected.toByteArray())
 
-    fun migration(context: Context) = object : DataMigration<Preferences> {
-        override suspend fun shouldMigrate(currentData: Preferences) = currentData[migrated] != true
+    fun migration(context: Context, createSeal: (String) -> String = ::issue) = object : DataMigration<Preferences> {
+        private var readyForMarker = false
+
+        override suspend fun shouldMigrate(currentData: Preferences) = currentData.asMap()[migrated] != true
 
         override suspend fun migrate(currentData: Preferences): Preferences {
+            readyForMarker = false
             val prefs = currentData.toMutablePreferences()
             // Preserve existing offline purchases on upgrade only. A missing proof after
             // migration is never repaired from a Boolean. Play can re-issue on restore.
             val marker = File(context.noBackupFilesDir, "supporter-migrated-v1")
-            val legacy = runCatching {
-                prefs[unlocked] == true && prefs[source] == SettingsData.SUPPORTER_SOURCE_PLAY
-            }.getOrDefault(false)
+            val legacy = currentData.asMap()[unlocked] == true &&
+                currentData.asMap()[source] == SettingsData.SUPPORTER_SOURCE_PLAY
             if (legacy && !prefs.contains(proof) && !marker.exists()) {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
                 if (info.lastUpdateTime > info.firstInstallTime) {
-                    val seal = runCatching { issue(context.packageName) }.getOrNull() ?: return currentData
+                    // DataStore can still invoke cleanUp when migrate returns the input
+                    // unchanged. Keep both markers absent so the next launch can retry.
+                    val seal = try {
+                        createSeal(context.packageName)
+                    } catch (_: java.security.GeneralSecurityException) {
+                        return currentData
+                    } catch (_: java.security.ProviderException) {
+                        return currentData
+                    } catch (_: java.io.IOException) {
+                        return currentData
+                    }
                     prefs[proof] = seal
                 }
             }
             prefs[migrated] = true
+            readyForMarker = true
             return prefs.toPreferences()
         }
 
         override suspend fun cleanUp() {
+            if (!readyForMarker) return
             // DataStore calls cleanUp only after the preferences transaction commits.
             runCatching { File(context.noBackupFilesDir, "supporter-migrated-v1").createNewFile() }
         }

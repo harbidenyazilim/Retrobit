@@ -7,12 +7,15 @@ import com.retrobit.app.data.external.CustomCatalogSource
 import android.os.SystemClock
 import com.retrobit.app.data.external.safeImportUri
 import android.util.Log
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.test.platform.app.InstrumentationRegistry
 import com.retrobit.app.RetrobitApplication
 import com.retrobit.app.data.ArcadeWalletRepository
 import com.retrobit.app.data.LibraryGame
 import com.retrobit.app.data.ImportTitle
 import com.retrobit.app.data.SupporterSeal
+import com.retrobit.app.data.SaveRestoreTransaction
+import java.nio.file.Files
 import com.retrobit.app.data.db.RetrobitDatabase
 import java.io.File
 import java.util.zip.ZipEntry
@@ -54,6 +57,36 @@ class OptimizationProbeTest {
         Log.i("RetroPerf", "seal_us p50=${samples[10]} p95=${samples[19]}")
     }
 
+    @Test fun interruptedSealMigrationRetriesOnUpgrade() {
+        isolate()
+        val info = app.packageManager.getPackageInfo(app.packageName, 0)
+        assumeTrue(info.lastUpdateTime > info.firstInstallTime)
+        val root = Files.createTempDirectory(app.cacheDir.toPath(), "proof-probe").toFile()
+        val context = object : ContextWrapper(app) {
+            override fun getNoBackupFilesDir() = root
+        }
+        try {
+            runBlocking {
+                val old = preferencesOf(SupporterSeal.unlocked to true, SupporterSeal.source to "play")
+                val failed = SupporterSeal.migration(context) { throw java.security.KeyStoreException() }
+                check(failed.shouldMigrate(old))
+                check(failed.migrate(old) == old)
+                failed.cleanUp()
+                check(root.list().orEmpty().isEmpty())
+                val retry = SupporterSeal.migration(context)
+                check(retry.shouldMigrate(old))
+                val saved = retry.migrate(old)
+                check(SupporterSeal.matches(saved[SupporterSeal.proof], SupporterSeal.issue(app.packageName)))
+                retry.cleanUp()
+                check(!retry.shouldMigrate(saved))
+                // An old unsealed snapshot must not be signed again after success.
+                check(!SupporterSeal.migration(context).migrate(old).contains(SupporterSeal.proof))
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun catalogMetadataOnly() {
         isolate()
         val args = InstrumentationRegistry.getArguments()
@@ -74,6 +107,32 @@ class OptimizationProbeTest {
                 val delta = if (rx >= 0 && bytes >= rx) bytes - rx else -1
                 Log.i("RetroPerf", "feed=$index rows=${page.items.size} ms=$elapsed uid_rx=$delta")
             }
+        }
+    }
+
+    // Windows may skip the JVM case if link creation requires privileges. Use a
+    // fresh cache subdirectory on Android, never the application's real save tree.
+    @Test fun restoreRejectsSymlink() {
+        isolate()
+        val root = Files.createTempDirectory(app.cacheDir.toPath(), "restore-probe").toFile()
+        val live = File(root, "saves").apply { mkdir() }
+        val outside = File(root, "outside").apply { mkdir() }
+        val sentinel = File(outside, "game.state").apply { writeText("outside") }
+        val original = File(live, "game.state").apply { writeText("original") }
+        val link = Files.createSymbolicLink(File(live, "linked").toPath(), outside.toPath())
+        try {
+            val zip = java.io.ByteArrayOutputStream()
+            ZipOutputStream(zip).use {
+                it.putNextEntry(ZipEntry("linked/game.state"))
+                it.write(1)
+                it.closeEntry()
+            }
+            check(SaveRestoreTransaction.restore(live, zip.toByteArray().inputStream()) == 0)
+            check(original.readText() == "original" && sentinel.readText() == "outside")
+            check(Files.isSymbolicLink(link))
+        } finally {
+            Files.deleteIfExists(link)
+            root.deleteRecursively()
         }
     }
 
