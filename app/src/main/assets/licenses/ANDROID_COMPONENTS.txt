@@ -7,6 +7,7 @@ The application uses these third-party libraries at runtime:
 - Coil 2.7.0 — Apache-2.0 — https://github.com/coil-kt/coil
 - OkHttp 4.12.1 — Apache-2.0 — https://github.com/square/okhttp
 - Apache Commons Compress 1.26.2 — Apache-2.0 — https://github.com/apache/commons-compress
+- Apache Commons Lang 3.18.0 — Apache-2.0 — https://commons.apache.org/proper/commons-lang/
 - Kotlin standard library, coroutines, and serialization — Apache-2.0 — https://github.com/JetBrains/kotlin and https://github.com/Kotlin/kotlinx.coroutines and https://github.com/Kotlin/kotlinx.serialization
 - XZ for Java 1.9 — public domain — https://tukaani.org/xz/java.html
 - Google Play Billing 9.1.0 — Google Play SDK terms — https://developer.android.com/google/play/billing

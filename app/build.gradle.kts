@@ -346,6 +346,11 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
     implementation(files("libs/libretrodroid-0.14.0-retrobit.aar"))
     implementation("org.apache.commons:commons-compress:1.26.2")
+    constraints {
+        implementation("org.apache.commons:commons-lang3:3.18.0") {
+            because("Commons Compress requests an older release affected by CVE-2025-48924")
+        }
+    }
     implementation("org.tukaani:xz:1.9")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
