@@ -256,6 +256,26 @@ fun OrionCarouselDots(
 ) {
     if (count <= 1) return
     val calm = LocalReducedMotion.current || !LocalUiEffects.current.animates(UiEffect.CAROUSEL)
+    if (calm) {
+        // A snap transition still starts two animation jobs for every changed dot.
+        // The total width is constant, so paint the entire indicator in one pass.
+        Canvas(modifier.size(24.dp + 13.dp * (count - 1), 7.dp)) {
+            val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+            val radius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f)
+            var offset = 0f
+            repeat(count) { i ->
+                val active = i == selectedIndex
+                val width = if (active) 24.dp.toPx() else 7.dp.toPx()
+                drawRoundRect(
+                    if (active) activeColor else inactiveColor,
+                    Offset(if (rtl) size.width - offset - width else offset, 0f),
+                    Size(width, size.height), radius
+                )
+                offset += width + 6.dp.toPx()
+            }
+        }
+        return
+    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -265,7 +285,7 @@ fun OrionCarouselDots(
             val active = i == selectedIndex
             val width by animateDpAsState(
                 targetValue = if (active) 24.dp else 7.dp,
-                animationSpec = if (calm) snap() else spring(
+                animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
                     stiffness = Spring.StiffnessMedium
                 ),
@@ -273,7 +293,7 @@ fun OrionCarouselDots(
             )
             val color by animateColorAsState(
                 targetValue = if (active) activeColor else inactiveColor,
-                animationSpec = if (calm) snap() else tween(200),
+                animationSpec = tween(200),
                 label = "dotColor"
             )
             Box(

@@ -62,7 +62,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -215,6 +226,7 @@ fun SystemsScreen(
     val pickZip = rememberRomZipLauncher(vm)
     val constrained = LocalConstrained.current
     val reducedMotion = !settings.animates(UiEffect.CONSOLE_DETAILS)
+    val fixedTvRow = useFixedTvRow()
 
     val counts = remember(library, importing) {
         if (importing) emptyMap() else library.groupingBy { it.consoleId }.eachCount()
@@ -257,9 +269,10 @@ fun SystemsScreen(
                 ?: systems.firstOrNull()?.id.orEmpty()
         )
     }
-    val index = carouselSelectionIndex(systemIds, selectedId)
-    val selected = systems[index]
-    val style = consoleStyle(selected.console)
+    // Read the selection inside the affected subcompositions, not at screen scope.
+    val index by remember(systemIds) { derivedStateOf { carouselSelectionIndex(systemIds, selectedId) } }
+    val selected by remember(systems) { derivedStateOf { systems[index] } }
+    val gameCornerSelected by remember(systems) { derivedStateOf { selected.isGameCorner } }
 
     val screenFocus = remember { FocusRequester() }
     val carouselFocus = remember { FocusRequester() }
@@ -327,10 +340,10 @@ fun SystemsScreen(
             sounds.play(UiSound.CarouselStep)
         }
         if (requestFocus) {
-            // On TV the next card is normally already attached. Hand over focus before
-            // the row scrolls, so a second frame is not needed for the same key press.
-            // Wrapping and fast repeats still wait for an off-screen card to attach.
-            if (constrained && carouselFocused) {
+            // The fixed TV row already has every card. Let the frame callback
+            // below transfer focus together with placement. A synchronous transfer
+            // would run a full accessibility diff before the selection is drawn.
+            if (!fixedTvRow && constrained && carouselFocused) {
                 val requester = cardRequesters[nextId]
                 if (requester != null) {
                     pendingCardFocusId = null
@@ -466,6 +479,11 @@ fun SystemsScreen(
             shortScreen -> 96.dp
             else -> 150.dp
         }
+        val standardTv = isTv && constrained && !LocalRetroTheme.current
+        // Standard TV uses a solid surface and theme colours. Only the favourites
+        // badge uses the console accent in a wide header.
+        val style = consoleStyle(if (standardTv && !importing && (compactHeader || favoriteCount == 0))
+            null else selected.console)
         var lastConsoleBackdrop by remember { mutableStateOf(selected.console?.id) }
         if (!constrained) LaunchedEffect(selected.console?.id) {
             selected.console?.id?.let { lastConsoleBackdrop = it }
@@ -474,10 +492,20 @@ fun SystemsScreen(
             if (gameCorner) GameCornerBackdrop(scanlines = !constrained && settings.uiScanlines)
             else RetroBackdrop(selected.console?.id ?: lastConsoleBackdrop, scanlines = settings.uiScanlines, order = systemIds)
         }
-        if (settings.animates(UiEffect.BACKDROP_TRANSITION) && LocalRetroTheme.current) {
+        if (standardTv) {
+            // Keep the game corner WebP decoded across D-pad steps. The layer is
+            // disposed with the screen and is never allocated when the corner is hidden.
+            RetroBackdrop(null)
+            if (settings.showGameCorner) {
+                GameCornerBackdrop(
+                    modifier = Modifier.graphicsLayer { alpha = if (gameCornerSelected) 1f else 0f },
+                    scanlines = false
+                )
+            }
+        } else if (settings.animates(UiEffect.BACKDROP_TRANSITION) && LocalRetroTheme.current) {
             Crossfade(selected.isGameCorner, animationSpec = tween(200), label = "gameCornerBackdrop", content = backdrop)
         } else {
-            backdrop(selected.isGameCorner)
+            backdrop(gameCornerSelected)
         }
 
         val libraryCountText = pluralStringResource(R.plurals.games_plural, visibleGameCount, visibleGameCount) +
@@ -486,7 +514,11 @@ fun SystemsScreen(
         Column(
             Modifier.fillMaxSize().padding(safe)
         ) {
-            val headerDown = if (importing) bannerPlayFocus else cardRequesters[selected.id] ?: carouselFocus
+            val headerDown = when {
+                importing -> bannerPlayFocus
+                standardTv && !headerFocused -> carouselFocus
+                else -> cardRequesters[selected.id] ?: carouselFocus
+            }
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp)
                     .onPreviewKeyEvent { event ->
@@ -605,9 +637,10 @@ fun SystemsScreen(
             }
 
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val style = consoleStyle(if (standardTv) null else selected.console)
                 val bannerMaxHeight = maxHeight
-                val showMigrationBanner = migrationWarning && !selected.isGameCorner
-                val showEmptyBanner = !showMigrationBanner && library.isEmpty() && !importing && !selected.isGameCorner
+                val showMigrationBanner = migrationWarning && !gameCornerSelected
+                val showEmptyBanner = !showMigrationBanner && library.isEmpty() && !importing && !gameCornerSelected
                 val hasBanner = showMigrationBanner || showEmptyBanner
                 val compactInfo = maxHeight < 300.dp || (hasBanner && maxHeight < 390.dp)
                 val tinyInfo = maxHeight < 215.dp || (hasBanner && maxHeight < 305.dp)
@@ -678,7 +711,21 @@ fun SystemsScreen(
                             indication = null,
                             onClick = ::openSelected
                         )
-                    if (immediate) {
+                    if (standardTv && immediate) {
+                        // The labels are bounded by the console catalog. Measure just
+                        // the active one and keep previously measured text for reuse.
+                        Layout(
+                            modifier = heroClickModifier,
+                            content = {
+                                systems.forEach { entry ->
+                                    key(entry.id) { Box { showInfo(entry) } }
+                                }
+                            }
+                        ) { labels, constraints ->
+                            val label = labels[index].measure(constraints)
+                            layout(label.width, label.height) { label.placeRelative(0, 0) }
+                        }
+                    } else if (immediate) {
                         Box(heroClickModifier) { showInfo(selected) }
                     } else {
                         AnimatedContent(
@@ -771,10 +818,10 @@ fun SystemsScreen(
                 }
             }
 
-            SystemCarousel(
+            LauncherCarousel(
                 systems = systems,
                 counts = counts,
-                index = index,
+                selection = { index },
                 focused = carouselFocused,
                 cardRequesters = cardRequesters,
                 onCardFocused = { i ->
@@ -868,11 +915,7 @@ fun SystemsScreen(
                         .padding(top = 4.dp, bottom = 2.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    OrionCarouselDots(
-                        count = systems.size,
-                        selectedIndex = index,
-                        activeColor = if (LocalRetroTheme.current) style.accent else MaterialTheme.colorScheme.primary
-                    )
+                    SelectionDots(systems.size, { index }, style.accent)
                 }
             }
 
@@ -1135,6 +1178,106 @@ private fun SystemInfo(
     }
 }
 
+@Composable
+private fun SelectionDots(count: Int, selection: () -> Int, accent: Color) {
+    OrionCarouselDots(
+        count = count,
+        selectedIndex = selection(),
+        activeColor = if (LocalRetroTheme.current) accent else MaterialTheme.colorScheme.primary
+    )
+}
+
+@Composable
+private fun useFixedTvRow() = LocalIsTv.current &&
+    !LocalUiEffects.current.animates(UiEffect.CAROUSEL) &&
+    LocalConfiguration.current.touchscreen == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH
+
+/** TV has a small, bounded catalog of consoles. Keep their focus targets attached
+ * and reposition the row in placement, without a lazy-list composition per key.
+ * Touch layouts and animated carousels retain their existing drag/snap behaviour.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun LauncherCarousel(
+    systems: List<CarouselEntry>,
+    counts: Map<String, Int>,
+    selection: () -> Int,
+    focused: Boolean,
+    cardRequesters: MutableMap<String, FocusRequester>,
+    onCardFocused: (Int) -> Unit,
+    onTapPanel: (Int) -> Unit,
+    onSettle: (Int) -> Unit,
+    modifier: Modifier
+) {
+    if (!useFixedTvRow()) {
+        SystemCarousel(systems, counts, selection(), focused, cardRequesters,
+            onCardFocused, onTapPanel, onSettle, modifier)
+        return
+    }
+    // Publish one value to placement, semantics and layers in the same snapshot.
+    val displayed by rememberUpdatedState(selection())
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val slots = tvCarouselSlotCount(maxWidth)
+        val spacing = 16.dp
+        val gaps = spacing * (slots - 1)
+        val width = minOf(210.dp, (maxWidth - gaps).coerceAtLeast(3.dp) / slots)
+        val height = (maxHeight - 16.dp).coerceIn(64.dp, 118.dp)
+        val stride = with(LocalDensity.current) { width.roundToPx() + spacing.roundToPx() }
+        val settle by rememberUpdatedState(onSettle)
+        val current by rememberUpdatedState(selection)
+        val wheel = remember(systems.size, stride) { mutableStateOf(0f) }
+        val scroll = rememberScrollableState { delta ->
+            val total = wheel.value - delta
+            val steps = (total / stride).toInt()
+            val next = (current() + steps).coerceIn(systems.indices)
+            wheel.value = if (steps == 0) total else total % stride
+            if (next != current()) settle(next)
+            delta
+        }
+        CompositionLocalProvider(LocalBringIntoViewSpec provides SelectionDrivenCarousel) {
+            Layout(
+                modifier = Modifier.width(width * slots + gaps).fillMaxHeight().clipToBounds()
+                    .scrollable(scroll, Orientation.Horizontal),
+                content = {
+                    systems.forEachIndexed { i, entry ->
+                        key(entry.id) {
+                            val requester = remember { FocusRequester() }
+                            DisposableEffect(entry.id) {
+                                cardRequesters[entry.id] = requester
+                                onDispose { cardRequesters.remove(entry.id) }
+                            }
+                            SystemPanel(
+                                console = entry,
+                                count = if (entry.isGameCorner) GameId.entries.size else counts[entry.id] ?: 0,
+                                distance = 0,
+                                focused = focused,
+                                focusRequester = requester,
+                                onFocused = { onCardFocused(i) },
+                                onTap = { onTapPanel(i) },
+                                height = height,
+                                compact = false,
+                                modifier = Modifier.width(width),
+                                tvDistance = { abs(i - displayed) }
+                            )
+                        }
+                    }
+                }
+            ) { measurables, constraints ->
+                val cards = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    val center = displayed
+                    cards.forEachIndexed { i, card ->
+                        card.placeRelativeWithLayer(
+                            (constraints.maxWidth - card.width) / 2 + (i - center) * stride,
+                            (constraints.maxHeight - card.height) / 2
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 // TV's default focus pivot puts the left edge at 30% of the row, which
 // competes with scrollToItem and leaves two half-cards after focus returns.
 @OptIn(ExperimentalFoundationApi::class)
@@ -1229,6 +1372,19 @@ internal fun SystemCarousel(
     }
 }
 
+private fun panelScale(distance: Int, tv: Boolean): Float = when (distance) {
+    0 -> if (tv) 1.10f else 1.045f
+    1 -> 0.93f
+    else -> 0.86f
+}
+
+private fun panelOpacity(distance: Int, count: Int): Float = when {
+    distance == 0 -> 1f
+    count == 0 -> 0.36f
+    distance == 1 -> 0.7f
+    else -> 0.46f
+}
+
 @Composable
 private fun SystemPanel(
     console: CarouselEntry,
@@ -1240,24 +1396,17 @@ private fun SystemPanel(
     onTap: () -> Unit,
     height: Dp,
     compact: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tvDistance: (() -> Int)? = null
 ) {
     val style = consoleStyle(console.console)
     val retro = LocalRetroTheme.current
-    val selected = distance == 0
+    val selected = tvDistance == null && distance == 0
     val reducedMotion = !LocalUiEffects.current.animates(UiEffect.CAROUSEL)
     val constrained = LocalConstrained.current
-    val targetScale = when (distance) {
-        0 -> if (LocalIsTv.current) 1.10f else 1.045f
-        1 -> 0.93f
-        else -> 0.86f
-    }
-    val targetAlpha = when {
-        selected -> 1f
-        count == 0 -> 0.36f
-        distance == 1 -> 0.7f
-        else -> 0.46f
-    }
+    val tv = LocalIsTv.current
+    val targetScale = panelScale(distance, tv)
+    val targetAlpha = panelOpacity(distance, count)
     val scale = if (reducedMotion) null else animateFloatAsState(targetScale, tween(160), label = "panelScale")
     val opacity = if (reducedMotion) null else animateFloatAsState(targetAlpha, tween(160), label = "panelAlpha")
     val glow = if (!retro || reducedMotion) null else
@@ -1278,9 +1427,10 @@ private fun SystemPanel(
                     this.shape = shape
                     clip = true
                 }
-                scaleX = scale?.value ?: targetScale
+                val position = tvDistance?.invoke()
+                scaleX = if (position != null) panelScale(position, tv) else scale?.value ?: targetScale
                 scaleY = scaleX
-                alpha = opacity?.value ?: targetAlpha
+                alpha = if (position != null) panelOpacity(position, count) else opacity?.value ?: targetAlpha
                 // Cards overlap image, gradient and border; per-draw alpha skips a saveLayer each.
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
@@ -1288,7 +1438,23 @@ private fun SystemPanel(
             .then(if (constrained) Modifier else Modifier.clip(shape))
             .then(if (constrained && !retro) Modifier else Modifier.background(if (retro) Color.Black else cs.surfaceContainerHigh))
             .then(
-                if (constrained && !selected) Modifier else Modifier.border(
+                if (tvDistance != null) {
+                    val ink = when {
+                        focused -> if (retro) retroOnSurface() else cs.primary
+                        retro -> style.accent
+                        else -> cs.primary.copy(alpha = 0.72f)
+                    }
+                    Modifier.drawWithContent {
+                        drawContent()
+                        if (tvDistance() == 0) {
+                            val stroke = 3.dp.toPx()
+                            val insetPx = stroke / 2f
+                            drawRoundRect(ink, Offset(insetPx, insetPx),
+                                Size(size.width - stroke, size.height - stroke),
+                                CornerRadius(24.dp.toPx() - insetPx), style = Stroke(stroke))
+                        }
+                    }
+                } else if (constrained && !selected) Modifier else Modifier.border(
                     if (selected) 3.dp else 1.dp,
                     when {
                         focused -> if (retro) retroOnSurface() else cs.primary
@@ -1303,7 +1469,7 @@ private fun SystemPanel(
             .onFocusChanged { if (it.isFocused) onFocused() }
             .semantics(mergeDescendants = true) {
                 contentDescription = "$title, $count"
-                this.selected = selected
+                this.selected = tvDistance?.let { it() == 0 } ?: selected
             }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1317,7 +1483,10 @@ private fun SystemPanel(
         if (constrained) {
             val tint = if (retro) Color.Black.copy(alpha = 0.4f)
                 else if (selected) tonalBg else cs.surfaceContainerHigh
-            Box(Modifier.fillMaxSize().background(if (console.isGameCorner) tint.copy(alpha = 0.35f) else tint))
+            Box(Modifier.fillMaxSize().drawBehind {
+                val color = if (!retro && tvDistance?.invoke() == 0) tonalBg else tint
+                drawRect(if (console.isGameCorner) color.copy(alpha = 0.35f) else color)
+            })
         } else if (retro) {
             Box(
                 Modifier.fillMaxSize().background(
