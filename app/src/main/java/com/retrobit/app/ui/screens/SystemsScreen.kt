@@ -327,6 +327,17 @@ fun SystemsScreen(
             sounds.play(UiSound.CarouselStep)
         }
         if (requestFocus) {
+            // On TV the next card is normally already attached. Hand over focus before
+            // the row scrolls, so a second frame is not needed for the same key press.
+            // Wrapping and fast repeats still wait for an off-screen card to attach.
+            if (constrained && carouselFocused) {
+                val requester = cardRequesters[nextId]
+                if (requester != null) {
+                    pendingCardFocusId = null
+                    runCatching { requester.requestFocus() }
+                    if (focusedCardId == nextId) return
+                }
+            }
             pendingCardFocusId = nextId
         }
     }
@@ -1154,7 +1165,7 @@ internal fun SystemCarousel(
         // The first composition already starts at the selected card. Avoid a second
         // measure pass (and a no-op snap animation) when focus returns to that same item.
         if (!dragged && (listState.firstVisibleItemIndex != index || listState.firstVisibleItemScrollOffset != 0)) {
-            if (reducedMotion) listState.scrollToItem(index)
+            if (reducedMotion) listState.requestScrollToItem(index)
             else listState.animateScrollToItem(index)
         }
     }
