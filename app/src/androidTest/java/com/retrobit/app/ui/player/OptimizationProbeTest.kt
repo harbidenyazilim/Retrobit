@@ -1,12 +1,15 @@
 package com.retrobit.app.ui.player
 
 import android.content.ContextWrapper
+import android.content.Intent
 import android.net.Uri
 import android.net.TrafficStats
 import com.retrobit.app.data.external.CustomCatalogSource
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import com.retrobit.app.data.external.safeImportUri
 import android.util.Log
+import androidx.core.content.FileProvider
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.test.platform.app.InstrumentationRegistry
 import com.retrobit.app.RetrobitApplication
@@ -29,6 +32,39 @@ import org.junit.Test
 class OptimizationProbeTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as RetrobitApplication
     private fun isolate() = assumeTrue(app.packageName == "com.retrobit.test.phonepadtouchqa")
+
+    /** Sends only the generated input cartridge to the separate minified QA package. */
+    @Test fun shareProbeWithMinifiedBuild() {
+        isolate()
+        assumeTrue(InstrumentationRegistry.getArguments().getString("releaseProbe") == "true")
+        val folder = File(app.cacheDir, "showcase").apply { mkdirs() }
+        val cartridge = File(folder, "Retrobit Pad Probe.gb").apply { writeBytes(inputProbeCartridge()) }
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", cartridge)
+        app.startActivity(Intent(Intent.ACTION_VIEW).apply {
+            setClassName("com.retrobit.test.optverified", "com.retrobit.app.MainActivity")
+            setDataAndType(uri, "application/octet-stream")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        // Finishing instrumentation kills the provider process and any client still
+        // reading from it. Keep it alive until the imported game is visible.
+        val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun showsGame(node: AccessibilityNodeInfo): Boolean {
+            // A duplicate import keeps the current selection, so GBC can be off screen.
+            if (node.text?.toString() == "1 oyun · 1 sistem") return true
+            return (0 until node.childCount).any { node.getChild(it)?.let(::showsGame) == true }
+        }
+        // A second run may already be showing the previous import.
+        SystemClock.sleep(1500)
+        val deadline = SystemClock.uptimeMillis() + 15_000L
+        while (SystemClock.uptimeMillis() < deadline) {
+            val root = ui.rootInActiveWindow
+            if (root?.packageName?.toString() == "com.retrobit.test.optverified" &&
+                showsGame(root)
+            ) return
+            SystemClock.sleep(250)
+        }
+        error("Minified QA launcher did not show the imported game")
+    }
 
     @Test fun importBoundary() {
         isolate()
