@@ -1,5 +1,58 @@
 # Retrobit — Geliştirme Referansı (SSOT)
 
+## 19.12.2026 · Mi Box kare süreleri ve kumanda odağı
+
+Bu bölüm `eaeee04` sonrasındaki çalışmayı kapsar. Önceki raporun son sürümü `com.retrobit.test.optverified` burada karşılaştırma paketidir. Testler aynı Mi Box’ta (Android 14, ARMv7, 1920×1080, 59,94 Hz), Türkçe, boş kütüphane, standart tema, Play R8, destekçi test kilidi açık ve Android derleme durumu `speed-profile` ile yapıldı. Kayıtlar yerel `build-logs/tvframes-1219/` dizinindedir.
+
+### Ölçüm düzeni ve ilk bulgular
+
+- Her turda ana etkinliğe dönüldü, 3 saniye beklendi ve `dumpsys gfxinfo PAKET reset` çağrıldı. Mini Oyunlar kartından 5 sağ ve 5 sol iki kez uygulandı. Her ADB tuşundan sonra 250 ms beklenip son tuştan 1 saniye sonra `dumpsys gfxinfo PAKET framestats` alındı. Kabuk işlem süresi aralığa ekleniyor. Hızlı dizide 10 sağ ve 10 sol, 90 ms bekleme kullanıldı. İlk kurulum, tanıtım videosu ve kurulum sihirbazı ölçüme dahil edilmedi.
+- `tools/tv-frame-stats.py` tek pencere ve tur başına 20 hareket bekler. Kare kaybı veya kümelenme sayısı uymazsa analizi keser. 120 ms’den uzun boşluklar ayrı adım sayılır. Başlangıç, adımın ilk IntendedVsync zamanı, bitiş o adımın en geç FrameCompleted zamanıdır. Bu ölçüm fiziksel tuşa basma veya panelin foton gecikmesi değildir. Örnek kullanım `python tools/tv-frame-stats.py build-logs/tvframes-1219/orig1.txt build-logs/tvframes-1219/orig2.txt build-logs/tvframes-1219/orig3.txt`.
+- Referans üç turda 71/180 (%39,44) gecikmiş kare üretti. Bir adımda ortanca 3 kare, geciken kare/tuş 1,183, ilk kare p50/p95 24,83/65,34 ms, son karenin tamamlanması 59,82/89,61 ms. İlk tanı turunda (`base`) 10. ve 20. adımlar Mini Oyunlar’a dönüşte 73,1 ve 69,3 ms sürdü. WebP arka planı koşullu alt ağaçtan her çıkışta bırakılıyordu.
+- İlk deneyde (`optframes`) odak taşınırken varsayılan TV kaydırması da çalıştı ve bir sağ tuşu SEGA’dan SNES’e iki kart ilerletti. Bu sürüm elendi. `SelectionDrivenCarousel` artık TV satırının kendi kaydırma davranışını da yönetiyor. Dokunmatik ve animasyonlu satırlar `LazyRow` kullanmaya devam ediyor.
+- İkinci deneyde (`optcards`) kartlar sabit, başlıklar önceden oluşturuluyor ve yalnız seçili başlık ölçülüyor. Mini Oyunlar arka planı standart TV ekranında katmanda kalıyor. Gösterge hareket kapalıyken tek Canvas kullanıyor. Buna karşın 53/65 kare geç kaldı. Sonraki dönüşümlü ABBA kontrolünde eski paket 46/120, ikinci deney 30/42. Adım başına kare azaldığı için yalnız toplam geciken kare sayısı yeterli bir ölçüt değil.
+- Perfetto ana iş parçacığı kayıtlarında ikinci deneyin 10 tuşunda 20 `checkForSemanticsChanges` dilimi vardı (ortalama 4,03 ms, en çok 8,23 ms). Normal yön adımlarında 1,4–2,2 ms yerleşim ve 6–8 ms erişilebilirlik hesabı Choreographer kare başlangıcından önce çalışıyordu. Üçüncü denemede TV odağı mevcut kare geri çağrısına taşındı. Seçim konumu, katmanlar ve erişilebilirlik aynı Compose güncellemesindeki değeri okuyor. Erişilebilirlik hizmetleri ve sesler açık bırakıldı.
+
+### Odak değişikliğinin sonucu ve ikinci darboğaz
+
+- `f069ea3` ve `9a329bc` aşaması, test kimliği `com.retrobit.test.opttv`. Normal hızda 6/40, 4/40, 4/40, toplam **14/120 (%11,67)**. Tuş başına 0,233 gecikmiş kare. Referansa göre oran 27,78 yüzde puan, tuş başına gecikme %80,3 düştü. Hızlı dizide 66/184 → 13/120. Hızlı dizide 120 ms ayırma kuralı hareketleri birleştirebildiği için yalnız Android’in toplam sayaçları kullanıldı.
+- İlk turdaki ilk iki geçiş 169,7 ve 181,4 ms sürdü. SyncQueued → SwapBuffers aralığı 126,8 ve 165,9 ms. İlk tur dahil ilk kare p50/p95 14,38/37,82 ms, adımın sonuna kadar 27,12/49,79 ms. İkinci ve üçüncü turda geciken kareler tam olarak 1, 10, 11 ve 20. adımlardı, yani Mini Oyunlar’a giriş ve çıkış. Bu noktada boş kütüphane panelinin varlığı değişiyor, tüm konsollarda yazı ölçüleri yeniden hesaplanıyordu.
+- Perfetto ile aynı 10 tuşta önceki paket / ikinci deneme / üçüncü deneme için yeniden oluşturma dilimlerinin toplamı 128,86 / 18,25 / 28,22 ms, erişilebilirlik kontrollerinin toplamı 146,60 / 80,63 / 57,09 ms. Birbirini kapsayan dilimler toplanmadı. Sistem izi performans sayaçlarıyla aynı anda alınmadı. Yerel `nav0-result.json`, `nav2-result.json`, `nav3-result.json` sıra ve paketlere göre özetleri içerir.
+- Mi Box’ta `PlayerLayoutTest.tvCardsStayCenteredThroughWrapAndFocusChanges` hem ikinci hem üçüncü sürümde geçti. MuMu’da telefon karuseli ve kontrolcü şeması geçti. [Canlı katalog](https://retrobit-rom.pages.dev/api/feed) 1813/102/102 ms, üç kez 30 kayıt. Yalnız metadata sorgulandı.
+
+### Sabit panel denemesi
+
+- `b21b16c` ile Mini Oyunlar açıkken TV’de kütüphane paneli ve boşluğu yerleştirilmiyor. Konsol etiketleri kendi ölçüleriyle kalıyor. Mini Oyunlar kendi genişliğini ve alt boşluğunu kullanıyor. `com.retrobit.test.tvsteady` paketinde tek sağ ile NES, yukarı ve aşağıyla tekrar NES, tam turda Mini Oyunlar seçimi ve panel görünürlüğü ekranda denetlendi.
+- 3 × 20 normal tuşta 6/40, 2/40, 3/40. **11/120 (%9,17)**, tuş başına 0,183 gecikmiş kare. Adımın sona ermesi p50/p95 26,92/34,47 ms. İlk iki adım 135,5 ve 178,8 ms. Sonraki iki turda Mini Oyunlar’a dönüşün dört örneği de 19,9–21,0 ms aralığındaydı. SwapBuffers → FrameCompleted süresi bu geçişlerde 12,4–12,5 ms. Hızlı dizide toplam 9/120.
+- Aralarında yaklaşık 300 ms boşluk olan 10 × 20 tuş, tuş arası 80 ms bekleme, her turdan sonra bellek ve sıcaklık kontrolü. Eski pakette 37 saniye, 209/605 gecikmiş kare (%34,55), PSS ortancası 85.941 KiB. Panel sürümünde 35 saniye, 25/400 (%6,25), PSS ortancası 99.357 KiB. Android sıcaklık durumu her kontrolde 0, 1 Activity ve 1 ViewRootImpl. Bu iki serinin başlangıçtaki bellek ve takas durumları farklı. Saatler süren termal yük ya da sızıntı testi yerine geçmez.
+- İki cihazda debug kurulumu öncesi ve sonrası slot özetleri eşleşti. MuMu’da 7 test geçti. Telefon komşu kartları, kontrolcü şeması, URI sınırı, yerel hak kanıtı, Keystore hatası sonrası yeniden deneme, sembolik bağlantı, çakışan kayıt ve canlı katalog kapsandı. Katalog üç kez 30 kayıt, 741/98/76 ms. Mi Box odak testi geçti. Üçüncü derlemenin lint taraması sırasında kaynak değişikliğiyle satır ve hata metni eşleşmeyen iki SuspiciousIndentation bulgusu çıktı. Dördüncü derlemenin sabit kaynakla taraması 0 hata ve 575 uyarıyla geçti. Kural kapatılmadı.
+
+### Son çizim değişiklikleri ve ölçüm sonuçları
+
+`com.retrobit.test.tvfast` TV sürümünde küçük statik konsol simgeleri aynı çizim komutlarıyla mevcut ekran boyutunda bir kez rasterleştiriliyor. 256 pikseli aşan alanlar, hareketli kullanım ve diğer çağrılar vektör yolunu koruyor. Standart TV Mini Oyunlar arka planında karartma, mevcut WebP’nin doğal boyutunda kırpma oranına göre bir defa uygulanıyor. Ayrı tam ekran gradyan çizilmiyor. Kaynak görsel, ekran çözünürlüğü, emülatör, ses, odak halkası ve erişilebilirlik servisleri değiştirilmedi.
+
+| Mi Box, üç turda toplam 60 yön tuşu | Referans | Son paket |
+|---|---:|---:|
+| Normal hız, geciken / toplam kare | 71/180 (%39,44) | 7/120 (%5,83) |
+| Tuş başına geciken kare | 1,183 | 0,117 |
+| İlk kare p50 / p95 ms | 24,83 / 65,34 | 13,46 / 19,97 |
+| Adımın tamamlanması p50 / p95 ms | 59,82 / 89,61 | 26,35 / 29,99 |
+| Normal gezinme PSS ortanca KiB | 100439 | 101483 |
+| Hızlı gezinme, geciken / toplam kare | 66/184 (%35,87) | 2/120 (%1,67) |
+
+- Normal turda gecikme oranı 33,61 yüzde puan (%85,2 göreli), tuş başına gecikme %90,1 (10,14 kat), adımın p95 süresi %66,5 (2,99 kat) düştü. PSS %1,04 arttı. Hızlı turda tuş başına gecikme 1,10 → 0,033. Bunlar başlatıcıya özgü sonuçlar, emülasyon FPS’ine genellenemez.
+- `fresh51/52/53` serisi 4/40, 2/40, 1/40. İlk kurulum sonrası gezinmede ilk iki tuşun ilk kareleri 81,7 ve 20,0 ms sürdü. İlk turdaki en yavaş adım 86,59 ms, önceki panel paketinde 188,60 ms. En uzun sıçrama ilk tuşta kaldı. Bu üç turda Mini Oyunlar’a dönüşler kare son süresini aşmadı. Hızlı dizide `rapid51/52/53` sırasıyla 1/40, 1/40, 0/40.
+
+### Son kontroller ve kalan riskler
+
+- `6ea3291` sürümü 200 tuşluk seride 35 saniyede 7/400 (%1,75) gecikmiş kare üretti. Referans 209/605 (%34,55). On turda 1, 1, 0, 0, 0, 0, 1, 0, 2, 2. PSS ilk 97.185, son 97.726, ortanca 97.597 KiB. Bu serinin ortancası önceki APK’dan 11.656 KiB yüksek. Süreçlerin takas miktarı farklı olduğundan artışın tamamı doku önbelleğine yüklenemez. Her örnekte termal durum 0, tek etkinlik ve tek ViewRootImpl.
+- Yeniden başlatma sonrası `repeat51/52/53` 3/40, 0/40, 0/40. İlk iki hareketin ilk kareleri 44,6 ve 20,0 ms (dördüncü denemenin yeniden açılışında 57,4 ve 50,0 ms). Adım sonu p50/p95 25,96/28,82 ms. Geciken kareler ilk üçlü serinin ölçümlerinden silinmedi. Her koşulda sıfır takılma elde edilmedi.
+- Açılış için süreç durduruldu, 1 saniye sonra açıldı, 5 saniye beklenip PSS ölçüldü. HOME ve 2 saniye sonra sıcak dönüş. Üç tam COLD/HOT çifti. Eski paket soğuk 477/372/356, sıcak 85/58/62 ms. Son paket soğuk 357/370/357, sıcak 72/64/75 ms. Ortanca soğuk 372 → 357 ms (%4,0 kısa), sıcak 62 → 72 ms (%16,1 uzun), açılış PSS 113755 → 101509 KiB. Ara panel paketinde sıcak 376/352/65 ms de görüldü. Küçük örnek ve değişken cihaz yükü nedeniyle açılış kazancı garanti edilemez.
+- Son sürümde Mini Oyunlar → NES, başlığa gidip geri dönme, sola iki kez ile PSP ve sağ ile ilk karta dönüş ekranda denetlendi. Son Android çıkış kayıtlarında bu paket için ANR veya çökme eşleşmesi görülmedi. Mi Box’ta merkezleme ve odak testi, MuMu’da yukarıdaki yedi test geçti. Son canlı katalog üç kez 30 kayıt, 508/76/66 ms. Yedi debug güncellemesinin öncesi ve sonrasındaki kayıt listesi özetleri eşleşti. Ham izler ve geçici ekran görüntüleri kaldırıldı.
+- Play debug, androidTest, unit test, lint, Play release, lintVital ve verifyPlayDistribution geçti. 628 birim testinde 627 başarılı, 1 Windows sembolik bağlantı izni nedeniyle atlandı. Android’de eşdeğer kontrol geçti. Lint 0 hata, 575 uyarı. Dört APK için imza kontrolü geçti. ARMv7 47.230.886, ARM64 47.980.418, x86_64 48.102.984, universal 78.968.123 bayt. Önceki universal pakete göre 10.348 bayt artış. APK’lar destekçi kilidi açık yerel Play test paketleridir. Son paket Mi Box’ta etkin bırakıldı. İzole ara paketler kaldırılmadı, mağazaya gönderim ve sunucu değişikliği yapılmadı.
+- Test kapsamı konsol seçimine odaklandı. Dolu kütüphane, alternatif temalar, her TV ekranı, tüm çekirdekler veya tüm cihazlar için aynı kare süreleri ileri sürülemez. Önceki rapordaki fiziksel ARM64, akustik ve fiziksel kontrolcü gecikmesi, uzun termal dayanıklılık ve sunucu destekli Play Integrity doğrulaması açık kalıyor.
+- Değişen dosyalar `ui/screens/SystemsScreen.kt`, `ui/components/ConsoleMarks.kt`, `ui/components/OrionKit.kt`, `ui/minigames/MiniGames.kt`, Android testlerinde `ui/player/PlayerLayoutTest.kt`, `tools/tv-frame-stats.py` ve bu rapor. Önceki tarihçe korundu.
+
 ## 19.12.2026 · Optimize.md · 1.25.8 (103) · Performans, kararlılık ve güvenlik
 
 Başlangıç `572aca8`, dal `codex/mi-box-player-catalog`. Yalnız Play test derlemeleri, `-PsupporterTestUnlock=true`. Mağazaya gönderim yapılmadı. Ölçüm dosyaları yerel `build-logs/optimize-1218/` altında. Normal uygulama ve mevcut kullanıcı kütüphanesi korunarak ayrı QA kimlikleri kullanıldı. Kurulum güncellemelerinde test slotlarının SHA-256 listeleri karşılaştırıldı. Uygulama verisi temizlenmedi.
