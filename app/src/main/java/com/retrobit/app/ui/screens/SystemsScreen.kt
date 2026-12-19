@@ -169,6 +169,7 @@ import com.retrobit.app.ui.theme.PixelFont
 import com.retrobit.app.ui.theme.Display
 import com.retrobit.app.ui.minigames.GameCornerArtwork
 import com.retrobit.app.ui.minigames.GameCornerBackdrop
+import com.retrobit.app.ui.minigames.TvCornerBackdrop
 import com.retrobit.app.ui.minigames.GameId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -498,10 +499,7 @@ fun SystemsScreen(
             // disposed with the screen and is never allocated when the corner is hidden.
             RetroBackdrop(null)
             if (settings.showGameCorner) {
-                GameCornerBackdrop(
-                    modifier = Modifier.graphicsLayer { alpha = if (gameCornerSelected) 1f else 0f },
-                    scanlines = false
-                )
+                TvCornerBackdrop(Modifier.graphicsLayer { alpha = if (gameCornerSelected) 1f else 0f })
             }
         } else if (settings.animates(UiEffect.BACKDROP_TRANSITION) && LocalRetroTheme.current) {
             Crossfade(selected.isGameCorner, animationSpec = tween(200), label = "gameCornerBackdrop", content = backdrop)
@@ -1097,7 +1095,8 @@ private fun SystemInfo(
             ConsoleIcon(
                 system.id,
                 style.accent,
-                Modifier.size(if (tiny) 22.dp else if (compact) 30.dp else 56.dp)
+                Modifier.size(if (tiny) 22.dp else if (compact) 30.dp else 56.dp),
+                cacheAtDisplaySize = LocalIsTv.current && LocalConstrained.current
             )
             Spacer(Modifier.height(if (tiny) 2.dp else if (compact) 4.dp else 8.dp))
             Text(

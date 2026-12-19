@@ -161,6 +161,36 @@ private fun arcadeScene(game: GameId): ImageBitmap = arcadeScenes.computeIfAbsen
     }
 }.value
 
+/** Standard TV has a static image and gradient. Keep one source-size texture
+ * with the same crop and gradient instead of blending two 1080p surfaces. */
+@Composable
+internal fun TvCornerBackdrop(modifier: Modifier = Modifier) {
+    val resources = LocalContext.current.resources
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val aspect = constraints.maxWidth.toFloat() / constraints.maxHeight.coerceAtLeast(1)
+        val texture = remember(resources, aspect) {
+            val options = android.graphics.BitmapFactory.Options().apply { inMutable = true }
+            val bitmap = android.graphics.BitmapFactory.decodeResource(
+                resources, R.drawable.arcade_after_hours, options
+            ) ?: return@remember null
+            val w = bitmap.width.toFloat()
+            val visible = minOf(w, bitmap.height * aspect)
+            val left = (w - visible) / 2f
+            val image = bitmap.asImageBitmap()
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ImageCanvas(image),
+                Size(w, bitmap.height.toFloat())) {
+                drawRect(Brush.horizontalGradient(
+                    listOf(Color.Black.copy(alpha = 0.7f), Color.Black.copy(alpha = 0.35f)),
+                    startX = left, endX = left + visible
+                ))
+            }
+            image
+        }
+        if (texture == null) GameCornerBackdrop(scanlines = false)
+        else Image(texture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    }
+}
+
 @Composable
 internal fun GameCornerBackdrop(modifier: Modifier = Modifier, scanlines: Boolean = true, dim: Float = 0.7f) {
     Box(modifier.fillMaxSize()) {

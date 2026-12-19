@@ -35,6 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -448,6 +452,11 @@ private fun NeoGeoMark(size: TextUnit, em: Dp, showStrip: Boolean) {
  */
 @Composable
 fun ConsoleIcon(id: String?, tint: Color, modifier: Modifier = Modifier) {
+    ConsoleIcon(id, tint, modifier, cacheAtDisplaySize = false)
+}
+
+@Composable
+internal fun ConsoleIcon(id: String?, tint: Color, modifier: Modifier, cacheAtDisplaySize: Boolean) {
     val chassis = remember(id) {
         Path().apply {
             when (id) {
@@ -560,9 +569,9 @@ fun ConsoleIcon(id: String?, tint: Color, modifier: Modifier = Modifier) {
         else -> tint.copy(alpha = 1f)
     }
     val rimLight = lerp(baseFill, Color.White, 0.35f)
-    Canvas(modifier.graphicsLayer { alpha = tint.alpha }) {
+    val paintIcon: DrawScope.() -> Unit = icon@{
         val unit = size.minDimension / 64f
-        if (unit <= 0f || tint.alpha <= 0f) return@Canvas
+        if (unit <= 0f || tint.alpha <= 0f) return@icon
         withTransform({
             translate((size.width - size.minDimension) / 2f, (size.height - size.minDimension) / 2f)
             scale(unit, unit, Offset.Zero)
@@ -701,4 +710,19 @@ fun ConsoleIcon(id: String?, tint: Color, modifier: Modifier = Modifier) {
             }
         }
     }
+    val layer = modifier.graphicsLayer { alpha = tint.alpha }
+    if (cacheAtDisplaySize) {
+        // Static TV labels never zoom. Rasterize paths at the actual output size,
+        // once per layout, to avoid first-use path shader compilation on the GPU.
+        Spacer(layer.drawWithCache {
+            val w = size.width.toInt()
+            val h = size.height.toInt()
+            if (w in 1..256 && h in 1..256) {
+                val bitmap = ImageBitmap(w, h)
+                CanvasDrawScope().draw(this, layoutDirection,
+                    androidx.compose.ui.graphics.Canvas(bitmap), size, paintIcon)
+                onDrawBehind { drawImage(bitmap) }
+            } else onDrawBehind(paintIcon)
+        })
+    } else Canvas(layer, onDraw = paintIcon)
 }
