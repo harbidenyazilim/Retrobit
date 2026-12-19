@@ -74,6 +74,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -639,9 +640,21 @@ fun SystemsScreen(
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val style = consoleStyle(if (standardTv) null else selected.console)
                 val bannerMaxHeight = maxHeight
-                val showMigrationBanner = migrationWarning && !gameCornerSelected
-                val showEmptyBanner = !showMigrationBanner && library.isEmpty() && !importing && !gameCornerSelected
+                // Mini Games has no library banner. Keep the console layout stable
+                // on TV so visiting Mini Games doesn't resize every console label.
+                val retainBanner = standardTv && reducedMotion
+                val showMigrationBanner = migrationWarning && (retainBanner || !gameCornerSelected)
+                val showEmptyBanner = !showMigrationBanner && library.isEmpty() && !importing &&
+                    (retainBanner || !gameCornerSelected)
                 val hasBanner = showMigrationBanner || showEmptyBanner
+                val bannerSlot = if (retainBanner && hasBanner) Modifier.layout { measurable, constraints ->
+                    if (gameCornerSelected) {
+                        layout(0, 0) {}
+                    } else {
+                        val item = measurable.measure(constraints)
+                        layout(item.width, item.height) { item.placeRelative(0, 0) }
+                    }
+                } else Modifier
                 val compactInfo = maxHeight < 300.dp || (hasBanner && maxHeight < 390.dp)
                 val tinyInfo = maxHeight < 215.dp || (hasBanner && maxHeight < 305.dp)
                 val microInfo = maxHeight < 135.dp || (hasBanner && maxHeight < 215.dp)
@@ -680,7 +693,11 @@ fun SystemsScreen(
                         .padding(bottom = if (compactInfo) 6.dp else 14.dp)
                 ) {
                     val showInfo: @Composable (CarouselEntry) -> Unit = { system ->
-                        if (system.isGameCorner) GameCornerInfo(compactInfo, tinyInfo, micro = microInfo)
+                        if (system.isGameCorner) GameCornerInfo(
+                            compact = bannerMaxHeight < 300.dp,
+                            tiny = bannerMaxHeight < 215.dp,
+                            micro = bannerMaxHeight < 135.dp
+                        )
                         else system.console?.let {
                             SystemInfo(
                                 it,
@@ -718,7 +735,13 @@ fun SystemsScreen(
                             modifier = heroClickModifier,
                             content = {
                                 systems.forEach { entry ->
-                                    key(entry.id) { Box { showInfo(entry) } }
+                                    key(entry.id) {
+                                        val label = if (entry.isGameCorner) {
+                                            val extra = if (compactInfo && bannerMaxHeight >= 300.dp) 8.dp else 0.dp
+                                            Modifier.widthIn(max = 560.dp).padding(bottom = extra)
+                                        } else Modifier
+                                        Box(label) { showInfo(entry) }
+                                    }
                                 }
                             }
                         ) { labels, constraints ->
@@ -739,8 +762,8 @@ fun SystemsScreen(
                         ) { showInfo(it) }
                     }
                     if (showMigrationBanner) {
-                        Spacer(Modifier.height(if (tinyInfo) 6.dp else 12.dp))
-                        RetroPanel(Modifier.fillMaxWidth()) {
+                        Spacer(bannerSlot.height(if (tinyInfo) 6.dp else 12.dp))
+                        RetroPanel(bannerSlot.fillMaxWidth()) {
                             Column(Modifier.padding(horizontal = 14.dp, vertical = if (tinyInfo) 8.dp else 12.dp)) {
                                 Text(
                                     stringResource(R.string.library_migration_title),
@@ -761,8 +784,8 @@ fun SystemsScreen(
                             }
                         }
                     } else if (showEmptyBanner) {
-                        Spacer(Modifier.height(if (tinyInfo) 6.dp else 10.dp))
-                        RetroPanel(Modifier.fillMaxWidth()) {
+                        Spacer(bannerSlot.height(if (tinyInfo) 6.dp else 10.dp))
+                        RetroPanel(bannerSlot.fillMaxWidth()) {
                             FlowRow(
                                 Modifier
                                     .fillMaxWidth()
