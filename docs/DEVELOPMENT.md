@@ -1,5 +1,148 @@
 # Retrobit — Geliştirme Referansı (SSOT)
 
+## 19.12.2026 · Optimize.md · 1.25.8 (103) · Performans, kararlılık ve güvenlik
+
+Başlangıç `572aca8`, dal `codex/mi-box-player-catalog`. Yalnız Play test derlemeleri, `-PsupporterTestUnlock=true`. Mağazaya gönderim yapılmadı. Ölçüm dosyaları yerel `build-logs/optimize-1218/` altında. Normal uygulama ve mevcut kullanıcı kütüphanesi korunarak ayrı QA kimlikleri kullanıldı. Kurulum güncellemelerinde test slotlarının SHA-256 listeleri karşılaştırıldı. Uygulama verisi temizlenmedi.
+
+### Cihazlar ve yöntem
+
+- Mi Box, Android 14 / API 34, 4 çekirdek, bildirilen üst sınır 2508 MHz, 1.963.544 KiB bellek, ARMv7 kullanıcı alanı, Mali-G310, GLES 3.2, 1920×1080 ve 59,94 Hz. TV ölçümleri ve PhonePad alıcısı burada.
+- MuMu Player, Android 15 / API 35, 6 sanal işlemci, 6.084.724 KiB bellek, x86_64, 60 Hz. Telefon, SQLite, ZIP, güvenlik, katalog ve PhonePad göndericisi burada. ARM64 APK derlendi, fiziksel ARM64 ölçümü yok.
+- Üretim kodu değişmeden önce ve her ana aşamada aynı Play debug kimliği kullanıldı. `am start -S -W`, 4 saniye, `dumpsys gfxinfo reset`, sağ ×3 ve sol ×3, 2 saniye, gfxinfo, meminfo, thermalservice, HOME, 1 saniye, sıcak başlangıç ve süreç G/Ç sayaçları. Üç turun ortancası. Android TotalTime ilk görüntüye kadarki süreyi gösterir. Tam etkileşim süresini ölçmez. Android Studio Profiler ve ayrı Macrobenchmark modülü kullanılmadı.
+- `tv-start0`, `tv-startS`, `tv-startA`, `tv-startF`, `tv-startUI` aynı tek oyunlu kütüphaneyle ölçüldü. MuMu’da `mu-startB` 129, `mu-startS/A/F` 258, son UI 386 kayıtla çalıştı. Test arşivleri, ana bilgisayar yükü ve disk önbelleği sonuçları etkiler. Kat değeri eski süre / yeni süre. Küçük örneklemler istatistiksel garanti sağlamaz.
+
+### Açılış ve arayüz
+
+| Mi Box Play debug | Başlangıç | Depolama | Açılış | Güvenlik | Son UI | İlk ve son ölçüm |
+|---|---:|---:|---:|---:|---:|---|
+| Soğuk ms | 3790 | 3726 | 2174 | 2132 | 2134 | %43,7 kısa, 1,78× |
+| Sıcak ms | 410 | 277 | 272 | 294 | 308 | %24,9 kısa, 1,33× |
+| PSS KiB | 211735 | 189796 | 202752 | 203145 | 181574 | %14,2 az |
+| UI p50 / p95 ms | 800 / 1250 | 850 / 1200 | 850 / 1550 | 950 / 1500 | 900 / 1150 | p50 %12,5 kötü, p95 %8 iyi |
+| GPU p95 ms | 13 | 13 | 13 | 13 | 13 | aynı |
+| Geciken kare oranı | %100 | %100 | %100 | %100 | %100 | çözülmedi |
+
+- TV debug kısa geçiş örneğinde ortanca 10 kare. Daha geç yapılan ikinci ölçümde de 9 karenin 9’u gecikti. Disk okuma sayacı 9.654.272 → 1.949.696 bayt, yazma 409.600 → 724.992 bayt. JIT ve önbellek dahil. Yazma artışının kaynağı ayrıştırılamadı.
+- MuMu B → UI soğuk 1527 → 1611 ms, sıcak 221 → 150 ms, PSS 156999 → 163291 KiB, geciken kare %10,77 → %9,02, UI p95 150 → 150 ms, GPU p95 1 → 1 ms. Daha büyük kütüphaneyle soğuk açılış %5,5 uzadı. Eşit büyüklükte S → A karşılaştırmasında soğuk 2077 → 1764 ms, sıcak 210 → 183 ms. Genel bir telefon hızlanması sonucu çıkarılamaz.
+- Perfetto, 13 saniye, 16 MiB halka tampon, gfx/view/dalvik/freq/sched. Sürece ait CPU zamanları `tv0 → tvUI` için DefaultDispatcher 6342 → 3847 ms, ana iş parçacığı 7101 → 7524 ms, JIT 5175 → 5215 ms. Compose yeniden oluşturma dilim toplamı 2133 → 1910 ms, en uzun ölçüm 1266 → 1223 ms. Halka tampon ve iç içe dilimler nedeniyle değerler toplanamaz. GPU kullanım yüzdesi ölçülmedi. İlk düzen ölçümü, JIT, EmojiCompat ve erişilebilirlik ağacı hâlâ maliyetli.
+
+### Kütüphane ve katalog
+
+| MuMu senaryosu | Önce | Sonra | Süre azalması |
+|---|---:|---:|---:|
+| 128 yeni GB girdili ZIP, ilk aktarım | 51315 ms | 3028 ms | %94,1, 16,95× |
+| Aynı ZIP, tekrar kontrolü | 191 ms | 117 ms | %38,7, 1,63× |
+| 1200 farklı numaralı başlık | 2116,83 ms | 286,14 ms | %86,5, 7,40× |
+| 2500 satır ekle | 135,32 ms | 61,16 ms | %54,8, 2,21× |
+| Aynı 2500 satırı yeniden eklemeyi dene | 120,29 ms | 37,66 ms | %68,7, 3,19× |
+| 2500 satırı geri oku | 18,14 ms | 11,61 ms | %36,0, 1,56× |
+| Aynı gün cüzdan kontrolü p50 | 5,51 ms | 3,74 ms | %32,1, 1,47× |
+
+`OptimizationProbeTest` yalnız `com.retrobit.test.phonepadtouchqa` paketinde çalışır. İlk ZIP karşılaştırması farklı `zipBase` değerleriyle aynı boyutta ve içerikte yapıldı. Son aktarım öncesinde 258 kayıt vardı. İlk iyileştirme aşamasında da 3100 ms görüldü. Her iki yeni aktarımda 128 yeni, 0 hata. Son UI üzerinde yinelenen ZIP, veritabanı ve cüzdan ölçümleri üç çalıştırmadaki ortancaların ortancasıdır. Bir çalıştırmada 3 başlık, 5 SQLite, 4 yeniden tarama, 21 cüzdan zamanlaması alındı. Satırlar değer, sıra ve null alanlar dahil denetlendi. Başlıkların numarayla ayrılması bu ölçümü dizinlemeye elverişli kılıyor. Aynı uzunlukta numarasız başlıkların tümü aynı kovaya düşerse en kötü durum hâlâ karesel olabilir.
+
+[Canlı katalog](https://retrobit-rom.pages.dev/api/feed) için `catalogMetadataOnly` testinde MuMu’dan Genesis, 30 satır, 3 sorgu, 914/72/70 ms. UID alım sayacı toplam farkı 88.978 bayt, gecikmeli güncellendiğinden tek tek HTTP gövde boyutu olarak yorumlanamaz. ROM ve BIOS indirilmedi. Sunucu değişikliği yapılmadı.
+
+### Oyun, PhonePad, ses ve dayanıklılık
+
+- İlk PhonePad testinde eşleşme ekranı kapalıyken bağımsız bir sunucu başlatılıyordu. Etkin kullanıcı görmeyen oyuncu lobiyi kapatıyor, test yerleşimi beklerken zaman aşımına uğruyordu. Test gerçek lobiyle başlıyor, yerleşimi alınca eşleşme ekranını kapatıyor ve sonunda kaynakları bırakıyor. MuMu’nun sürekli bağlı sanal kumandasının ilk koltuğu tutması test sırasında koltuğu geçici değiştirerek çözüldü. Üretim koltuk davranışı korunuyor.
+- 32 KiB özgün test kartuşuyla etkinlik açılışı tek ölçümde Mi Box 3184 → 2671 ms, MuMu 1502 → 1290 ms. TV’de 32 PhonePad dokunuşunun gönderimden SRAM gözlemine p50/p95 üst sınırı 33,47/33,86 → 33,45/33,97 ms. MuMu 33,40/34,62 → 16,71/18,62 ms. Bunlar kare fazına duyarlı yerel döngü ölçümleri. Ayrı LAN senaryosunda gerçek Mi Box sunucu ve MuMu istemci arasında oturum doğrulaması, A basma ve bırakma başarılı.
+- Java tuş kuyruğundan Gambatte SRAM’e 24 örnek, p50/p95 Mi Box 33,34/34,33 → 33,68/34,08 ms, MuMu 33,44/34,92 → 33,31/34,28 ms. Okuma ve yoklama maliyeti dahil. Fiziksel Bluetooth kumandadan ekrana gecikme ölçülmedi.
+- Depolama adımı sonrası ve son UI sürümünde `PhonePadCoreReadTest` ile `-e profileFrames true`. 720 kare bildiriminin ilk 60’ı hariç TV 59,64 → 59,79 olay/sn, p95 aralık 17,75 → 17,63 ms. SurfaceFlinger’daki 126 sunum aralığının p95 değeri iki koşuda 16,68 ms, ortalama hız 59,47 → 59,94 kare/sn. MuMu 59,74 → 59,73 olay/sn, p95 17,97 → 17,99 ms. Eşzamanlı R8 çalışırken MuMu’da 52,49 olay/sn ve 347 ms en uzun aralık görüldü. Ana bilgisayar yükü düştüğünde tekrar normale döndü. MuMu SurfaceFlinger geçmişi boştu.
+- Oyunda tek top örneğinde CPU TV %45,1 → %63,3, MuMu %16 → %8, PSS TV 244284 → 219811 KiB, MuMu 253329 → 235519 KiB. CPU anlık ve çok çekirdekli olduğundan kalıcı artış veya kazanç kanıtı değil. Logcat ve AudioFlinger’da Mi Box 48 kHz exclusive 384 karelik burst ve 768 karelik tampon (16 ms), MuMu 48 kHz shared 512/1024 (21,33 ms) değişmedi. Bunlar yapılandırılmış tampon süreleri. Hoparlörden duyulan toplam ses gecikmesi ölçülmedi.
+- 5 HOME/geri dönüşte her iki cihazda 1 Activity ve 1 ViewRootImpl kaldı. PSS aralığı TV 168916–174917, MuMu 167450–179685 KiB. Ardından 10 saniye arka planda CPU tikleri ve fiziksel G/Ç sayaçları değişmedi. Thermal Status 0 görüldü. Uzun termal yük, tüm çekirdekler, saatler süren bellek sızıntısı ve bütün Android sürümleri kapsanmadı.
+
+### Kök nedenler ve değişiklikler
+
+- İlk tarama Play ve ortak kodda 106 Kotlin dosyası, yaklaşık 58 bin satır üzerinde hata yakalama, kilit, yaşam döngüsü, coroutine, dosya, ağ, IPC, JNI ve anahtar erişimlerini kapsadı. Riskli yollar elle incelendi. Bu çalışma her satırın veya harici çekirdeğin bağımsız güvenlik denetiminden geçtiği anlamına gelmez.
+- `59552c4` önce tam anahtar, sonra sistem, disk/bölüm, seri numarası ve uzunluk gruplarıyla sınırlı yazım hatası kontrolü. Eski algoritma 9.000 karşılaştırma için test referansıdır. Kapak eşleştirmesi yalnız istenen sistemleri ve alternatif sistemleri hazırlar, metin kalıplarını ve normalleştirilmiş başlıkları yeniden kullanır. SQLite her toplu yazımda tek deyim derler, satır başına bağları sıfırlar. Çakışan veya yazılamayan satırlar kalıcı dizine girmez. Çakışma sonrasında aynı başlık farklı kimlikle eklenebildi. Yükleme hatası yazımları ve oyuncu açılışını sonsuza kadar bekletmez.
+- `c727d04` aynı ayarın iki ayrı okuyucuda çözümlenmesini kaldırdı. Hazır bilgisi eşleşen değer yayımlandıktan sonra geliyor. HTTP istemcisi ve içe aktarma bileşenleri ilk kullanımda oluşuyor. BIOS, emülatör ve depolama taramaları ilgili ekranlardan tetikleniyor. Kurtarma bayrağı dizinler hazır olduktan sonra görünür oluyor.
+- `a5e0f5e` ile açılışın saydamlık ve çizgi animasyonları grafik katmanında işleniyor. Kapak taraması başlangıç animasyonu bittikten sonra, TV’de ilk etkileşimli kareye fırsat verilince başlıyor. Arka plana geçişte ve içe aktarma sırasında iptal ediliyor. Konsol kaydırması aynı seçimde tekrarlanmıyor. Shader, çözünürlük, ses kalitesi, çekirdek hızları ve JNI döngüleri değiştirilmedi.
+- `6d89317` cüzdanı her işlem başında doğruluyor. Yalnız doğrulanmış ve değişmemiş durumda ikinci HMAC hesabını atlıyor. Ara çalıştırmada p50 6,68 ms de görüldü. Son üç çalıştırmada 4,00/3,38/3,74 ms ölçüldü. Değişen durumlar yine imzalanıyor.
+
+### Tehdit modeli ve güvenlik maliyeti
+
+Korunan varlıklar kayıtlar, kütüphane, yerel jetonlar, satın alma bilgisi ve uygulamanın çalıştırdığı native koddur. Güven sınırları Android uygulama yalıtımı, harici dosya sağlayıcıları, ağ ve Google Play’dir. İnceleme [OWASP MASVS](https://mas.owasp.org/MASVS/) başlıklarına göre yapıldı. Bağımsız sertifikasyon yapılmadı.
+
+| Tehdit ve sınır | Uygulanan kontrol | Sınır veya kalan risk |
+|---|---|---|
+| Sahte hak, değiştirilmiş tercihler, AUTH / CRYPTO | Mevcut Play paket, ürün, durum, token ve imza kontrolleri korunuyor. `ba2fb01` ile yerel Play önbelleği ayrı [Android Keystore](https://developer.android.com/privacy-and-security/keystore) HMAC anahtarıyla kurulum, paket ve ürüne bağlandı. Eksik, bozuk ve farklı pakete ait doğrulamalar reddedildi. | İşletim sistemi ele geçirilirse istemci denetimleri aşılabilir. Aynı kurulumdan eski geçerli durumun geri oynatılması ve eski kaydın ilk yükseltmeden önce değiştirilmiş olması tamamen önlenmiyor. |
+| Eski kullanıcının çevrimdışı erişimi | Önceki sürümden gelen Play hakkı bir kez taşınır. `a5823f9` ile Keystore hatasında iki tamamlanma işareti de yazılmıyor. MuMu’da zorlanan hata, tekrar deneme ve ikinci kez eski kaydı reddetme geçti. Hatalı tipler hak açmıyor. | Gerçek ödeme, iade, çevrimdışı hesap değişimi ve üretim anahtarlarıyla test yapılmadı. Anahtar kalıcı olarak kaybedilirse doğrulanmış Play geri yüklemesi gerekir. |
+| Harici Intent, sahte URI ve özel dosyalara yönlendirme, PLATFORM / STORAGE | Paylaşılan Parcelable türleri kontrol ediliyor. Bozuk gönderi, uygulamanın kendi FileProvider adresi, farklı kullanıcı ön eki, tanımsız şema ve genel depolama dışındaki dosyalar süzülüyor. Dosya yolu kanonikleştiriliyor. Kayıt restorasyonu bağlantı testi geçildi. | Üçüncü taraf sağlayıcı içeriği güvenilmez kalır. Olağandışı bağlama noktalarındaki eski `file://` paylaşımlarında Android belge seçici gerekebilir. |
+| Yeniden paketleme, çalışma zamanı enjeksiyonu ve tersine mühendislik, RESILIENCE | R8 genel ad koruma anahtarı kaldırıldı. Veri modeli, serileştirici, bileşen ve LibretroDroid JNI çağrıları için kurallar korundu. APK doğrulaması ve `verifyPlayDistribution` kullanıldı. | R8 tek başına güven sınırı sağlamaz. Native dışa aktarımlar karartılmadı. Bağlayıcı adları, ABI sözleşmesi ve açık kaynak denetlenebilirliği korundu. Sabit sertifika kilidi, root veya emülatör engeli eklenmedi. |
+| Ağ ve bağımlılıklar, NETWORK / CODE | OkHttp 4.12.1, mevcut modern TLS ve protokol düşürme kısıtları. Play release bağımlılık ağacından çıkartılan 155 Maven kaydı [OSV](https://osv.dev/) ile karşılaştırıldı. `commons-compress` üzerinden gelen Commons Lang 3.14.0’da [CVE-2025-48924](https://github.com/advisories/GHSA-j288-q9x7-2f5v) eşleşti. 3.18.0 alt sınırı sonrası 155 kayıtta eşleşme yok. Lisans listesi güncellendi. | Etkilenen metodun uygulamadan çağrıldığı doğrulanmadı. Yerel AAR/ELF ve veri tabanında bulunmayan açıklar tarama dışında. Kullanıcının izin verdiği yerel ağ kaynakları ayrıca güven gerektirir. |
+
+- MuMu’da önceden oluşturulmuş anahtarla 21 üretim ve karşılaştırma ölçümünde p50/p95 1,18/1,91 ms, yeniden deneme düzeltmesi sonrasında 1,68/1,99 ms. Uygulamada beklenen değer tembel olarak bir kez hesaplanıyor. Bu maliyet tuş, kare, ses veya JNI döngülerine eklenmedi. İlk Keystore anahtar üretiminin süresi ayrıca ayrıştırılmadı.
+- [Google Play satın alma güvenliği](https://developer.android.com/google/play/billing/security) ve [Play Integrity](https://developer.android.com/google/play/integrity/overview) açısından sunucuda hesap, satın alma ve bütünlük sonucu bağlayacak hizmet yapılandırması yok. Gerçek sunucu doğrulaması veya sahte başarılı yanıt eklenmedi. Canlı mağaza yetkisi ve anahtarları gerektiren bu iş açık. İstemci yerel doğrulamaya devam ediyor. Cloudflare hesabına ve üretim sunucusuna müdahale edilmedi.
+
+### Release kontrolleri, profil ve karşılaştırma sınırları
+
+- `6bf9b78` ile `cmd package dump-profiles --dump-classes-and-methods` çıktılarından uygulama sınıfları ve sıcak başlangıç metotları seçildi. `python tools/launcher-profile.py build-logs/optimize-1218/tv-art.txt build-logs/optimize-1218/mu-art.txt` yeniden çalıştırıldığında aynı 1075 kuralı üretti. İlk denemedeki flavor kökü kuralları birleştirmedi. [Android Baseline Profiles](https://developer.android.com/topic/performance/baselineprofiles/overview) için `app/src/main/baseline-prof.txt` yoluna geçildikten sonra birleştirilmiş ve R8 öncesi genişletilmiş profilde 1075 kural görüldü. İkili profil APK içinde de kontrol edildi.
+- R0 = `com.retrobit.test.optrelease`, ana depolama, açılış ve güvenlik değişikliklerini içeren küçültülmüş test sürümü. R1 = `com.retrobit.test.optprofile`, ek ART kuralları ve açılış katmanı değişikliği. İkisi de boş kütüphaneli ayrı kurulumlar. R0 ilk proje sürümü değildir. R0 ve R1’i karşılaştırırken profilin tek başına etkisi ayrıştırılamaz. Debug ile release sürelerinin oranı performans kazanımı olarak kullanılmadı.
+- ADB kurulumunda ilk tur WARM raporlandığı için ilk üçlü karışık seri soğuk ölçüme dahil edilmedi. Aşağıda iki pakette de `cmd package compile -f -m speed-profile` komutunun ardından `dumpsys package` ile aynı derleme durumunun ve üç COLD/HOT çiftinin görüldüğü koşular var. MuMu ilk denemesinde yalnız `verify` bildirmişti. Yeniden derleme sonrası `mu-speed2` kullanıldı.
+
+| Üç koşunun ortancası | R0 Mi Box | R1 Mi Box | R0 MuMu | R1 MuMu |
+|---|---:|---:|---:|---:|
+| Soğuk ms | 400 | 386 | 529 | 438 |
+| Sıcak ms | 78 | 89 | 162 | 113 |
+| PSS KiB | 102081 | 101422 | 70677 | 75687 |
+| UI p95 ms | 65 | 53 | 77 | 32 |
+| Geciken kare | %25,00 | %33,33 | %6,67 | %6,25 |
+
+Mi Box’ta soğuk %3,5 kısaldı, sıcak %14,1 uzadı. MuMu’da soğuk %17,2 ve sıcak %30,2 kısaldı, PSS %7,1 arttı. TV’de yalnız 9–11 karelik örneğin değişkenliğini kontrol etmek için paketler dönüşümlü denendi. 30 hızlı tuşta R0 43/123, R1 51/129 geciken kare. 250 ms arayla 20 yön tuşu × 3 turda R0 63/180, R1 70/180. Açılış hızı ile gezinme akıcılığı ayrı değerlendirilmelidir.
+
+Perfetto’nun 13 saniyelik kaydından halka tamponda kalan pencere başlangıçta 8,54 sn, UI sürümünde 9,25 sn. Bu pencerelerde RenderThread 200,6 → 171,6 ms, sürecin toplam zamanlayıcı CPU süresi 22,43 → 19,95 çekirdek-saniye. Eşit olmayan pencereler yüzünden bunlar tanı amaçlı. Mi Box sürücüsü devfreq yük sayacı sunmadı, anlık GPU frekansı okuma izni yoktu. Ham sistem izleri ve geçici ekran görüntüleri kaldırıldı. Uygulama ölçüm özetleri yerel `trace-*-summary.json` dosyalarında.
+
+### Son güvenlik ve arşiv kontrolü
+
+- `ac821ba` ile geçişli bağımlılığa sürüm kısıtı getirildi. `qa-fixed.log` 3.14.0 → 3.18.0 çözümünü içeriyor. `maven-osv-final.json` yalnız genel Maven koordinatlarına ait yeniden sorguyu saklıyor.
+- MuMu’da toplam 515 kayda ulaşan izole kütüphanede son yeni ZIP 2526 ms, yinelenen aktarımlar 154/146/124 ms, hata yok. Başlangıçtaki 51315 ms’ye göre bu koşuda süre %95,1 kısaldı, oran 20,31×. Üç bağımsız yeni aktarımın (3100, 3028, 2526 ms) ortancası yukarıdaki 3028 ms’dir. Bu oran yalnız test arşivi ve bu donanım için geçerli. Son canlı sorgular 737/69/92 ms, her seferinde 30 kayıt.
+- MuMu’da 9 test birlikte geçti. URI sınırı, yerel hak kanıtı, Keystore yeniden denemesi, sembolik bağlantı, çakışan kimlik sonrası yeniden ekleme, telefon karuseli ve kontrolcü şeması, kısa ekran menüsü, kayıt kuyruğu ve iç içe ZIP. `455ebdd` düzeltmesinden önce düşük depolama testi önbelleğin zorunlu `.ready` dosyasını ikinci oyun sayıyor ve önceki oyunun hemen silineceğini bekliyordu. Test artık içeriği, işaret ettiği dosyayı ve tekrar açılmasını denetliyor. Üretim önbelleği bu test için değiştirilmedi.
+- Son debug denemesinde Mi Box başlangıç 3790/410 → 2188/290 ms, PSS 211735 → 182610 KiB. Sırasıyla %42,3, %29,3 ve %13,8 azalma. Kısa gezinme p50/p95 850/1150 ms ve %100 geciken kare. MuMu’da R8 derlemesiyle eşzamanlı soğuk/sıcak 2282/190 ms, PSS 170897 KiB ve geciken kare %30,86. Derleyici yükü ve farklı kütüphane büyüklüğü varken hızlanma sonucuna varılamaz.
+- Son debug sürümünde iki cihazda da oyuncu gecikmesi ve Gambatte testleri yeniden geçti. Mi Box’ta etkinlik açılışı 3272 ms, PhonePad p50/p95 33,36/33,92 ms, çekirdek tuşu 33,11/34,00 ms. MuMu’da sırasıyla 1546 ms, 16,53/18,76 ms ve 33,05/34,46 ms. Tekil oyun başlangıç ölçümleri ilk koşudan biraz daha uzun. Oyun başlangıcına kalıcı hızlanma atfedilmiyor. MuMu Xiaomi Joystick üzerinde `sendevent` ile yatay eksen ve merkezleme gönderildi. N64 ve PS1 kartlarında seçim ve odak ekranda birlikte değişti.
+- `testPlayDebugUnitTest` 628 vaka, 627 geçti, sıfır hata, 1 atlama. Windows’ta sembolik bağlantı izni gerektiren kayıt koruma senaryosu Android’de uygulama önbelleğinde ayrıca geçti. `lintPlayDebug` 0 hata, 575 uyarı. Başlangıç raporunda 573 uyarı vardı. Eski dosya yöneticilerinin bağlama yolu için SdCardPath uyarısı bulunuyor. Lint kuralı kapatılmadı. Mevcut AGP 8.7.3, compileSdk 36 için sürüm uyarısı üretiyor.
+- `assemblePlayRelease`, `lintVitalPlayRelease` ve `verifyPlayDistribution` geçti. Son R8 eşleme dosyasında 1996 uygulama sınıfından 1428’inin adı değişti. Profil 8282 bayt, meta verisi 942 bayt. Her üç ABI paketinde 14’er ELF ve doğru makine tipi görüldü. APK boyutları ARMv7 47.220.534, ARM64 47.970.066, x86_64 48.092.632, universal 78.957.775 bayt. R0 universal boyutu 78.953.483 bayttı. Bu iki küçültülmüş sürüm arasında 4292 bayt artış var. Universal pakette 32 bit x86 için yalnız üç yardımcı kitaplık var, bu ABI için çekirdek desteği doğrulanmadı. Dört APK da `apksigner verify` kontrolünden geçti. Test kimliği `com.retrobit.test.optverified`, etiketi `Retrobit Test Yeni`. Mağaza paketi üretilmedi. Önceki izole QA kurulumları kaldırılmadı.
+
+### Son R8 paketi ve TV odağı
+
+`8ebe024` ile düşük kaynaklı TV’de bağlı olan karta aynı tuş olayında odak veriliyor. Ekran dışına geçilirse veya odak alınamazsa kart bağlanana kadar bekleyen yol korunuyor. Azaltılmış hareket modunda kaydırma bir sonraki yerleşime dahil ediliyor. Mi Box’ta art arda 12 sağ tuşuyla döngüyü geçen seçim, başlık ve odak SEGA’da buluştu.
+
+| speed-profile, üç ölçümün ortancası | R0 Mi Box | Son Mi Box | R0 MuMu | Son MuMu |
+|---|---:|---:|---:|---:|
+| Soğuk ms | 400 | 385 | 529 | 436 |
+| Sıcak ms | 78 | 93 | 162 | 97 |
+| PSS KiB | 102081 | 107622 | 70677 | 68259 |
+| Kısa gezinme p95 ms | 65 | 85 | 77 | 30 |
+
+- R0 ilk küçültülmüş ara sürüm, projenin ilk hali değil. Mi Box’ta `tv-speed3` ilk sıcak dönüşü UNKNOWN olarak bildirdi. Süre verilmediği için üç tam COLD/HOT çiftiyle `tv-speed5` tekrarlandı. Sıcak süreler 364, 93 ve 69 ms. Soğuk açılış %3,75 kısaldı, sıcak %19,2 uzadı, PSS %5,4 arttı. MuMu’da ilk derleme durumu verify, sonraki speed-profile (`mu-speed4`). Soğuk %17,6 ve sıcak %40,1 kısaldı, PSS %3,4 düştü. MuMu’da bu ölçümler kartuş eklenmeden önce yapıldı.
+- `confirm0/1` koşularında paket sırası AB, BA, AB. Her turda 250 ms arayla 20 yön tuşu. Mi Box p95 ortancası 61 → 46 ms (%24,6 kısa), p50 19 → 23 ms, geciken kare 62/180 → 67/180. MuMu’da p95 18 → 18 ms, geciken kare 5/958 → 55/972. Son paketin ilk turu 51/333, diğerleri 2/320 ve 2/319. Bu seride MuMu paketlerinin derleme durumu eşit değildi. Tek tek karelerin gecikmesi ve geciken karelerin oranı farklı ölçütler.
+- `36f43a9` ve MuMu ile `Retrobit Pad Probe.gb` dosyası geçici okuma izniyle son R8 paketine iletildi. İlk denemede test hemen bittiği için Android FileProvider sürecini ve ona bağlı alıcıyı sonlandırdı. Sonraki iki denemede kartuş geldi ancak erişilebilirlik sorgusu önce metni, sonra ekran dışında kalan GBC kartını bulamadı. Test artık izole Türkçe başlatıcının görünen toplamını denetliyor. Tekrar aktarımda 1 oyun ve 1 sistem kontrolü geçti. Dosyanın ilk aktarımı ve oyun açılışı ayrıca ekranda doğrulandı. GBC listesi → Gambatte → 48 kHz ses çıkışı → duraklatma → çıkış → liste. Çekirdek başlangıç günlüğü 59,7275 Hz hedefi bildiriyor. Bu değer ölçülmüş sürekli FPS değildir. Test kartuşu giriş denemesi içindir.
+
+### Son karşılaştırma ve karar
+
+- `check0/1` serisinde her turun başında iki paket de speed-profile olarak doğrulandı. Aynı sıra ve 20 tuş × 3 tur kullanıldı. Mi Box p50 19 → 23 ms, p95 61 → 46 ms (1,33 kat), geciken kare 60/180 → 70/180 (%33,3 → %38,9). HOME sonrasındaki sıcak dönüş ortancası 67 → 66 ms. Bir önceki R1 ölçümünde de 70/180 kare gecikti, p95 61 ms idi. Son odak değişikliği iki tekrarda p95 değerini düşürdüğü ve R1’e göre geciken kare sayısı artmadığı için korundu. R0’a göre geciken kare oranı ve ortanca kare süresi daha kötü. TV akıcılığı hedefi açık kaldı.
+- MuMu p50 17 → 16 ms, p95 19 → 19 ms, geciken kare 8/980 → 4/961, sıcak dönüş 104 → 113 ms. R0 boş, son paket bir kartuş içeriyor. Önceki 51 gecikmeli karelik sıçrama bu seride görülmedi. Sayaçlar `gfxinfo` ilk 25 satırından okundu. Çıktıyı kesen `head` nedeniyle ADB tarafında broken pipe mesajları oluştu. 12 örneğin tümünde kare sayıları, p50 ve p95 satırları mevcut. İki cihazın son paket için Android çıkış kayıtlarında ANR veya çökme eşleşmesi görülmedi. Geçici ekran görüntüleri kaldırıldı.
+
+### Değişen dosyalar
+
+`572aca8` sonrasındaki 32 dosya aşağıda dizinlerine göre listelenmiştir. Çalışma öncesinden gelen diğer yerel değişiklikler kapsama alınmadı.
+
+- `app/` — `build.gradle.kts`, `proguard-rules.pro`
+- `app/src/androidTest/java/com/retrobit/app/data/` — `LowStorageArchiveTest.kt`
+- `app/src/androidTest/java/com/retrobit/app/ui/player/` — `OptimizationProbeTest.kt`, `PhonePadCoreReadTest.kt`, `PhonePadPlayerLatencyTest.kt`
+- `app/src/main/assets/licenses/` — `ANDROID_COMPONENTS.txt`
+- `app/src/main/` — `baseline-prof.txt`
+- `app/src/main/java/com/retrobit/app/` — `AppViewModel.kt`, `MainActivity.kt`
+- `app/src/main/java/com/retrobit/app/data/` — `AppContainer.kt`, `ArcadeWalletRepository.kt`, `CoreManager.kt`, `CoverRepository.kt`, `GameIdentityIndex.kt`, `GameRepository.kt`, `LibraryRepository.kt`, `RomImporter.kt`, `SettingsRepository.kt`, `SupporterSeal.kt`
+- `app/src/main/java/com/retrobit/app/data/db/` — `RetrobitDatabase.kt`
+- `app/src/main/java/com/retrobit/app/data/external/` — `ImportUri.kt`
+- `app/src/main/java/com/retrobit/app/ui/` — `RetrobitApp.kt`
+- `app/src/main/java/com/retrobit/app/ui/components/` — `SplashOverlay.kt`
+- `app/src/main/java/com/retrobit/app/ui/player/` — `PlayerScreen.kt`, `RetroPlayerActivity.kt`
+- `app/src/main/java/com/retrobit/app/ui/screens/` — `HelpCenterScreen.kt`, `SettingsScreen.kt`, `SystemsScreen.kt`
+- `app/src/test/java/com/retrobit/app/data/` — `ImportTitleTest.kt`
+- `docs/` — `DEVELOPMENT.md`
+- `tools/` — `launcher-profile.py`
+
 ## 18.12.2026 · 1.25.8 (103) · Mi Box, oynatıcı ve katalog
 
 Bu bölüm, aşağıdaki yedek kayıtlarda geçen eski kısayol, lisans ve görüntü davranışlarını günceller. Çalışma dalı `codex/mi-box-player-catalog`. Başlangıç sürümü `2d5cc29`. Kullanıcının geri yüklediği dokümanın değişiklik öncesi SHA-256 özeti `3225158D9B6A93C603DC1520B498A687DDAB57C39C1984CFD2E889A4BA0C921B`. Tarihçe korunmuştur.
