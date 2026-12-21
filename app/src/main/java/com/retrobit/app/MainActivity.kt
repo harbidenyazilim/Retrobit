@@ -64,8 +64,14 @@ class MainActivity : AppCompatActivity() {
     private val backKeysDown = mutableSetOf<Pair<Int, Int>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        val keepSplashUntil = android.os.SystemClock.uptimeMillis() + 2_000L
+        splash.setKeepOnScreenCondition {
+            android.os.SystemClock.uptimeMillis() < keepSplashUntil &&
+                !viewModel.libraryError.value &&
+                (!viewModel.settingsLoaded.value || !viewModel.libraryLoaded.value)
+        }
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
@@ -150,6 +156,9 @@ class MainActivity : AppCompatActivity() {
         }
         GamepadSession.noteSource(event.source, event.deviceId)
         uiSounds?.observeKey(event)
+        if (event.keyCode == KeyEvent.KEYCODE_DEL || event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL) {
+            return super.dispatchKeyEvent(event)
+        }
         val translated = com.retrobit.app.ui.components.GamepadProfiles.translateFrontendKey(
             event, viewModel.settings.value
         )

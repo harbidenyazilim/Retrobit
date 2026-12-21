@@ -170,13 +170,20 @@ internal object PhonePadLan {
 
     private fun resetDelivery() {
         delivered.fill(null)
+        staleRelease.fill(false)
         deliveryEpoch = if (sink != null) Any() else null
     }
 
-    private fun deliver(seat: Int, report: ByteArray, receivedAt: Long = SystemClock.uptimeMillis()) {
+    private fun deliver(
+        seat: Int,
+        report: ByteArray,
+        receivedAt: Long = SystemClock.uptimeMillis(),
+        stale: Boolean = false
+    ) {
         val target = sink ?: return
         if (delivered[seat]?.contentEquals(report) == true) return
         delivered[seat] = report
+        if (stale) staleRelease[seat] = true
         target(seat, report, receivedAt)
     }
     fun attach(
@@ -235,7 +242,12 @@ internal object PhonePadLan {
         @Volatile private var closed = false
         @Volatile private var console = ByteArray(7)
         private val peers = PhonePadPeers()
-        private val pendingReports = PhonePadReportChanges()
+        private val pendingReports = PhonePadReportDelivery(
+            currentEpoch = { deliveryEpoch },
+            isClosed = { closed },
+            post = { main.post(it) },
+            deliver = { seat, report, receivedAt, stale -> deliver(seat, report, receivedAt, stale) }
+        )
         private var acceptedReports = 0L
         private var uiPosts = 0L
         private val worker = Thread(::receive, "Retrobit UDP host")
@@ -316,14 +328,7 @@ internal object PhonePadLan {
         }
 
         private fun enqueue(seat: Int, report: ByteArray, receivedAt: Long, stale: Boolean = false) {
-            if (!pendingReports.shouldPost(deliveryEpoch, seat, report)) return
-            if (BuildConfig.DEBUG) uiPosts++
-            main.post {
-                if (!closed) {
-                    if (stale) staleRelease[seat.coerceIn(0, 3)] = true
-                    deliver(seat, report, receivedAt)
-                }
-            }
+            if (pendingReports.enqueue(seat, report, receivedAt, stale) && BuildConfig.DEBUG) uiPosts++
         }
 
         private fun expirePeers(now: Long) {
@@ -357,7 +362,7 @@ internal object PhonePadLan {
             socket.close()
             hostHasActivePeer = false
             main.removeCallbacks(updateLayout)
-            repeat(4) { deliver(it, neutral) }
+            repeat(4) { deliver(it, neutral, stale = true) }
             updatePeers(emptyMap())
             Log.i("PhonePad", "transport=udp event=closed")
         }

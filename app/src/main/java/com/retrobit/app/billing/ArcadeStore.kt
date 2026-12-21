@@ -2,6 +2,9 @@ package com.retrobit.app.billing
 
 import android.app.Activity
 import android.content.Context
+import com.retrobit.app.data.ArcadeWalletRepository
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -35,6 +38,21 @@ sealed interface ArcadeStoreResult {
     data object StoreUnavailable : ArcadeStoreResult
     data object RestoredNone : ArcadeStoreResult
     data class Failed(val reason: String) : ArcadeStoreResult
+}
+
+internal suspend fun fulfillVerifiedTokens(
+    wallet: ArcadeWalletRepository,
+    amount: Int,
+    purchaseToken: String,
+    consume: suspend () -> Boolean
+): Boolean {
+    require(amount > 0 && purchaseToken.isNotBlank())
+    currentCoroutineContext().ensureActive()
+    val newlyCredited = wallet.creditPurchasedTokens(amount, purchaseToken)
+    currentCoroutineContext().ensureActive()
+    // A duplicate still needs consumption after an interrupted or failed previous attempt.
+    val consumed = consume()
+    return newlyCredited && consumed
 }
 
 interface ArcadeStoreGateway {

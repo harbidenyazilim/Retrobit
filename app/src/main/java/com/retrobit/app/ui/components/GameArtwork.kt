@@ -77,6 +77,7 @@ internal fun CoverImage(
     title: String,
     modifier: Modifier,
     crossfade: Boolean,
+    onUnavailable: (String) -> Unit = {},
     onState: (AsyncImagePainter.State) -> Unit
 ) {
     val context = LocalContext.current
@@ -111,9 +112,12 @@ internal fun CoverImage(
             contentScale = ContentScale.Fit,
             onState = { state ->
                 onState(state)
-                if (state is AsyncImagePainter.State.Error && state.result.throwable !is CancellationException &&
-                    attempt == 0
-                ) retry = true
+                if (state is AsyncImagePainter.State.Error) {
+                    val error = state.result.throwable
+                    val status = (error as? coil.network.HttpException)?.response?.code
+                    if (status == 404 || status == 410) onUnavailable(source)
+                    else if (error !is CancellationException && attempt == 0) retry = true
+                }
             }
         )
     }
@@ -138,6 +142,7 @@ fun PreviewWithCover(
     coverAtStart: Boolean = false,
     shareCover: Boolean = true,
     overlayCoverBottomLeft: Boolean = false,
+    onCoverUnavailable: (String) -> Unit = {},
     beside: (@Composable () -> Unit)? = null
 ) {
     if (overlayCoverBottomLeft && beside == null) {
@@ -163,6 +168,7 @@ fun PreviewWithCover(
             ) {
                 DetailCover(
                     url = coverUrl,
+                    onUnavailable = onCoverUnavailable,
                     title = title,
                     console = console,
                     framed = framed,
@@ -206,6 +212,7 @@ fun PreviewWithCover(
         ) {
             DetailCover(
                 url = coverUrl,
+                onUnavailable = onCoverUnavailable,
                 title = title,
                 console = console,
                 framed = framed,
@@ -242,6 +249,7 @@ private fun DetailCover(
     title: String,
     console: ConsoleInfo?,
     framed: Boolean,
+    onUnavailable: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = consoleColor(console)
@@ -272,6 +280,7 @@ private fun DetailCover(
                 console = console,
                 modifier = Modifier.fillMaxSize(),
                 corner = 5.dp,
+                onUnavailable = onUnavailable,
                 framed = framed
             )
         }

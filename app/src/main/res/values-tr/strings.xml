@@ -50,6 +50,8 @@
 <string name="settings">Ayarlar</string>
     <string name="settings_appearance">Görünüm</string>
     <string name="language">Dil</string>
+    <string name="cloud_region">Bölge · %1$s</string>
+    <string name="cloud_metadata_unknown">Bilinmiyor</string>
     <string name="language_system">Sistem varsayılanı</string>
     <string name="language_en">English</string>
     <string name="language_tr">Türkçe</string>
@@ -713,7 +715,7 @@
     <string name="help_bios_title">BIOS dosyaları durumu</string>
     <string name="help_bios_desc">Retrobit\'in özel sistem klasöründe yüklü kullanıcı BIOS dosyaları:</string>
     <string name="help_controls_shortcuts_title">Oyun içi kısayollar</string>
-    <string name="help_controls_shortcuts_body">• Duraklat / Menü: Start + Select, L1 + R1 + Start veya L3 + R3\n• Oyun hızını değiştir: L1 ve R2 tuşlarını birlikte basılı tut (1 sn)\n• 4 oyuncuya kadar: USB/Bluetooth gamepad\'leri, Wi-Fi PhonePad\'leri ve fiziksel klavyeyi birlikte kullanabilirsin.</string>
+    <string name="help_controls_shortcuts_body">• Duraklat / Menü: Start + Select, L1 + R1 + Start veya L3 + R3\n• Oyun hızını değiştir: L1 ve R1 tuşlarını birlikte basılı tut (1 sn)\n• 4 oyuncuya kadar: USB/Bluetooth gamepad\'leri, Wi-Fi PhonePad\'leri ve fiziksel klavyeyi birlikte kullanabilirsin.</string>
     <string name="help_controls_gamepad_title">Gamepad otomatik tanıma ve hassasiyet</string>
     <string name="help_controls_gamepad_body">Xbox, PlayStation, Nintendo, 8BitDo, Logitech ve genel Android gamepad\'ler otomatik tanınır. Ayarlar → Gamepad menüsünden dairesel ölü bölge, analog eğri, titreşim, turbo, konsol hazır ayarları ve canlı görsel gamepad test aracına ulaşabilirsin.</string>
     <string name="help_controls_keyboard_title">Fiziksel klavye tuşları</string>
@@ -751,15 +753,11 @@
     <string name="neogeo_bios_auto">Otomatik</string>
     <string name="neogeo_bios_aes">AES (Ev Konsolu)</string>
     <string name="neogeo_bios_mvs">MVS (Arcade)</string>
-    <string name="settings_ps1_enhanced_res">PS1 gelişmiş 3D çözünürlük</string>
-    <string name="settings_ps1_enhanced_res_desc">3D grafikleri keskinleştirir. 2D ağırlıklı oyunlarda kapalı tut.</string>
     <string name="player_speed_row">Oyun hızı · %1$s</string>
     <string name="player_neogeo_bios_row">Neo Geo BIOS · %1$s</string>
     <string name="player_neogeo_bios_hint">Oyun açılmazsa Ayarlar → Oynatıcı → Neo Geo BIOS modu bölümünde MVS ile AES arasında geçiş yapmayı dene.</string>
     <string name="player_ps1_hle_notice">PS1 · HLE BIOS. Görüntü bozulursa Ayarlar → Oynatıcı bölümünden kendi PS1 BIOS dosyanı (ör. scph5501.bin) ekle.</string>
     <string name="player_psp_constrained_notice">PSP oyunları bu cihazda daha yavaş çalışabilir. Gerekirse Ayarlar → Oynatıcı altından iç çözünürlüğü düşürebilirsin.</string>
-    <string name="player_ps1_res_2d">PS1 görüntü · 2D Uyumlu</string>
-    <string name="player_ps1_res_3d">PS1 görüntü · 3D Gelişmiş</string>
     <string name="player_core_option_restart_hint">Kaydedildi. Değişikliğin geçerli olması için oyunu yeniden başlat.</string>
 
     <string name="player_confirm_exit_title">Oyundan çıkılsın mı?</string>
@@ -875,7 +873,7 @@
     <string name="catalog_sync_title">Kütüphaneye ekle</string>
     <string name="catalog_sync_none">Oyunları kendim seçeyim</string>
     <string name="catalog_sync_verified">Yalnızca onaylı oyunlar</string>
-    <string name="catalog_sync_all">Tüm arşiv</string>
+    <string name="catalog_sync_all">Tüm kaynak kayıtları</string>
     <string name="catalog_sync_progress">Oyunlar ekleniyor · %1$d / %2$d</string>
     <string name="catalog_sync_button">Kütüphaneye ekle</string>
     <string name="catalog_sync_done">Kütüphaneye %1$d oyun eklendi.</string>
@@ -922,7 +920,7 @@
     <string name="cloud_downloading_bios">Gerekli BIOS otomatik yükleniyor…</string>
     <string name="cloud_downloading_hint">İnternet bağlantısı gerekir. Açılma süresi bağlantı hızınıza bağlıdır.</string>
     <string name="cloud_stage_bios">BIOS indiriliyor: %1$s</string>
-    <string name="cloud_stage_game">Oyun indiriliyor: %1$s</string>
+    <string name="cloud_stage_game">Kaynaktan yükleniyor: %1$s</string>
     <string name="cloud_bios_saved">BIOS cihaza kalıcı olarak kaydedildi.</string>
     <string name="cloud_error_offline">İnternet bağlantınızı kontrol edin.</string>
     <string name="cloud_save_permanent">Kalıcı kaydet</string>
@@ -951,7 +949,7 @@
     <string name="arcade_daily_refill_timer">Günlük 5 Jeton yenilenmesine: %1$s</string>
     <string name="arcade_daily_refill_full">Günlük dolum sınırı karşılandı · En az 5 jeton</string>
     <string name="arcade_pass_section">RETROBIT SINIRSIZ BULUT PASS</string>
-    <string name="arcade_pass_desc">Jeton harcamadan sınırsız Online Katalog akışı ve cihaza kalıcı kayıt. Pass aktifken tüm Destekçi özellikleri dahil.</string>
+    <string name="arcade_pass_desc">Bağlı JSON kütüphane kaynaklarınızdan jeton harcamadan sınırsız erişim ve yerel çevrimdışı önbellekleme. Pass aktifken tüm Destekçi özellikleri dahil.</string>
     <string name="arcade_pass_monthly_title">Aylık Sınırsız</string>
     <string name="arcade_pass_yearly_title">Yıllık VIP Pass</string>
     <string name="arcade_badge_popular">EN POPÜLER</string>
@@ -968,7 +966,7 @@
     <string name="arcade_supporter_campaign_desc">Tek seferlik ödeme · Tüm Destekçi özellikleri ömür boyu senin!</string>
     <string name="arcade_supporter_campaign_owned">Ömür boyu Destekçi aktif ✓</string>
     <string name="arcade_pass_active_banner">Sınırsız Bulut Pass Aktif ✓</string>
-    <string name="arcade_rules_strip">Kendi ROM &amp; ZIP dosyalarınız her zaman ücretsizdir. Katalogda gezinme 0 Jeton · Akış 1 Jeton (önbellekteyse 0) · Cihaza kalıcı kaydetme 3 Jeton.</string>
+    <string name="arcade_rules_strip">Kendi yerel dosyalarınız ve ZIP\'leriniz her zaman ücretsizdir. Kaynaklarda gezinme 0 Jeton · Bulut açılışı 1 Jeton (önbellekteyse 0) · Çevrimdışı önbellek 3 Jeton.</string>
     <string name="arcade_sub_disclosure">Abonelik isteğe bağlıdır. Google Play, seçtiğin plana göre aboneliği ayda veya yılda bir otomatik yeniler ve ücret alır. Google Play’den istediğin zaman iptal edebilirsin. Erişim, ücretini ödediğin dönemin sonuna kadar sürer.</string>
     <string name="arcade_tokens_needed">Yetersiz Jeton (%1$d Jeton gerekli). Mağazadan Jeton alabilir veya Sınırsız Pass\'e geçebilirsiniz.</string>
     <string name="arcade_out_of_tokens_title">Jetonun Tükendi!</string>
@@ -995,12 +993,22 @@
     <string name="catalog_sync_starting">Katalog okunuyor…</string>
     <string name="catalog_browse">Oyun seç</string>
     <string name="rom_tag_hack">Hack</string>
-    <string name="rom_tag_pirate">Korsan</string>
-    <string name="rom_tag_bootleg">Bootleg</string>
-    <string name="rom_tag_unlicensed">Lisanssız</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Çeviri</string>
-    <string name="player_speed_hold">L1 + R2 basılı tut (1 sn)</string>
+    <string name="player_speed_hold">L1+R1</string>
     <string name="import_zip_batch">Arşiv %1$d / %2$d</string>
     <string name="cloud_connecting">Bağlanıyor…</string>
+    <string name="cover_manager_check_cloud">Bulut kapaklarını kontrol et</string>
+    <string name="cloud_save_to_device">Cihaza kaydet</string>
+    <string name="storage_remove_online_catalog">Online Kataloğu Kaldır</string>
+    <string name="storage_remove_by_console">Konsola göre kütüphaneden kaldır</string>
+    <string name="storage_remove_catalog_confirm">Katalog kaynakları ve bulut oyunları kaldırılsın mı? Yerel oyunlar ve oyun kayıtları cihazda kalır.</string>
+    <string name="storage_remove_console_confirm">Bu konsolun oyunları kütüphaneden kaldırılsın mı? ROM dosyaları ve oyun kayıtları cihazda kalır.</string>
+    <string name="storage_remove_action">Kaldır</string>
+    <string name="storage_remove_console_help">Oyun kayıtları ve BIOS dosyaları cihazda kalır.</string>
+    <string name="catalog_remove_source_confirm">Bu kaynağa ait bulut oyunları kütüphaneden kaldırılır. Yerel oyunlar ve oyun kayıtları cihazda kalır.</string>
+    <plurals name="external_import_invalid_skipped">
+        <item quantity="one">%d geçersiz kayıt atlandı</item>
+        <item quantity="other">%d geçersiz kayıt atlandı</item>
+    </plurals>
 </resources>

@@ -314,7 +314,8 @@ class ExternalDownloadImporter(
             val file = File(folder, part.filename)
             sizes.startPart(part)
             received += http.downloadToFile(part, file, ExternalImportValidator.MAX_ROM_BYTES - received,
-                validator, buffer, reserve = { cache.reserve(folder, it) }) { bytes, total ->
+                validator, buffer, reserve = { cache.reserve(folder, it) },
+                preferSingleGet = parts.size == 1) { bytes, total ->
                 val estimate = sizes.total(received, total, part)
                 onProgress(CloudLoadProgress(CloudLoadStage.GAME, part.filename, received + bytes, estimate,
                     biosSaved, estimated = total == null || index < parts.lastIndex))
@@ -431,10 +432,11 @@ class ExternalDownloadImporter(
         source: CustomCatalogSource,
         allowLocalNetwork: Boolean,
         verifiedOnly: Boolean,
+        consoles: Set<String> = emptySet(),
         onPage: suspend (games: List<LibraryGame>, fetchedSoFar: Int, total: Int) -> Unit
-    ) {
+    ): Int {
         val pageSize = if (DeviceClass.isConstrained(context)) 250 else 400
-        http.fetchCatalogShelfPages(source, allowLocalNetwork, verifiedOnly, pageSize, onPage)
+        return http.fetchCatalogShelfPages(source, allowLocalNetwork, verifiedOnly, pageSize, consoles, onPage)
     }
 
     suspend fun fetchCatalogPack(
@@ -639,10 +641,12 @@ internal suspend fun ExternalImportHttp.fetchCatalogShelfPages(
     allowLocalNetwork: Boolean,
     verifiedOnly: Boolean,
     pageSize: Int,
+    consoles: Set<String> = emptySet(),
     onPage: suspend (games: List<LibraryGame>, fetchedSoFar: Int, total: Int) -> Unit
-) {
+): Int {
     val validator = ExternalImportValidator(allowLocalNetwork)
     var offset = 0
+    var skippedInvalidCount = 0
     var biosByConsole = emptyMap<String, List<RbPackItem>>()
     while (true) {
         currentCoroutineContext().ensureActive()
@@ -661,8 +665,13 @@ internal suspend fun ExternalImportHttp.fetchCatalogShelfPages(
             val digest = MessageDigest.getInstance("SHA-256")
             page.items.mapNotNull { item ->
                 currentCoroutineContext().ensureActive()
-                val validated = runCatching { validator.validateCatalogRom(item) }.getOrNull()
-                    ?: return@mapNotNull null
+                if (consoles.isNotEmpty() && item.console !in consoles) return@mapNotNull null
+                val validated = try {
+                    validator.validateCatalogRom(item)
+                } catch (_: IllegalArgumentException) {
+                    skippedInvalidCount++
+                    return@mapNotNull null
+                }
                 val payload = CloudRomPayload(validated, source.url, biosByConsole[validated.console].orEmpty())
                 val cloudPath = "cloud://${validated.console}/${validated.filename.lowercase(Locale.ROOT)}:${validated.url.hashCode()}"
                 LibraryGame(
@@ -682,6 +691,7 @@ internal suspend fun ExternalImportHttp.fetchCatalogShelfPages(
         check(nextOffset > offset) { "Catalog pagination did not advance" }
         offset = nextOffset
     }
+    return skippedInvalidCount
 }
 
 private suspend fun ExternalImportHttp.fetchJson(url: String, validator: ExternalImportValidator): String =
@@ -700,8 +710,10 @@ internal fun RbPackItem.downloadParts(): List<RbPackPart> {
     val entries = files
     if (entries.size == 1) {
         val part = entries.single()
-        require(size == null || part.size == null || size == part.size)
-        return listOf(part.copy(size = part.size ?: size))
+        val itemSize = size?.takeIf { it > 0L }
+        val partSize = part.size?.takeIf { it > 0L }
+        require(itemSize == null || partSize == null || itemSize == partSize)
+        return listOf(part.copy(size = partSize ?: itemSize))
     }
     // A main file synthesized by RbPackItem.files has no independent size declaration.
     return if (entries.size == parts.size) entries else listOf(entries.first().copy(size = null)) + parts
@@ -884,7 +896,7 @@ internal class DownloadSpan(val index: Int, val first: Long, end: Long) {
 internal class ExternalImportHttp(
     shared: OkHttpClient,
     constrained: Boolean = false,
-    private val firstByteTimeoutMs: Long = 4_500
+    private val firstByteTimeoutMs: Long = 15_000
 ) {
     private val parallelism = if (constrained) 4 else 6
     private val discWorkers = if (constrained) 4 else 8
@@ -911,9 +923,9 @@ internal class ExternalImportHttp(
     private val localProbe = local.forRangeProbe()
 
     private fun OkHttpClient.forRangeProbe(): OkHttpClient = newBuilder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .build()
 
     suspend fun <T> withResponse(
@@ -983,6 +995,7 @@ internal class ExternalImportHttp(
     suspend fun downloadToFile(
         part: RbPackPart, destination: File, cap: Long, validator: ExternalImportValidator, buffer: ByteArray,
         reserve: (Long) -> Unit = {},
+        preferSingleGet: Boolean = false,
         onProgress: (Long, Long?) -> Unit
     ): Long {
         val partial = File.createTempFile("download-", ".part", destination.parentFile)
@@ -1015,22 +1028,24 @@ internal class ExternalImportHttp(
             val address = part.url.toHttpUrlOrNull()
             when {
                 cap < PARALLEL_THRESHOLD -> transfer(null)
-                address?.isArchiveDownload() != true -> transfer(probeRange(part.url, validator))
-                // Start with useful bytes on large Archive disc images. Smaller
-                // direct files keep the original per-range mirror selection.
-                address.isArchiveHost() && declared != null && declared in DISC_THRESHOLD..cap ->
-                    startArchive(part.url, declared, cap, validator, ::transfer, disc = true)
-                declared != null && declared >= PARALLEL_THRESHOLD && address.isArchiveHost() ->
-                    transfer(probeRange(part.url, validator))
-                declared != null && declared < PARALLEL_THRESHOLD -> {
+                declared != null && declared < PARALLEL_THRESHOLD &&
+                    (preferSingleGet || address?.isArchiveDownload() == true) -> {
                     // A small entry normally needs just one GET. Recheck a stale hint once.
                     try {
                         transfer(null)
                     } catch (error: IncorrectDownloadSize) {
                         if (partial.length() != 0L) throw error
-                        transfer(probeRange(part.url, validator, reuseMirror = true) ?: throw error)
+                        val plan = probeRange(part.url, validator, reuseMirror = address?.isArchiveDownload() == true)
+                        transfer(plan ?: throw error)
                     }
                 }
+                address?.isArchiveDownload() != true -> transfer(probeRange(part.url, validator))
+                // Start with useful bytes on large Archive disc images. Smaller
+                // direct files keep the original per-range mirror selection.
+                address.isArchiveHost() && declared != null && declared in DISC_THRESHOLD..cap ->
+                    startArchive(part.url, declared, cap, validator, ::transfer, disc = true)
+                declared != null && address.isArchiveHost() ->
+                    transfer(probeRange(part.url, validator))
                 else -> {
                     val bundle = if (declared != null && declared in ArchiveBundle.MIN_MEMBER_BYTES..cap)
                         ArchiveBundle.from(validator.validateUrl(part.url)) else null

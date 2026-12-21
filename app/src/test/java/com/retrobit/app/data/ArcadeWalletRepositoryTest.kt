@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import com.retrobit.app.billing.ArcadeProducts
+import com.retrobit.app.billing.fulfillVerifiedTokens
 import com.retrobit.app.data.external.CustomCatalogSource
 import com.retrobit.app.data.external.ExternalImportHttp
 import com.retrobit.app.data.external.ExternalImportRequest
@@ -15,6 +16,7 @@ import com.retrobit.app.data.external.RbPackItem
 import com.retrobit.app.data.external.RbPackManifest
 import com.retrobit.app.data.external.catalogSignature
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -42,11 +44,13 @@ class ArcadeWalletRepositoryTest {
         override val data = MutableStateFlow(emptyPreferences())
         private val lock = Mutex()
         var beforeCommit: suspend () -> Unit = {}
+        var afterCommit: suspend () -> Unit = {}
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences) =
             lock.withLock {
                 val result = transform(data.value)
                 beforeCommit()
                 data.value = result
+                afterCommit()
                 result
             }
     }
@@ -95,6 +99,194 @@ class ArcadeWalletRepositoryTest {
         assertFalse(next.creditPurchasedTokens(-10, "new"))
         assertTrue(next.creditPurchasedTokens(25, "new"))
         assertEquals(190, next.state.value.tokens)
+    }
+
+    @Test fun verifiedCreditIsDurableBeforeConsumptionAndSurvivesRestart() = runBlocking {
+        var consumed = 0
+        assertTrue(fulfillVerifiedTokens(wallet, 100, "verified-receipt") {
+            assertEquals(115, store.data.value[intPreferencesKey("tokens")])
+            val next = reopen()
+            assertFalse(next.creditPurchasedTokens(100, "verified-receipt"))
+            assertEquals(115, next.state.value.tokens)
+            consumed++
+            true
+        })
+        val next = reopen()
+        assertFalse(fulfillVerifiedTokens(next, 100, "verified-receipt") {
+            assertEquals(115, next.state.value.tokens)
+            consumed++
+            true
+        })
+        assertEquals(2, consumed)
+        assertEquals(115, next.state.value.tokens)
+    }
+
+    @Test fun concurrentVerifiedCallbacksCreditOnceButCanRetryConsumption() = runBlocking {
+        wallet.refreshDailyRefill(now)
+        val consumed = AtomicInteger()
+        val results = List(20) {
+            async(Dispatchers.Default) {
+                fulfillVerifiedTokens(wallet, 25, "verified-receipt") {
+                    assertEquals(40, store.data.value[intPreferencesKey("tokens")])
+                    assertEquals(40, wallet.state.value.tokens)
+                    consumed.incrementAndGet()
+                    true
+                }
+            }
+        }.awaitAll()
+        assertEquals(1, results.count { it })
+        assertEquals(20, consumed.get())
+        val next = reopen()
+        assertFalse(next.creditPurchasedTokens(25, "verified-receipt"))
+        assertEquals(40, next.state.value.tokens)
+    }
+
+    @Test fun failedCreditWriteNeverConsumesAndCanRetryAfterRestart() = runBlocking {
+        wallet.refreshDailyRefill(now)
+        val starting = store.data.value
+        var consumed = 0
+        store.beforeCommit = { throw IOException("write interrupted") }
+        val failure = runCatching {
+            fulfillVerifiedTokens(wallet, 25, "verified-receipt") { consumed++; true }
+        }
+        assertTrue(failure.exceptionOrNull() is IOException)
+        assertEquals(starting, store.data.value)
+        assertEquals(15, wallet.state.value.tokens)
+        assertEquals(0, consumed)
+        store.beforeCommit = {}
+        val next = reopen()
+        assertTrue(fulfillVerifiedTokens(next, 25, "verified-receipt") { consumed++; true })
+        assertFalse(fulfillVerifiedTokens(next, 25, "verified-receipt") { consumed++; true })
+        assertEquals(40, next.state.value.tokens)
+        assertEquals(2, consumed)
+    }
+
+    @Test fun interruptionAfterDurableWriteRetriesWithoutCreditingTwice() = runBlocking {
+        wallet.refreshDailyRefill(now)
+        var consumed = 0
+        store.afterCommit = { throw IOException("interrupted after commit") }
+        val failure = runCatching {
+            fulfillVerifiedTokens(wallet, 25, "verified-receipt") { consumed++; true }
+        }
+        assertTrue(failure.exceptionOrNull() is IOException)
+        assertEquals(40, store.data.value[intPreferencesKey("tokens")])
+        assertEquals(15, wallet.state.value.tokens)
+        assertEquals(0, consumed)
+        store.afterCommit = {}
+        val next = reopen()
+        assertFalse(fulfillVerifiedTokens(next, 25, "verified-receipt") { consumed++; true })
+        assertEquals(40, next.state.value.tokens)
+        assertEquals(1, consumed)
+    }
+
+    @Test fun consumptionFailureAndExceptionKeepCreditForRestartRetry() = runBlocking {
+        for (throwOnConsume in listOf(false, true)) {
+            val receipt = if (throwOnConsume) "throwing-receipt" else "failed-receipt"
+            val starting = wallet.state.value.tokens
+            var consumed = 0
+            val result = runCatching {
+                fulfillVerifiedTokens(wallet, 25, receipt) {
+                    assertEquals(starting + 25, store.data.value[intPreferencesKey("tokens")])
+                    consumed++
+                    if (throwOnConsume) throw IOException("consume unavailable")
+                    false
+                }
+            }
+            if (throwOnConsume) assertTrue(result.exceptionOrNull() is IOException)
+            else assertEquals(false, result.getOrThrow())
+            val next = reopen()
+            assertFalse(fulfillVerifiedTokens(next, 25, receipt) { consumed++; true })
+            assertEquals(starting + 25, next.state.value.tokens)
+            assertEquals(2, consumed)
+        }
+    }
+
+    @Test fun duplicateReceiptStillRequiresSuccessfulWalletAccessBeforeConsumption() = runBlocking {
+        assertTrue(wallet.creditPurchasedTokens(25, "verified-receipt"))
+        var consumed = false
+        store.beforeCommit = { throw IOException("wallet unavailable") }
+        val failure = runCatching {
+            fulfillVerifiedTokens(reopen(), 25, "verified-receipt") { consumed = true; true }
+        }
+        assertTrue(failure.exceptionOrNull() is IOException)
+        assertFalse(consumed)
+        store.beforeCommit = {}
+        val next = reopen()
+        assertFalse(fulfillVerifiedTokens(next, 25, "verified-receipt") { consumed = true; true })
+        assertTrue(consumed)
+        assertEquals(40, next.state.value.tokens)
+    }
+
+    @Test fun cancellationDuringCreditLeavesDurableCreditWithoutStartingConsumption() = runBlocking {
+        wallet.refreshDailyRefill(now)
+        val writing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        store.beforeCommit = {
+            writing.complete(Unit)
+            release.await()
+        }
+        var consumed = false
+        val job = launch {
+            fulfillVerifiedTokens(wallet, 25, "verified-receipt") { consumed = true; true }
+        }
+        writing.await()
+        job.cancel()
+        release.complete(Unit)
+        job.join()
+        assertFalse(consumed)
+        assertEquals(40, wallet.state.value.tokens)
+        store.beforeCommit = {}
+        val next = reopen()
+        assertFalse(fulfillVerifiedTokens(next, 25, "verified-receipt") { consumed = true; true })
+        assertTrue(consumed)
+        assertEquals(40, next.state.value.tokens)
+    }
+
+    @Test fun cancellationDuringConsumptionCanRetryAfterRestartWithoutDoubleCredit() = runBlocking {
+        val consuming = CompletableDeferred<Unit>()
+        val job = launch {
+            fulfillVerifiedTokens(wallet, 25, "verified-receipt") {
+                assertEquals(40, store.data.value[intPreferencesKey("tokens")])
+                consuming.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        consuming.await()
+        job.cancelAndJoin()
+        val next = reopen()
+        var consumed = false
+        assertFalse(fulfillVerifiedTokens(next, 25, "verified-receipt") { consumed = true; true })
+        assertTrue(consumed)
+        assertEquals(40, next.state.value.tokens)
+    }
+
+    @Test fun invalidCreditInputsNeverConsumeOrInitializeWallet() = runBlocking {
+        for ((amount, receipt) in listOf(0 to "receipt", -25 to "receipt", 25 to " ")) {
+            val failure = runCatching {
+                fulfillVerifiedTokens(wallet, amount, receipt) { error("must not consume") }
+            }
+            assertTrue(failure.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertFalse(wallet.state.value.loaded)
+        assertTrue(store.data.value.asMap().isEmpty())
+    }
+
+    @Test fun overflowingPurchaseNeverConsumesOrMarksReceiptAndCanRetryAfterSpending() = runBlocking {
+        wallet.refund(Int.MAX_VALUE)
+        val starting = store.data.value
+        var consumed = 0
+        val failure = runCatching {
+            fulfillVerifiedTokens(wallet, 25, "verified-receipt") { consumed++; true }
+        }
+        assertTrue(failure.exceptionOrNull() is ArithmeticException)
+        assertEquals(starting, store.data.value)
+        assertEquals(0, consumed)
+        val next = reopen()
+        assertTrue(next.trySpend(100))
+        assertTrue(fulfillVerifiedTokens(next, 25, "verified-receipt") { consumed++; true })
+        assertFalse(fulfillVerifiedTokens(next, 25, "verified-receipt") { consumed++; true })
+        assertEquals(Int.MAX_VALUE - 75, next.state.value.tokens)
+        assertEquals(2, consumed)
     }
 
     @Test fun costsAndUnlimitedEntitlements() = runBlocking {

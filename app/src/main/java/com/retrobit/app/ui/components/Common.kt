@@ -502,7 +502,8 @@ fun GameCover(
     modifier: Modifier = Modifier,
     corner: Dp = 18.dp,
     showMonogram: Boolean = true,
-    framed: Boolean = LocalRetroTheme.current
+    framed: Boolean = LocalRetroTheme.current,
+    onUnavailable: (String) -> Unit = {}
 ) {
     val accent = consoleColor(console)
     val retro = LocalRetroTheme.current
@@ -576,6 +577,7 @@ fun GameCover(
                 title = title,
                 modifier = Modifier.fillMaxSize(),
                 crossfade = fade,
+                onUnavailable = onUnavailable,
                 onState = { state -> imageReady = state is AsyncImagePainter.State.Success }
             )
         }

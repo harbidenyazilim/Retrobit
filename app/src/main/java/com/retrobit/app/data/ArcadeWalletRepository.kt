@@ -258,8 +258,9 @@ class ArcadeWalletRepository internal constructor(
         return update {
             val previous = this[Keys.credits].orEmpty()
             if (hash in previous) return@update false
+            val balance = Math.addExact(getValue(Keys.tokens), amount)
+            this[Keys.tokens] = balance
             this[Keys.credits] = previous + hash
-            addTokens(amount)
             true
         }
     }

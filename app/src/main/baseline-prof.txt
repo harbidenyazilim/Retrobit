@@ -796,7 +796,7 @@ HSPLcom/retrobit/app/ui/RetrobitAppKt;-><clinit>()V
 HSPLcom/retrobit/app/ui/RetrobitAppKt;->NavigationLayout(ZLcom/retrobit/app/data/SettingsData;ZLkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V
 HSPLcom/retrobit/app/ui/RetrobitAppKt;->RetrobitApp(Lcom/retrobit/app/AppViewModel;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
 HSPLcom/retrobit/app/ui/RetrobitAppKt;->RetrobitAppContent(Lcom/retrobit/app/AppViewModel;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
-HSPLcom/retrobit/app/ui/RetrobitAppKt;->StartupGate(ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
+HSPLcom/retrobit/app/ui/RetrobitAppKt;->StartupGate(Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
 HSPLcom/retrobit/app/ui/RetrobitAppKt;->StatusBanners(Landroidx/compose/foundation/layout/BoxScope;Lcom/retrobit/app/AppViewModel;Landroidx/compose/runtime/Composer;I)V
 HSPLcom/retrobit/app/ui/RetrobitAppKt;->access$RetrobitAppContent(Lcom/retrobit/app/AppViewModel;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
 Lcom/retrobit/app/ui/components/AnalogTuning;
@@ -961,6 +961,7 @@ Lcom/retrobit/app/ui/minigames/MiniGamesKt;
 HSLcom/retrobit/app/ui/minigames/MiniGamesKt;-><clinit>()V
 HSLcom/retrobit/app/ui/minigames/MiniGamesKt;->GameCornerArtwork(Landroidx/compose/ui/Modifier;Ljava/lang/Integer;Landroidx/compose/runtime/Composer;II)V
 HSLcom/retrobit/app/ui/minigames/MiniGamesKt;->GameCornerBackdrop(Landroidx/compose/ui/Modifier;ZFLandroidx/compose/runtime/Composer;II)V
+HSPLcom/retrobit/app/ui/minigames/MiniGamesKt;->TvCornerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
 Lcom/retrobit/app/ui/player/ControllerPorts$CachedCapabilities;
 Lcom/retrobit/app/ui/player/ControllerPorts$Companion;
 SPLcom/retrobit/app/ui/player/ControllerPorts$Companion;-><init>()V
@@ -1032,8 +1033,8 @@ Lcom/retrobit/app/ui/screens/SystemsScreenKt;
 HSLcom/retrobit/app/ui/screens/SystemsScreenKt;->GameCornerInfo(ZZZLandroidx/compose/runtime/Composer;II)V
 HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->PhonePadButton-sW7UJKQ(ZJLjava/lang/String;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
 HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->SystemCarousel(Ljava/util/List;Ljava/util/Map;IZLjava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
+HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->LauncherCarousel(Ljava/util/List;Ljava/util/Map;Lkotlin/jvm/functions/Function0;ZLjava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;I)V
 HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->SystemInfo(Lcom/retrobit/app/data/ConsoleInfo;Lcom/retrobit/app/data/LibraryGame;IZZZZLandroidx/compose/runtime/Composer;II)V
-HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->SystemPanel-f8-ukHw(Lcom/retrobit/app/ui/screens/CarouselEntry;IIZLandroidx/compose/ui/focus/FocusRequester;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;FZLandroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
 HSLcom/retrobit/app/ui/screens/SystemsScreenKt;->SystemsScreen$currentIndex(Ljava/util/List;Landroidx/compose/runtime/MutableState;)I
 HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->SystemsScreen$focusCarouselCard(Ljava/util/List;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Ljava/util/List;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;Landroidx/compose/ui/focus/FocusRequester;Ljava/lang/String;)V
 HSLcom/retrobit/app/ui/screens/SystemsScreenKt;->SystemsScreen$moveSelection(Ljava/util/List;Landroidx/compose/runtime/MutableState;Ljava/util/List;Lcom/retrobit/app/ui/components/UiSounds;Landroidx/compose/runtime/MutableState;I)V
@@ -1042,7 +1043,6 @@ HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->SystemsScreen$select(Ljava/uti
 HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->SystemsScreen(Lcom/retrobit/app/AppViewModel;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
 HSLcom/retrobit/app/ui/screens/SystemsScreenKt;->access$GameCornerInfo(ZZZLandroidx/compose/runtime/Composer;II)V
 HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->access$SystemInfo(Lcom/retrobit/app/data/ConsoleInfo;Lcom/retrobit/app/data/LibraryGame;IZZZZLandroidx/compose/runtime/Composer;II)V
-HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->access$SystemPanel-f8-ukHw(Lcom/retrobit/app/ui/screens/CarouselEntry;IIZLandroidx/compose/ui/focus/FocusRequester;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;FZLandroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
 HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->access$SystemsScreen$focusCarouselCard(Ljava/util/List;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Ljava/util/List;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;Landroidx/compose/ui/focus/FocusRequester;Ljava/lang/String;)V
 HSLcom/retrobit/app/ui/screens/SystemsScreenKt;->access$SystemsScreen$moveSelection(Ljava/util/List;Landroidx/compose/runtime/MutableState;Ljava/util/List;Lcom/retrobit/app/ui/components/UiSounds;Landroidx/compose/runtime/MutableState;I)V
 HSPLcom/retrobit/app/ui/screens/SystemsScreenKt;->access$headerFocus(Landroidx/compose/ui/Modifier;Landroidx/compose/ui/focus/FocusRequester;Landroidx/compose/ui/focus/FocusRequester;Landroidx/compose/ui/focus/FocusRequester;Landroidx/compose/ui/focus/FocusRequester;)Landroidx/compose/ui/Modifier;

@@ -120,8 +120,9 @@ fun CoverManagerScreen(
     val scanTime = coverScanLabel(vm)
     val covered = (library.size - missing.size).coerceAtLeast(0)
     var consoleFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    val filterConsoles = remember(missing, customRows) {
-        val ids = (missing.map { it.consoleId } + customRows.map { it.consoleId }).toSet()
+    val cloudGames = remember(library) { library.filter { it.isCloudRom && !it.coverUrl.isNullOrBlank() } }
+    val filterConsoles = remember(missing, customRows, cloudGames) {
+        val ids = (missing.map { it.consoleId } + customRows.map { it.consoleId } + cloudGames.map { it.consoleId }).toSet()
         ConsoleCatalog.consoles.filter { it.id in ids }
     }
     LaunchedEffect(consoleFilter, filterConsoles) {
@@ -142,6 +143,12 @@ fun CoverManagerScreen(
     var retryingAll by remember { mutableStateOf(false) }
     var retriedCount by remember { mutableIntStateOf(0) }
     var retryTotal by remember { mutableIntStateOf(0) }
+    val audited = remember { mutableSetOf<String>() }
+    var auditOffset by remember { mutableIntStateOf(0) }
+    val auditBatch = remember(cloudGames, consoleFilter, auditOffset) {
+        cloudGames.asSequence().filter { (consoleFilter == null || it.consoleId == consoleFilter) && it.id !in audited }
+            .take(36).toList()
+    }
 
     LaunchedEffect(Unit) {
         vm.hydrateKnownCovers()
@@ -193,11 +200,14 @@ fun CoverManagerScreen(
                                 retriedCount = 0
                                 retryingAll = true
                                 scope.launch {
-                                    for (game in targets) {
-                                        vm.retryCover(game)
-                                        retriedCount += 1
+                                    try {
+                                        for (game in targets) {
+                                            vm.retryCover(game)
+                                            retriedCount += 1
+                                        }
+                                    } finally {
+                                        retryingAll = false
                                     }
-                                    retryingAll = false
                                 }
                             },
                             enabled = missing.isNotEmpty() && !retryingAll,
@@ -211,6 +221,31 @@ fun CoverManagerScreen(
                                 stringResource(R.string.cover_manager_retry_all),
                                 style = MaterialTheme.typography.labelLarge
                             )
+                        }
+                        if (cloudGames.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    retryTotal = auditBatch.size
+                                    retriedCount = 0
+                                    retryingAll = true
+                                    scope.launch {
+                                        try {
+                                            for (game in auditBatch) {
+                                                if (!vm.auditCloudCover(game)) break
+                                                audited += game.id
+                                                retriedCount++
+                                            }
+                                        } finally {
+                                            auditOffset++
+                                            retryingAll = false
+                                        }
+                                    }
+                                },
+                                enabled = auditBatch.isNotEmpty() && !retryingAll,
+                                modifier = Modifier.tvFocus(RoundedCornerShape(12.dp))
+                            ) {
+                                Text(stringResource(R.string.cover_manager_check_cloud))
+                            }
                         }
                         if (retryingAll) {
                             Spacer(Modifier.height(10.dp))

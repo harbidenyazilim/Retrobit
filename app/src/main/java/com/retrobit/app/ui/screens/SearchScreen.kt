@@ -40,23 +40,33 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
@@ -65,6 +75,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,6 +108,7 @@ import com.retrobit.app.ui.components.retroOnSurface
 import com.retrobit.app.ui.components.retroShortcuts
 import com.retrobit.app.ui.theme.PixelFont
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.Collator
 import java.util.Locale
 
@@ -115,6 +127,9 @@ private fun initialOf(title: String, locale: Locale): Char {
     return if (ch.isLetter()) ch.toString().uppercase(locale).firstOrNull() ?: NON_LETTER else NON_LETTER
 }
 
+private fun KeyEvent.isDownPress() = key == Key.DirectionDown && type == KeyEventType.KeyDown
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SearchScreen(
     vm: AppViewModel,
@@ -123,15 +138,17 @@ fun SearchScreen(
     onDetails: (LibraryGame) -> Unit,
     onSettings: () -> Unit
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var searchText by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val query = searchText.text
     var consoleFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var letter by rememberSaveable { mutableStateOf<Char?>(null) }
-    var focusedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selection = rememberSaveable { mutableStateOf<String?>(null) }
+    var focusedId by selection
     val requesters = remember { HashMap<String, FocusRequester>() }
     val gridState = rememberLazyGridState()
     val library by vm.library.collectAsStateWithLifecycle()
-    val covers by vm.coverUrls.collectAsStateWithLifecycle()
-    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    val coverState = vm.coverUrls.collectAsStateWithLifecycle()
+    val favoriteState = vm.favorites.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val safe = LocalSafeArea.current
     val isTv = LocalIsTv.current
@@ -148,7 +165,18 @@ fun SearchScreen(
         onBack()
     }
     val fieldFocus = remember { FocusRequester() }
+    val consoleFocus = remember { FocusRequester() }
     val letterFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+
+    fun updateSearchText(value: TextFieldValue) {
+        if (value.text != searchText.text) {
+            letter = null
+            consoleFilter = null
+            focusedId = null
+        }
+        searchText = value
+    }
 
     val present = remember(library) {
         val presentIds = library.mapTo(HashSet()) { it.consoleId }
@@ -164,6 +192,7 @@ fun SearchScreen(
     }
     var letters by remember { mutableStateOf<List<Char>>(emptyList()) }
     LaunchedEffect(library, consoleFilter, appLocale, collator) {
+        val titleCollator = collator.clone() as Collator
         letters = withContext(Dispatchers.Default) {
             library.asSequence()
                 .filter { consoleFilter == null || it.consoleId == consoleFilter }
@@ -174,7 +203,7 @@ fun SearchScreen(
                         a == b -> 0
                         a == NON_LETTER -> -1
                         b == NON_LETTER -> 1
-                        else -> collator.compare(a.toString(), b.toString())
+                        else -> titleCollator.compare(a.toString(), b.toString())
                     }
                 }
                 .toList()
@@ -188,6 +217,7 @@ fun SearchScreen(
         val system = consoleFilter
         val initial = letter
         val keysById = normalizedTitles
+        val titleCollator = collator.clone() as Collator
         val (matches, approximate) = withContext(Dispatchers.Default) {
             val wanted = searchTitleKey(text)
             val single = text.trim().singleOrNull()
@@ -213,7 +243,7 @@ fun SearchScreen(
                 }.sortedBy { it.first }.take(6).map { it.second }.toList()
                 return@withContext near to near.isNotEmpty()
             }
-            val keys = filtered.associate { it.id to collator.getCollationKey(it.title) }
+            val keys = filtered.associate { it.id to titleCollator.getCollationKey(it.title) }
             filtered.sortedWith { a, b ->
                 val ka = keys[a.id]
                 val kb = keys[b.id]
@@ -223,12 +253,36 @@ fun SearchScreen(
         results = matches
         suggestions = approximate
     }
-    val focusedGame = results.firstOrNull { it.id == focusedId }
-    val backdrop = focusedGame?.consoleId ?: consoleFilter
+    val positions = remember(results) { results.indices.associateBy { results[it].id } }
+    fun requestFocus(requester: FocusRequester?) =
+        requester != null && runCatching { requester.requestFocus() }.isSuccess
+
+    fun focusResults(): Boolean {
+        val first = results.firstOrNull() ?: return focusManager.moveFocus(FocusDirection.Down)
+        if (!requestFocus(requesters[first.id])) {
+            scope.launch {
+                if (results.firstOrNull()?.id != first.id) return@launch
+                gridState.scrollToItem(0)
+                withFrameNanos { }
+                if (!requestFocus(requesters[first.id])) focusManager.moveFocus(FocusDirection.Down)
+            }
+        }
+        return true
+    }
+
+    fun leaveSearchField(): Boolean {
+        keyboard?.hide()
+        return requestFocus(consoleFocus) || requestFocus(letterFocus) || focusResults()
+    }
+    fun focusedGame() = positions[focusedId]?.let { results.getOrNull(it) }
+    val backdrop by remember(results, positions, selection, consoleFilter) {
+        derivedStateOf {
+            positions[selection.value]?.let { results.getOrNull(it)?.consoleId } ?: consoleFilter
+        }
+    }
     val accent = consoleStyle(ConsoleCatalog.get(backdrop)).accent
 
-    // A TV remote has no keyboard of its own, so start on the letter strip there; the text field
-    // is one press up and opens the on-screen keyboard only when chosen.
+    // Start TV navigation on the letter strip when there is no result focus to restore.
     LaunchedEffect(Unit) {
         delay(150)
         val index = results.indexOfFirst { it.id == focusedId }
@@ -244,7 +298,7 @@ fun SearchScreen(
         Modifier
             .fillMaxSize()
             .retroShortcuts(
-                onX = { focusedGame?.let { vm.toggleLibraryFavorite(it) } },
+                onX = { focusedGame()?.let { vm.toggleLibraryFavorite(it) } },
                 onY = { results.randomOrNull()?.let { vm.playLibrary(it) } },
                 onStart = onSettings
             )
@@ -257,15 +311,8 @@ fun SearchScreen(
                 val retro = LocalRetroTheme.current
                 val (searchBg, searchFg) = orionTonalPair(if (retro) accent else cs.primary)
                 OutlinedTextField(
-                    value = query,
-                    onValueChange = { text ->
-                        if (text != query) {
-                            letter = null
-                            consoleFilter = null
-                            focusedId = null
-                        }
-                        query = text
-                    },
+                    value = searchText,
+                    onValueChange = ::updateSearchText,
                     placeholder = { Text(stringResource(R.string.search_hint), color = retroOnSurface(0.55f)) },
                     leadingIcon = {
                         Icon(
@@ -279,7 +326,7 @@ fun SearchScreen(
                         if (query.isNotBlank()) {
                             IconButton(onClick = {
                                 sounds.play(UiSound.Confirm)
-                                query = ""
+                                updateSearchText(TextFieldValue())
                             }) {
                                 Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel), tint = retroOnSurface())
                             }
@@ -288,7 +335,7 @@ fun SearchScreen(
                     singleLine = true,
                     shape = OrionPill,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.moveFocus(FocusDirection.Down) }),
+                    keyboardActions = KeyboardActions(onSearch = { leaveSearchField() }),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = retroOnSurface(),
                         unfocusedTextColor = retroOnSurface(),
@@ -301,7 +348,11 @@ fun SearchScreen(
                         else cs.outlineVariant.copy(alpha = 0.55f),
                         cursorColor = if (retro) accent else cs.primary
                     ),
-                    modifier = fieldModifier.focusRequester(fieldFocus)
+                    modifier = fieldModifier
+                        .focusRequester(fieldFocus)
+                        .textFieldDeleteKeys({ searchText }, ::updateSearchText)
+                        .onPreInterceptKeyBeforeSoftKeyboard { it.isDownPress() && leaveSearchField() }
+                        .onPreviewKeyEvent { it.isDownPress() && leaveSearchField() }
                 )
             }
             val filtersActive = query.isNotBlank() || consoleFilter != null || letter != null
@@ -319,12 +370,22 @@ fun SearchScreen(
                 searchField(Modifier.fillMaxWidth().padding(bottom = 8.dp))
             }
             if (present.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
+                LazyRow(
+                    modifier = Modifier.onPreviewKeyEvent {
+                        it.isDownPress() && (requestFocus(letterFocus) || focusResults())
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                ) {
                     item {
-                        RetroChip(stringResource(R.string.all), consoleFilter == null, accent, {
-                            consoleFilter = null
-                            letter = null
-                        })
+                        RetroChip(
+                            stringResource(R.string.all), consoleFilter == null, accent,
+                            onClick = {
+                                consoleFilter = null
+                                letter = null
+                            },
+                            modifier = Modifier.focusRequester(consoleFocus)
+                        )
                     }
                     items(present, key = { it.id }) { console ->
                         RetroChip(
@@ -339,7 +400,11 @@ fun SearchScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
+                LazyRow(
+                    modifier = Modifier.onPreviewKeyEvent { it.isDownPress() && focusResults() },
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                ) {
                     items(letters.size, key = { letters[it] }) { i ->
                         val ch = letters[i]
                         LetterKey(
@@ -375,7 +440,7 @@ fun SearchScreen(
                                     selected = false,
                                     accent = accent,
                                     onClick = {
-                                        query = ""
+                                        searchText = TextFieldValue()
                                         consoleFilter = null
                                         letter = null
                                     }
@@ -395,7 +460,7 @@ fun SearchScreen(
                         state = gridState,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(results, key = { _, g -> g.id }) { _, game ->
+                        itemsIndexed(results, key = { _, g -> g.id }, contentType = { _, _ -> "cover" }) { _, game ->
                             val requester = remember(game.id) { FocusRequester() }
                             DisposableEffect(game.id) {
                                 requesters[game.id] = requester
@@ -404,8 +469,13 @@ fun SearchScreen(
                             LaunchedEffect(game.id) { vm.ensureCover(game) }
                             RetroGameCard(
                                 game = game,
-                                coverUrl = covers["lib:${game.id}"] ?: game.coverUrl,
-                                favorite = game.isFavorite(favorites),
+                                onCoverUnavailable = { vm.recoverCatalogCover(game, it) },
+                                coverUrl = remember(game, coverState) {
+                                    derivedStateOf { coverState.value["lib:${game.id}"] ?: game.coverUrl }
+                                }.value,
+                                favorite = remember(game, favoriteState) {
+                                    derivedStateOf { game.isFavorite(favoriteState.value) }
+                                }.value,
                                 showConsole = true,
                                 onPlay = { vm.playLibrary(game) },
                                 onDetails = { onDetails(game) },
@@ -421,7 +491,7 @@ fun SearchScreen(
                 hints = buildList {
                     if (results.isNotEmpty()) {
                         add(GamepadHint("A", stringResource(R.string.play), HintGreen) {
-                            focusedGame?.let { vm.playLibrary(it) }
+                            focusedGame()?.let { vm.playLibrary(it) }
                         })
                     }
                     add(GamepadHint("B", stringResource(R.string.hint_back), HintRed, onBack))

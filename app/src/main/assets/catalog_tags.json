@@ -1,711 +1,1133 @@
 {
-"gb/Escape 2042 - The Truth Defenders (USA) (Unl).gb": ["unlicensed"],
-"gb/Into the Blue (USA) (Unl).gb": ["unlicensed"],
-"gb/Legend of Zelda, The - Link's Awakening DX (France) (SGB Enhanced) (GB Compatible) (TR).gbc": ["translation"],
-"gb/Petris (USA) (Unl).gbc": ["unlicensed"],
-"gb/Pokemon - Blue Version (USA, Europe) (SGB Enhanced) (TR).gb": ["translation"],
-"gba/Crash Advance IV (USA) (Unl).zip": ["unlicensed"],
-"gba/Digimon - Ruby and Sapphire (USA) (Unl).zip": ["unlicensed"],
-"gba/Digimon Rury (USA) (Unl).zip": ["unlicensed"],
-"gba/Digimon Sapphire (USA) (Unl).zip": ["unlicensed"],
-"gba/Donkey Kong 2 (USA) (Unl).zip": ["unlicensed"],
-"gba/GBA Personal Organizer (USA) (Unl).zip": ["unlicensed"],
-"gba/Harry Potter IV (USA) (Unl).zip": ["unlicensed"],
-"gba/Iridion II (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"gba/Legend of Zelda, The - The Minish Cap (USA) (TR).gba": ["translation"],
-"gba/Lord of the Rings IV, The - The Fellowship of the Ring (USA) (Unl).zip": ["unlicensed"],
-"gba/Lord of the Rings, The - The Return of the King (USA) (Unl).zip": ["unlicensed"],
-"gba/Mario DX (USA) (Unl).zip": ["unlicensed"],
-"gba/Metroid - Zero Mission (Japan) (TR).gba": ["translation"],
-"gba/Metroid Fusion (USA) (TR).gba": ["translation"],
-"gba/Pokemon - Emerald Version (USA, Europe) (TR).gba": ["translation"],
-"gba/Pokemon - FireRed Version (USA, Europe) (TR).gba": ["translation"],
-"gba/Pokemon - Leaf Green (USA) (Pirate).zip": ["pirate"],
-"gba/Pokemon - LeafGreen Version (USA, Europe) (TR).gba": ["translation"],
-"gba/Pokemon - Sapphire Version - Gotta Catch 'em All! (USA) (Unl).zip": ["unlicensed"],
-"gba/Pokemon Lightning Yellow (TR).gba": ["translation"],
-"gba/Rayman IV (USA) (Unl).zip": ["unlicensed"],
-"genesis/3 in 1 - The Best Game Collection (A) (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/8 in 1 - The Best Game Collection (A) (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/94 Super World Cup Soccer (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/94-Nen Super Basketball (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Action 52 (USA) (Unl).7z": ["unlicensed"],
-"genesis/Action Boy (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Adventurous Boy - Maoxian Xiaozi (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Aladdin II (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Alex Kidd in Miracle World 2 (World) (Unl).7z": ["unlicensed"],
-"genesis/Alibaba and 40 Thieves (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Alocos (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Argentina Soccer 2006 (Argentina) (Pirate).7z": ["pirate"],
-"genesis/Astro Adventure (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Aztel Adventure (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Bastard!! (PD).zip": ["homebrew"],
-"genesis/Beggar Prince (USA, Europe) (Rev 1) (Super Fighter Team) (Unl).7z": ["unlicensed"],
-"genesis/Bloki (World) (v1.00) (Unl).7z": ["unlicensed"],
-"genesis/Bobble Bobble (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Bottle Taps Race (USA) (Unl).7z": ["unlicensed"],
-"genesis/Brave Battle Saga - Legend of the Magic Warrior (USA, Europe) (Unl).7z": ["unlicensed"],
-"genesis/Bulls vs Lakers (China) (En) (Pirate).7z": ["pirate"],
-"genesis/C_So! (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Canon - The Legend of the New Gods (USA) (Piko Interactive) (Unl).7z": ["unlicensed"],
-"genesis/Chaoji Poker (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Con-Dori (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/CrazyBus (World) (Aftermarket) (Unl) (Tom Maneiro).zip": ["unlicensed", "homebrew"],
-"genesis/Crude Buster (China) (En) (Pirate).7z": ["pirate"],
-"genesis/Cyborg Z (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Dinosaur Dooley, The (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Dr. HELLO (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Dragon Ball - Final Bout (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/E.I. - Exa Innova (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Eagles 5 (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Earth Defense (USA, Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/F-1 Spirit - The Way to Formula-1 (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/FA Tetris (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/FIFA 2003 (Argentina) (Pirate).7z": ["pirate"],
-"genesis/FIFA Soccer 2000 (China) (En, Fr, De, Es, It, Sv) (Pirate).zip": ["pirate"],
-"genesis/FIFA Soccer 99 (China) (En,Fr,De,Es,It,Sv) (Pirate).7z": ["pirate"],
-"genesis/Feiche Zhengba Zhan (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Flashpoint (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Futbol Argentino 96 (Argentina) (Pirate).7z": ["pirate"],
-"genesis/Futbol Argentino 98 - Pasion de Multitudes (Argentina) (Pirate).7z": ["pirate"],
-"genesis/Futbol Argentino Deluxe (Argentina) (Pirate).7z": ["pirate"],
-"genesis/Galaxian (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Gangcheol RoboCop (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Generals of the Yang Family - Clan of Heroes (USA) (Piko Interactive) (Unl).7z": ["unlicensed"],
-"genesis/Golden 20in1 Menu (Bare Knuckle-Rambo 3-Tetris) (Unl).zip": ["unlicensed"],
-"genesis/Gun.Smoke (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Jang Pung 3 (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Jang Pung II (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/King & Balloon (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Knightmare II (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Legend of Wukong (USA, Europe) (Super Fighter Team) (Unl).7z": ["unlicensed"],
-"genesis/Micro Xevious, The (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Mopiranger (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Nemesis (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Nemesis 2 (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/New Boggle Boggle 2 (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Paper Boy (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Penguin Adventure (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Pili Zhan Jing (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Pooyan (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Power Boggle Boggle (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Power Football (World) (Evercade) (Unl).7z": ["unlicensed"],
-"genesis/Power Rangers - The Fighting Edition (Russia) (En) (Unl).7z": ["unlicensed"],
-"genesis/Ppang Gongjang (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Puzzle Game (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Road Fighter (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Sagak-ui Bimil (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Sky Fighter (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Sky Jaguar (Korea) (En) (HiCom) (Unl).7z": ["unlicensed"],
-"genesis/Smart Mouse (USA) (Piko Interactive) (Unl).7z": ["unlicensed"],
-"genesis/Sonic 3D Blast - Director's Cut (World) (Unl).7z": ["unlicensed"],
-"genesis/Street Master (Korea) (En) (Unl).7z": ["unlicensed"],
-"genesis/Strider, The (Taiwan) (En) (Unl).7z": ["unlicensed"],
-"genesis/Super Volley Ball (USA) (Pirate).7z": ["pirate"],
-"genesis/TC 2000 (Argentina) (Pirate).7z": ["pirate"],
-"genesis/Teenage Mutant Ninja Turtles - The Legend Returns (Russia) (Unl).7z": ["unlicensed"],
-"genesis/Thunderbolt II (World) (QUByte Classics) (Unl).7z": ["unlicensed"],
-"genesis/Truco '96 (Argentina) (Unl).7z": ["unlicensed"],
-"genesis/Water Margin - A Tale of Clouds and Wind (USA) (Piko Interactive) (Unl).7z": ["unlicensed"],
-"genesis/Winnie Cooper (SG-1000) (PD).zip": ["homebrew"],
-"genesis/Wisdom Tree Collection (USA) (Piko Interactive) (Unl).7z": ["unlicensed"],
-"genesis/Zombi Terror (World) (Unl).7z": ["unlicensed"],
-"n64/2048 (World) (En,Fr,Es) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/40 Winks (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/77a (World) (Presence of Mind '98) (Unl).zip": ["unlicensed"],
-"n64/77a Special Edition (World) (Summer64) (Unl).zip": ["unlicensed"],
-"n64/Asteroids 64 (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Ataxx 64 (World) (Unl).zip": ["unlicensed"],
-"n64/Big Burger (World) (N64brew Game Jam 2020) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Castle 64 (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Chip8 C64 Emulator (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Dexanoid (World) (Unl).zip": ["unlicensed"],
-"n64/Donsol (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Dragon King (World) (Pirate).zip": ["pirate"],
-"n64/Featherlight (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Fission Failure 64 (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Flappy Bird (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Flood64 (World) (En,Fr,Es) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/GameBooster 64 (USA) (v1.1) (Unl).zip": ["unlicensed"],
-"n64/Glamorous Zombie Flakes (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Glover (USA) (En,Fr,De) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Juic'n 64 (World) (N64brew Game Jam 2020) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Kumi-Daiko Beatoff 64 (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Legend of Zelda, The - The Sealed Palace (USA) (v1.21) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"n64/Lunar Assault 64 (World) (v1.0) (N64brew Game Jam 2020) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Manic Miner 64 (World) (Summer64) (Unl).zip": ["unlicensed"],
-"n64/Mission Lost Control (World) (Itch.io) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Power Struggle (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Puzzle Master 64 (World) (Unl).zip": ["unlicensed"],
-"n64/Pyoro 64 (Unknown) (MPAL) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Retro Dash (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Ronaldinho's Soccer 64 (Brazil) (Pirate).zip": ["pirate"],
-"n64/Sand Castle Clamour (World) (N64brew Game Jam 2023) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Sand City (World) (N64brew Game Jam 2023) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Sblobber 64 (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Shrunk in the Wash (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Shufflepuck 64 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Simpson Kart 64 (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"n64/Slasher Kart 64 (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"n64/Slime Heist (World) (N64brew Game Jam 2022) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Spacer (World) (Unl).zip": ["unlicensed"],
-"n64/Star Wars - Shadows of the Empire (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Star Wars Episode I - Racer (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Styx (World) (N64brew Game Jam 2022) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Summer's Story (World) (N64brew Game Jam 2023) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Super Mario 64 (TR).n64": ["translation"],
-"n64/Swoop 64, The (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Tecto (World) (v1.0) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Telelocation - Gemini (World) (64Brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Telocation - Gemini (World) (64Brew Game Jam 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Tic Tac Toe 64 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Voidblade (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Wizard of the Board (World) (N64brew Game Jam 2021) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Wizard of the Board - Sicko Mode (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Worms Armageddon (USA) (En,Fr,Es) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Xplorer 64 (Germany) (v1.067) (Unl).zip": ["unlicensed"],
-"n64/Yeti3D Pro (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/ZZ Gunner (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"n64/Zelda - Majora's Mask Redux.z64": ["hack"],
-"n64/Zelda - Ocarina Master Quest Redux.z64": ["hack"],
-"n64/Zelda - Ocarina of Time Redux.z64": ["hack"],
-"n64/Zelda - PBT 01 Deepwood Shrine MOD.Z64": ["hack"],
-"n64/Zelda - PBT 02 Palace of Ice Entrance Chamber MOD.Z64": ["hack"],
-"n64/Zelda - PBT 03 Ice Temple MOD.Z64": ["hack"],
-"n64/Zelda - PBT 05 Pyramid of Power MOD.Z64": ["hack"],
-"n64/Zelda - PBT 06 Custom Dungeon MOD.Z64": ["hack"],
-"n64/Zelda - PBT 07 Shifting Sand Dungeon MOD.z64": ["hack"],
-"n64/Zelda - Ura Zelda Restoration.z64": ["hack"],
-"neogeo/Crossed Swords 2 (bootleg CD to cartridge conversion).zip": ["bootleg"],
-"neogeo/Crouching Tiger Hidden Dragon 2003 (hack of The King of Fighters 2001).neo": ["hack", "bootleg"],
-"neogeo/Idol Mahjong Final Romance 2 (bootleg of CD version).zip": ["bootleg"],
-"neogeo/King of Gladiator (bootleg of The King of Fighters '97).zip": ["bootleg"],
-"neogeo/Lansquenet 2004 (bootleg of Shock Troopers - 2nd Squad).zip": ["bootleg"],
-"neogeo/Metal Slug 4 Plus (bootleg).zip": ["bootleg"],
-"neogeo/Metal Slug 5 Plus (bootleg).neo": ["bootleg"],
-"neogeo/Metal Slug 6 (bootleg of Metal Slug 3).neo": ["bootleg"],
-"neogeo/SNK vs. Capcom - SVC Chaos Plus (bootleg set 2).zip": ["bootleg"],
-"neogeo/SNK vs. Capcom - SVC Chaos Super Plus (bootleg).zip": ["bootleg"],
-"neogeo/The King of Fighters '97 Plus (bootleg).neo": ["bootleg"],
-"neogeo/The King of Fighters 10th Anniversary (bootleg of The King of Fighters 2002).zip": ["bootleg"],
-"neogeo/The King of Fighters 10th Anniversary 2005 Unique (bootleg of The King of Fighters 2002).neo": ["bootleg"],
-"neogeo/The King of Fighters 10th Anniversary Extra Plus (bootleg of The King of Fighters 2002).zip": ["bootleg"],
-"neogeo/The King of Fighters 2001 Plus (bootleg set 2).zip": ["bootleg"],
-"neogeo/The King of Fighters 2002 Plus (bootleg set 2).zip": ["bootleg"],
-"neogeo/The King of Fighters 2004 Plus - Hero (bootleg of The King of Fighters 2003).zip": ["bootleg"],
-"neogeo/The King of Fighters 2004 Ultra Plus (bootleg of The King of Fighters 2003).zip": ["bootleg"],
-"neogeo/The King of Fighters Special Edition 2004 (bootleg of The King of Fighters 2002).neo": ["bootleg"],
-"neogeo/The King of Fighters Special Edition 2004 Plus (bootleg).zip": ["bootleg"],
-"neogeo/Zintrick  Oshidashi Zentrix (hack - bootleg).zip": ["hack", "bootleg"],
-"nes/1007 Bolts (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/11-in-1 NES Musical Pack (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/1200-in-1 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/18-in-1 - Videogame Super 8 Bit - Cassetta 18 Giochi (Italy) (En) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/2-in-1 Geminim-Siamond (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/2048 (World) (Rev 5) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/2A03 Puritans (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/3-in-1 2p Pak (World) (Robert L Bryant) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/5-STAR Restaurant (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-BIT ADV STEINS;GATE (USA) (Switch) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-BIT XMAS 2012 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-BIT XMAS 2013 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-BIT XMAS 2014 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-BIT XMAS 2016 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-BIT XMAS 2017 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-BIT XMAS 2018 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-Bit Hero Trainer (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8-Bit Slasher 4-in-1 Horror Demakes (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/8Bit RIKI Illustrations (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/ANTR - Another NES Tetris Remake (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/AV Poker (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Abbaye des Morts, L' (World) (En,Ja,Fr,Es,Pt) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Action 53 Function 16 - Volume One (World) (RC.1) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Action 53 Vol. 3 - Revenge of the Twins (USA) (Limited Edition) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Action 53 Vol. 4 - Actually 54 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Adam & Eve (Spain) (En) (NTDEC) (Unl).zip": ["pirate", "unlicensed"],
-"nes/Adventure (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Adventures of Eldorin (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Adventures of Lex and Grim, The (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/AfterWorld Deluxe (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Air Sea Battle (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/AirGap 2020 Commemorative NES Cartridge (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Airball (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Akai Ringo to Midori no Inko (World) (En,Ja) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Aladdin (Asia) (En) (Hummer Team) (A-N7) (Pirate).zip": ["pirate"],
-"nes/Aladdin (Taiwan) (En) (Hummer Team) (Pirate).zip": ["pirate"],
-"nes/Aladdin 4 (Asia) (En) (Hummer Team) (Pirate).zip": ["pirate"],
-"nes/Aladdin II (China) (En) (Taijing Dadong) (Pirate).zip": ["pirate"],
-"nes/Aladdin III (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Alex Islands (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Alien Nah'topsy (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Almika - The Star Rider - Densetsu Gaiden (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Alter Ego (World) (2011-07-23) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Altercation (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Anamanaguchi - Power Supply (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Animal Clipper (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Animalia Dreamland (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Ankoro Mochi Manufacturing Factory (World) (Ja) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Another World (World) (Digital Release) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Antenna Antics (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Apuntalo, Cheril! (World) (Es) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Arkade Rush (World) (2021-03-10) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Arlington Apple in an Interplanetary Pickle (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Arm Wrestling Classic, The (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Asder - 20 in 1 (USA) (Unl).zip": ["unlicensed"],
-"nes/Assimilate (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Asteroids (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Astro Boy (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Astro Smash 'n' Blast! (World) (v1.3) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Astrosmash (USA) (Intellivision) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Atari Flashback (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Auge (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/BMX Simulator (World) (Unl).zip": ["unlicensed"],
-"nes/Babel Blox (World) (Robert L Bryant) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Baboom! (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Balda (Russia) (Subor Keyboard) (Unl).zip": ["unlicensed"],
-"nes/Ball'N'Flag (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Balloon Stand (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Banana Nana (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bare Metal (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bare Metal 2.0 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Basic Championship Wrestling (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Batman III (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Batsu & Terry - Makyou no Tetsujin Race (Russia) (Pirate).zip": ["pirate"],
-"nes/Battery Chad - Shock the World (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Battle Kid - Fortress of Peril (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Battle Kid 2 - Mountain of Torment (USA) (V1.000) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Battle Tank (Russia) (Pirate).zip": ["pirate"],
-"nes/Battlezone (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Beat'em & Eat'em (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Berzerk (World) (NES Mini Version) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Beyond the Pins (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Big City Sliding Blaster (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Biocats (World) (v1.04) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Black Box Challenge (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Blazing Blocks (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Blob Land (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Blob Quest (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Blobert (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Block Dude (World) (v1.00) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bloodfall (World) (NESDev 2019) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bloque Magico, El (Spain) (En) (NTDEC) (Unl).zip": ["pirate", "unlicensed"],
-"nes/Blurred Lines 2048 (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bobl (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bogen (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bomb Sweeper (TR).nes": ["translation"],
-"nes/Bonza (Russia) (Unl).zip": ["unlicensed"],
-"nes/Booky Man (Spain) (En) (NTDEC) (Unl).zip": ["pirate", "unlicensed"],
-"nes/Bootee (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bovinium Quest - Batteries Not Included (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bowels of the Beast (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Brandon, You're Going to Hell! (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bravesoft Windows 2000 (Russia) (Subor Keyboard) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Breakout (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Brick Breaker (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Brilliant Pebbles (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Brix Battle (World) (NESDev 2016) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Bust-A-Nut - The Flight of the Harbinger (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Button Smasher (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/CORGS Simulator (World) (Aftermarket) (Unl) (Alt).zip": ["unlicensed", "homebrew"],
-"nes/CUBE (World) (v1.04) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Candelabra - Estoscerro (World) (Digital) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Candyman - Be My Victim (World) (v0.12) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Canyon Bomber (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Captain Tsubasa (Japan) (TR).nes": ["translation"],
-"nes/Captain Tsubasa II - Super Striker (Japan) (TR).nes": ["translation"],
-"nes/Carpet Shark (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cave Driller (World) (v2.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Centipede (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cha Cha Cha (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Championship 2015 (World) (www.retroPLAYER.nl) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Chaoji Zhan Hun - Super Contra 7 (China) (Pirate).zip": ["pirate"],
-"nes/Chase (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Che-Man (World) (En,De,Es) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cheril Perils Classic (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cheril in Cadaverion (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cheril in the Cave (World) (En) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cheril the Goddess (World) (NESDev 2016) (Aftermarket) (Unl) (Alt).zip": ["unlicensed", "homebrew"],
-"nes/Cheril the Writer (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Chessnovice (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Chicken of the Farm (World) (NESDev 2018) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Chip & Dale 3 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Chrono Trigger - The Wheel of Time (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/ChronoKnight (World) (Byte-Off 2020) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/City Trouble (USA, Europe) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Closeout (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Closing In! Barney's Daring Escape (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Coin World (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Commie Killer (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/ConTroll (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Concentration Room (World) (v0.01) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Contra Spirits (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Convention Quest (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Convoy, The (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cornball Cocksuckers (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Corre Benny (Spain) (En) (NTDEC) (Unl).zip": ["pirate", "unlicensed"],
-"nes/Cowlitz Gamers Adventure, The (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cowlitz Gamers' 2nd Adventure, The (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cowlitz Gamers' Lost Adventure, The (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Crap Job! (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/CrazyBus (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Crillion (World) (v1.1) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Critical Match (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Crypto (World) (Global Game Jam 2016) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Crypto-Fascist (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Crystal Castles (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Cvetnie Linii (Russia) (Subor Keyboard) (Unl).zip": ["unlicensed"],
-"nes/Cyberstar Education Computer (Italy) (En) (Pirate).zip": ["pirate"],
-"nes/D+Pad Hero (USA) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/D+Pad Hero II (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/D.J. Boy (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/DABG - Double Action Blaster Guys (World) (NESDev 2014) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/DC26-6502 - Brainfuck Interpreter (World) (2nd Print Edition) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/DENDY Compo II (World) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dark Seed - Heian Zhi Gu (China) (Pirate).zip": ["pirate"],
-"nes/DemonDistrict (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Depths (World) (Ludum Dare 44) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Desert Escape! (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Desert Falcon (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Destructor, El (Spain) (En) (NTDEC) (Unl).zip": ["pirate", "unlicensed"],
-"nes/Deth Complex 2 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Deth Complex! (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Diablo II (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Diablobetes (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dig Dug (TR).nes": ["translation"],
-"nes/Digger Tom - V Poiskah Drevnego Goroda (Russia) (Pirate).zip": ["pirate"],
-"nes/Dikki Painguin in - TKO for the Third Reich (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dinamitci Adamlar (TR).nes": ["translation"],
-"nes/Dizzy - Melanchony of Existance - Chapter 0 (World) (En,Pl) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dizzy - Sheep Disaster (World) (2017-07-06) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Donkey Kong Country 4 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Dou Zhi Pinpan - Wisdom Boy (Asia) (Unknown) (Unl).zip": ["unlicensed"],
-"nes/Double Action 53 - Volume 2 (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dragon Ball Adventure (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Dragon Ball Z - Super Butouden 2 (Taiwan) (Ja) (Pirate).zip": ["pirate"],
-"nes/Dragon Feet (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dragon Leap (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dragon Master (World) (Digital) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dream Dog Dilemma (World) (Ludum Dare 49) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dreamworld Pogie (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Driar (World) (v1.0) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Duck Tails (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/DuckTales III (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Dude - The Deck Swabber (World) (2023-10-19) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dungeon Explorer (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Dungeons & Doomknights (World) (Digital) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/E.T. - The Extra Terrestrial (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Earth Bound Zero (Neo Demiforce Hack).zip": ["hack"],
-"nes/Earthworm Jim 2 (Taiwan) (En) (Shin-Shin) (Pirate).zip": ["pirate"],
-"nes/Earthworm Jim 3 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Educational Computer 2000 - 48-in-1 (Spain) (Pirate).zip": ["pirate"],
-"nes/Eelectric (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/English Word Blaster (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Enigmacore (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Escape from Atlantis, The (USA) (Piko Interactive) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Escape from Flooded Ruins (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Espanol de Estudo - 32-in-1 (Spain) (Pirate).zip": ["pirate"],
-"nes/Espitene (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Espitenen und Herr Pimponen (World) (En) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Euchre (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/F-FF (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/FIFA International Soccer '97 II (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Fairy's Treasure (TR).nes": ["translation"],
-"nes/Falling (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Falling Tiles (World) (NESDev 2019) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/FamiDepth (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Famicom Jump - Heroes History (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Famicom de Pon (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Famicompo Pico (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Famicompo Pico 2 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Farming Mushrooms in LOWAS (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Fatal Fury 2 (Taiwan) (En, Zh) (Pirate).zip": ["pirate"],
-"nes/Fearless (World) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Feline Flood Fiasco (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Final Fantasy - Taikong Zhanshi V (China) (Pirate).zip": ["pirate"],
-"nes/Final Fight 3 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Flipull (TR).nes": ["translation"],
-"nes/Food Fight (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Forcity (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/GLK Dance (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Gaiapolis (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Galactic Ascension (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Germ Squashers (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Goal 3 (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/Grand Combat (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/Gravitar (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Grind, The (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Halloween 2015 NA Scare Cart (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Halloween 2016 NA Scare Cart (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Halloween 2017 NA Scare Cart (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Happy Camper (USA) (NintendoAge) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Harry Potter (Asia) (En) (Pirate).7z": ["pirate"],
-"nes/Haunted House (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Hoppin' Mad (USA) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Hot Dance 2000 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Hunt for Red October, The (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Huolong (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Joshua & the Battle of Jericho (USA) (v5.0) (Unl).zip": ["unlicensed"],
-"nes/Journey (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Kart Fighter (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Kevin Power in Concert Carnage (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Kevin Power in Too Many Games (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/King Neptune's Adventure (USA) (Unl).zip": ["unlicensed"],
-"nes/King of Fighters 96, The (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/King of Fighters 97, The (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/King of Fighters 99, The (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Kira Kira Star Night DX (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Klasik Macera Adaları (TR).nes": ["translation"],
-"nes/Larry and the Long Look for a Luscious Lover (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Legend of Zelda, The (USA) (TR).nes": ["translation"],
-"nes/Linus Spacehead's Cosmic Crusade (USA) (En,Fr,De,Es) (Unl).zip": ["unlicensed"],
-"nes/Lion King III, The - Timon & Pumbaa (China) (En) (Pirate).zip": ["pirate"],
-"nes/Loxiaolong Chuanqi (The Dragon) (Asia) (En, Ar) (Pirate).zip": ["pirate"],
-"nes/M.U.S.C.L.E. (TR).nes": ["translation"],
-"nes/Magic Dragon (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mali Jiazu 7-in-1 (Asia) (Pirate).zip": ["pirate"],
-"nes/Mari Street Fighter III Turbo (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Mario 16 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Master Fighter II (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Meteor Swarm (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Mickey Mania 7 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mighty Morphin - Power Rangers III (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mighty Morphin - Power Rangers IV - The Movie (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mike Ditka's Big Play Football (USA) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Mike Tyson's Intergalactic Power Punch (USA) (NintendoAge) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Mofa Men Zhi Yingxiong Wudi (China) (980100295) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat 2-in-1 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat 3 (Taiwan) (En) (Super Game) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat 3 - Extra 60 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat 3 - Special 56 Peoples (Taiwan) (En) (JY-074) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat 4 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat II (Taiwan) (En) (Hummer Team) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat II Special (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat III Special (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat Trilogy MK5 (Taiwan) (En) (16 Fighters) (Pirate).zip": ["pirate"],
-"nes/Mortal Kombat V Turbo - 30 People (Asia) (En) (V1995) (Pirate).zip": ["pirate"],
-"nes/Mystic Origins (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Nighttime Bastards (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/NintendoAge Halloween 2009 (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Nuts & Milk (TR).nes": ["translation"],
-"nes/P'Radikus Conflict (USA) (Unl).zip": ["unlicensed"],
-"nes/Phantasy Star 2 (Unl).zip": ["unlicensed"],
-"nes/Pikachu Y2K (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Planet Smashers (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Pocahontas (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Pocahontas 2 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Pocket Monster (Hong Kong) (En) (Pirate).zip": ["pirate"],
-"nes/Pokemon 2000 (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/Pokemon Blue (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Pokemon Gold (Unl).zip": ["unlicensed"],
-"nes/Pokemon Green (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Pokemon Silver (Unl).zip": ["unlicensed"],
-"nes/Poker III (Sachen).zip": ["pirate"],
-"nes/Pooyan (TR).nes": ["translation"],
-"nes/Popeye II - Travels in Persia (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Power Rangers 2 (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/REKT (USA) (Limited Edition) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Rayban the Third (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/Red Pig (Unl).zip": ["unlicensed"],
-"nes/Rocman X (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Rumble Station - 15 in 1 (USA) (Unl).zip": ["unlicensed"],
-"nes/S. M. Bros. 1988 (USA) (SuperVision) (ASN 0097) (Pirate).zip": ["pirate"],
-"nes/Saboteur (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Savas Sehri (TR).nes": ["translation"],
-"nes/Scramble (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Sgt. Helmet Training Day (USA, Europe) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Shenghua Weiji - Bio Hazard (China) (200314121) (Pirate).zip": ["pirate"],
-"nes/Shenghuo Huizhang II (China) (Pirate).zip": ["pirate"],
-"nes/Shuiguan Pipe (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Skull & Crossbones (USA) (Unl).zip": ["unlicensed"],
-"nes/Sneak 'n Peak (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Soccer (TR).nes": ["translation"],
-"nes/Solaris (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Somari (Asia) (En) (NT-616) (Pirate).zip": ["pirate"],
-"nes/Sonic 3D Blast 6 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Sonic The Hedgehog (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Space Boy (Unl).zip": ["unlicensed"],
-"nes/Spin Master (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Star Versus (USA, Europe) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Street Fighter II (Taiwan) (En) (Invincibility) (Pirate).zip": ["pirate"],
-"nes/Street Fighter II Pro (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Street Fighter III (Asia) (En) (18 Fighters) (Pirate).zip": ["pirate"],
-"nes/Street Fighter V (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Street Fighter VI (12 People) (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Street Fighter Zero 2 '97 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Street Fighter Zero 2 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Sudoku 2007 (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Super Aladdin (Taiwan) (En) (Super Game) (Pirate).zip": ["pirate"],
-"nes/Super Aladdin - The Return of Jafar (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/Super Boogerman 1997 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Super Bros. 6 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Super C (TR).nes": ["translation"],
-"nes/Super Contra 6 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Super Contra II (China) (En) (Pirate).zip": ["pirate"],
-"nes/Super Contra X (China) (Pirate).zip": ["pirate"],
-"nes/Super Donkey Kong (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Super Donkey Kong 2 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Super Gun (USA) (Unl).zip": ["unlicensed"],
-"nes/Super Lion King (Asia) (En) (NT-656) (Pirate).zip": ["pirate"],
-"nes/Super Lion King (Taiwan) (En) (v1.1) (Super Game) (Pirate).zip": ["pirate"],
-"nes/Super Mario 14 (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/Super Mario Bros. 2j (USA) (RetroZone) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"nes/Super Mario Bros. II+ (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Super Mario IV (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/Super Mario Kart Rider (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Super Mario World (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Super Mario World 9 (Asia) (En) (S-D9) (Pirate).zip": ["pirate"],
-"nes/Super Pang 2 (Sachen).zip": ["pirate"],
-"nes/Super Shinobi, The (Asia) (En) (Ka Sheng) (Pirate).zip": ["pirate"],
-"nes/Super Sonic 5 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Tagin' Dragon (USA) (Unl).zip": ["unlicensed"],
-"nes/Tank 1990 (China) (En) (Rev 1) (Pirate).zip": ["pirate"],
-"nes/Tecmo NBA Basketball (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Teenage Mutant Ninja Turtles II - The Arcade Game (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Tekken 2 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Tekken 3 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Time Diver - Avenger (Asia) (En) (T-A1) (Pirate).zip": ["pirate"],
-"nes/Tiny Toon 4 (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Tiny Toon Adventures 6 (Taiwan) (En) (J.Y. Company) (Pirate).zip": ["pirate"],
-"nes/Toita Basketball (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Tom & Jerry 3 (China) (En) (Pirate).zip": ["pirate"],
-"nes/Toobin' (USA) (Unl).zip": ["unlicensed"],
-"nes/Top Gun III (Asia) (En) (Pirate).zip": ["pirate"],
-"nes/Tortoises (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Tower Defense 1990 (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Urban Strike (Asia) (Ja) (Pirate).zip": ["pirate"],
-"nes/VGBS Gaming Podcast - Season 1 (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Vegavox (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Vegavox II (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Waldos Forever (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Warlords (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/World Hero (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/World Heroes 2 (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Yar's Revenge (USA) (Atari Flashback) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/Yongzhe Dou Elong IV (Dragon Quest IV) (China) (Pirate).zip": ["pirate"],
-"nes/Yu Yu Hakusho Final - Makai Saikyou Retsuden (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/Zelda II - The Adventure of Link (USA) (TR).nes": ["translation"],
-"nes/Zhongguo Tu Baobao - China Rabbit (Taiwan) (En) (Pirate).zip": ["pirate"],
-"nes/cajoNES (World) (Music Program) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/cajoNES DELUXE! (World) (Music Program) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"nes/nekketsu story (TR).nes": ["translation"],
-"ps1/Grand Theft Auto - London 1969 [Standalone hack by MrMario2011 v2.0].chd": ["hack"],
-"ps1/Imadoki no Vampire - Bloody Bride (Japan) [T-En by Bloody Bride Translation Project v1.01] [i].chd": ["translation"],
-"ps1/Klaymen Klaymen - The Mystery of the Neverhood (Japan) [T-En] [n].chd": ["translation"],
-"ps1/Magic Castle (USA) (Unl) (2021_07_May).chd": ["unlicensed"],
-"ps1/Pro Evolution Soccer (USA) [2020 season hack].chd": ["hack"],
-"ps1/Resident Evil - Director's Cut (France) [T-It by Resident Evil DC Translation Blog v1.1] [Add by Thaeus v1.0].chd": ["translation"],
-"ps1/Suikogaiden Vol. 1 - Swordsman of Harmonia (Japan) [T-En by Suikogaiden Translation Project v1.1] [n].chd": ["translation"],
-"ps1/Suikogaiden Vol. 2 - Duel at Crystal Valley (Japan) [T-En by Suikogaiden Translation Project v1.1] [n].chd": ["translation"],
-"ps1/Virtual Aquarium Screensaver (Europe) (Unl).chd": ["unlicensed"],
-"ps1/Virtual Fireplace Screensaver (Europe) (Unl).chd": ["unlicensed"],
-"ps1/Virtual Sex (Russia) (Unl).chd": ["unlicensed"],
-"snes/101 Dalmatas (USA) (Pirate).zip": ["pirate"],
-"snes/16 BIT XMAS 2011 - Christmas Craze (World) (Aftermarket) (Unl) (Alt).zip": ["unlicensed", "homebrew"],
-"snes/16 BIT XMAS 2012 - Snowball Fight (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/2048 (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Aladdin 2000 (USA) (Pirate).zip": ["pirate"],
-"snes/Astrohawk (World) (Unl).zip": ["unlicensed"],
-"snes/BLT (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Bananas de Pijamas (USA) (Pirate).zip": ["pirate"],
-"snes/Borderline (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Bucket (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Bug's Life, A (USA) (Pirate).zip": ["pirate"],
-"snes/Chrono Trigger (USA) (TR).sfc": ["translation"],
-"snes/Classic Kong (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Classic Kong Complete (World) (v2.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Clock Tower (Japan) (TR).smc": ["translation"],
-"snes/Copa Libertadores 3 (USA) (Es) (Pirate).zip": ["pirate"],
-"snes/Creepy Bird (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Cute Angela (World) (Unl).zip": ["unlicensed"],
-"snes/Descentralizado 1993 (USA) (Pirate).zip": ["pirate"],
-"snes/Digimon Adventure (USA) (Pirate).zip": ["pirate"],
-"snes/Dottie - Dreads Nought (World) (v1.1) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Dragon Ball Z - Final Bout (USA) (Pirate).zip": ["pirate"],
-"snes/DuckTales (World) (REV-A) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/EarthBound (USA) (TR).sfc": ["translation"],
-"snes/Flubber (USA) (Pirate).zip": ["pirate"],
-"snes/Fork Parker's Crunch Out (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/FrogNES (World) (Unl).zip": ["unlicensed"],
-"snes/Futbol Excitante (USA) (Es) (Pirate).zip": ["pirate"],
-"snes/Futbol Peruano 97 (USA) (Es) (Pirate).zip": ["pirate"],
-"snes/Futebol Brasileiro 96 (USA) (Pt) (Pirate).zip": ["pirate"],
-"snes/Gamars Puzzle (Taiwan) (Unl).zip": ["unlicensed"],
-"snes/Game Saver (Europe) (v1.6) (Unl).zip": ["unlicensed"],
-"snes/Gourmet Warriors (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Hercules (USA) (Pirate).zip": ["pirate"],
-"snes/Hilda (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Hind Strike (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Hong Kong '97 (Japan) (En,Ja,Zh-Hant) (CM) (Unl).zip": ["unlicensed"],
-"snes/Incognity - A Rover Story (World) (v0.9.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Jet Pilot Rising (World) (De) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Keeping SNES Alive (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/King of Fighters '98, The (USA) (Pirate).zip": ["pirate"],
-"snes/King of Fighters 2000, The (USA) (Pirate).zip": ["pirate"],
-"snes/Last Super, The (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Legend of Zelda, The (World) (Digital) (REV-F) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"snes/Legend of Zelda, The - A Link to the Past (USA) (TR).smc": ["translation"],
-"snes/Little Medusa (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Lizard (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Marvel Super Heroes vs. Street Fighter (USA) (Pirate).zip": ["pirate"],
-"snes/MazezaM Challenge (World) (En,Fr) (v1.2) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/MazezaM Challenge DX (World) (En,Fr) (v2.1) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Mega Family Bros (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Mega Man II (World) (REV-B) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"snes/Mega Man IV (World) (REV-A) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"snes/Men in Black (USA) (Pirate).zip": ["pirate"],
-"snes/Metroid (World) (REV-E) (Aftermarket) (Pirate).zip": ["pirate", "homebrew"],
-"snes/Mortal Kombat Mythologies - Gold 2000 (USA) (Pirate).zip": ["pirate"],
-"snes/Moto-X (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Mr. Bloppy Saves the World (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/N-Warp Daisakusen (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/New Super Mario Land (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Nightmare Busters (World) (Unl).zip": ["unlicensed"],
-"snes/Nuke Your Mum! (World) (Unl).zip": ["unlicensed"],
-"snes/Old Towers (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Picachu - Pocket Monsters (USA) (Pirate).zip": ["pirate"],
-"snes/Pinkie (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Pokemon Gold & Silver (USA) (Pirate).zip": ["pirate"],
-"snes/Pokemon Stadium (USA) (Pirate).zip": ["pirate"],
-"snes/Qwak (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Rockfall (World) (Unl).zip": ["unlicensed"],
-"snes/Ronaldinho Soccer 97 (USA) (Pt) (Pirate).zip": ["pirate"],
-"snes/Sextris (USA) (Pirate).zip": ["pirate"],
-"snes/Skipp and Friends - Unexpected Journey (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Socks the Cat Rocks the Hill (World) (Second Dimension) (Unl).zip": ["unlicensed"],
-"snes/Sonic The Hedgehog (USA) (Pirate) (Alt).zip": ["pirate"],
-"snes/Soul Blade (USA) (Pirate).zip": ["pirate"],
-"snes/Soul Edge vs Samurai (USA) (Pirate).zip": ["pirate"],
-"snes/Squirrel (USA) (Pirate).zip": ["pirate"],
-"snes/Street Fighter EX Plus Alpha (USA) (Pirate).zip": ["pirate"],
-"snes/Street Fighter V (World) (Pirate).zip": ["pirate"],
-"snes/Super 20 Hab (Korea) (Pirate).zip": ["pirate"],
-"snes/Super 3D Noah's Ark (USA) (Unl).zip": ["unlicensed"],
-"snes/Super Big 2 (China) (Unl).zip": ["unlicensed"],
-"snes/Super Block'em Sock'em (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Super Boss Gaiden (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Super Campeones (USA) (Es) (Pirate).zip": ["pirate"],
-"snes/Super Campeones 4 (USA) (Es) (Pirate).zip": ["pirate"],
-"snes/Super Descentralizado 1995 (USA) (Es) (Pirate).zip": ["pirate"],
-"snes/Super Descentralizado II (USA) (Es) (Pirate).zip": ["pirate"],
-"snes/Super MIDI Pak (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Super Mario World (USA) (TR).smc": ["translation"],
-"snes/Super Rambler (World) (v1.01) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Super Siika (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Super Sudoku (World) (v1.0) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Super Thor Quest (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Supercooked! (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Sure Instinct (World) (v1.0) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Sydney Hunter and the Caverns of Death (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/TV-Chan's Great Escape! (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Taiwan 16 Mahjong II - Horoscope Girls Edition (Hong Kong) (Unl).zip": ["unlicensed"],
-"snes/Tarzan (USA) (Pirate).zip": ["pirate"],
-"snes/Tchou (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Teenage Queen (World) (v1.4) (NTSC) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Tekken 2 (USA) (Pirate).zip": ["pirate"],
-"snes/UWOL - Quest for Money (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Undercover Cops (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/Unholy Night - The Darkness Hunter (USA) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/X-Men vs. Street Fighter (USA) (Pirate).zip": ["pirate"],
-"snes/Yo-Yo Shuriken (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"],
-"snes/sNESert Golfing (World) (Aftermarket) (Unl).zip": ["unlicensed", "homebrew"]
+  "gb/Legend of Zelda, The - Link's Awakening DX (France) (SGB Enhanced) (GB Compatible) (TR).gbc": [
+    "translation"
+  ],
+  "gb/Pokemon - Blue Version (USA, Europe) (SGB Enhanced) (TR).gb": [
+    "translation"
+  ],
+  "gba/Iridion II (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "gba/Legend of Zelda, The - The Minish Cap (USA) (TR).gba": [
+    "translation"
+  ],
+  "gba/Metroid - Zero Mission (Japan) (TR).gba": [
+    "translation"
+  ],
+  "gba/Metroid Fusion (USA) (TR).gba": [
+    "translation"
+  ],
+  "gba/Pokemon - Emerald Version (USA, Europe) (TR).gba": [
+    "translation"
+  ],
+  "gba/Pokemon - FireRed Version (USA, Europe) (TR).gba": [
+    "translation"
+  ],
+  "gba/Pokemon - LeafGreen Version (USA, Europe) (TR).gba": [
+    "translation"
+  ],
+  "gba/Pokemon Lightning Yellow (TR).gba": [
+    "translation"
+  ],
+  "genesis/Bastard!! (PD).zip": [
+    "homebrew"
+  ],
+  "genesis/CrazyBus (World) (Aftermarket) (Unl) (Tom Maneiro).zip": [
+    "homebrew"
+  ],
+  "genesis/Winnie Cooper (SG-1000) (PD).zip": [
+    "homebrew"
+  ],
+  "n64/2048 (World) (En,Fr,Es) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/40 Winks (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Asteroids 64 (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Big Burger (World) (N64brew Game Jam 2020) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Castle 64 (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Chip8 C64 Emulator (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Donsol (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Featherlight (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Fission Failure 64 (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Flappy Bird (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Flood64 (World) (En,Fr,Es) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Glamorous Zombie Flakes (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Glover (USA) (En,Fr,De) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Juic'n 64 (World) (N64brew Game Jam 2020) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Kumi-Daiko Beatoff 64 (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Legend of Zelda, The - The Sealed Palace (USA) (v1.21) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "n64/Lunar Assault 64 (World) (v1.0) (N64brew Game Jam 2020) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Mission Lost Control (World) (Itch.io) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Power Struggle (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Pyoro 64 (Unknown) (MPAL) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Retro Dash (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Sand Castle Clamour (World) (N64brew Game Jam 2023) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Sand City (World) (N64brew Game Jam 2023) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Sblobber 64 (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Shrunk in the Wash (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Shufflepuck 64 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Simpson Kart 64 (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "n64/Slasher Kart 64 (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "n64/Slime Heist (World) (N64brew Game Jam 2022) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Star Wars - Shadows of the Empire (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Star Wars Episode I - Racer (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Styx (World) (N64brew Game Jam 2022) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Summer's Story (World) (N64brew Game Jam 2023) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Super Mario 64 (TR).n64": [
+    "translation"
+  ],
+  "n64/Swoop 64, The (World) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Tecto (World) (v1.0) (N64brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Telelocation - Gemini (World) (64Brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Telocation - Gemini (World) (64Brew Game Jam 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Tic Tac Toe 64 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Voidblade (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Wizard of the Board (World) (N64brew Game Jam 2021) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Wizard of the Board - Sicko Mode (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Worms Armageddon (USA) (En,Fr,Es) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Yeti3D Pro (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/ZZ Gunner (World) (N64brew Game Jam 2021) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "n64/Zelda - Majora's Mask Redux.z64": [
+    "hack"
+  ],
+  "n64/Zelda - Ocarina Master Quest Redux.z64": [
+    "hack"
+  ],
+  "n64/Zelda - Ocarina of Time Redux.z64": [
+    "hack"
+  ],
+  "n64/Zelda - PBT 01 Deepwood Shrine MOD.Z64": [
+    "hack"
+  ],
+  "n64/Zelda - PBT 02 Palace of Ice Entrance Chamber MOD.Z64": [
+    "hack"
+  ],
+  "n64/Zelda - PBT 03 Ice Temple MOD.Z64": [
+    "hack"
+  ],
+  "n64/Zelda - PBT 05 Pyramid of Power MOD.Z64": [
+    "hack"
+  ],
+  "n64/Zelda - PBT 06 Custom Dungeon MOD.Z64": [
+    "hack"
+  ],
+  "n64/Zelda - PBT 07 Shifting Sand Dungeon MOD.z64": [
+    "hack"
+  ],
+  "n64/Zelda - Ura Zelda Restoration.z64": [
+    "hack"
+  ],
+  "neogeo/Crouching Tiger Hidden Dragon 2003 (hack of The King of Fighters 2001).neo": [
+    "hack"
+  ],
+  "neogeo/Zintrick  Oshidashi Zentrix (hack - bootleg).zip": [
+    "hack"
+  ],
+  "nes/1007 Bolts (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/11-in-1 NES Musical Pack (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/18-in-1 - Videogame Super 8 Bit - Cassetta 18 Giochi (Italy) (En) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/2-in-1 Geminim-Siamond (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/2048 (World) (Rev 5) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/2A03 Puritans (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/3-in-1 2p Pak (World) (Robert L Bryant) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/5-STAR Restaurant (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-BIT ADV STEINS;GATE (USA) (Switch) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-BIT XMAS 2012 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-BIT XMAS 2013 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-BIT XMAS 2014 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-BIT XMAS 2016 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-BIT XMAS 2017 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-BIT XMAS 2018 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-Bit Hero Trainer (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8-Bit Slasher 4-in-1 Horror Demakes (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/8Bit RIKI Illustrations (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/ANTR - Another NES Tetris Remake (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/AV Poker (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Abbaye des Morts, L' (World) (En,Ja,Fr,Es,Pt) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Action 53 Function 16 - Volume One (World) (RC.1) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Action 53 Vol. 3 - Revenge of the Twins (USA) (Limited Edition) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Action 53 Vol. 4 - Actually 54 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Adventure (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Adventures of Eldorin (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Adventures of Lex and Grim, The (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/AfterWorld Deluxe (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Air Sea Battle (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/AirGap 2020 Commemorative NES Cartridge (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Airball (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Akai Ringo to Midori no Inko (World) (En,Ja) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Alex Islands (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Alien Nah'topsy (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Almika - The Star Rider - Densetsu Gaiden (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Alter Ego (World) (2011-07-23) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Altercation (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Anamanaguchi - Power Supply (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Animal Clipper (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Animalia Dreamland (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Ankoro Mochi Manufacturing Factory (World) (Ja) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Another World (World) (Digital Release) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Antenna Antics (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Apuntalo, Cheril! (World) (Es) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Arkade Rush (World) (2021-03-10) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Arlington Apple in an Interplanetary Pickle (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Arm Wrestling Classic, The (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Assimilate (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Asteroids (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Astro Boy (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Astro Smash 'n' Blast! (World) (v1.3) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Astrosmash (USA) (Intellivision) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Atari Flashback (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Auge (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Babel Blox (World) (Robert L Bryant) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Baboom! (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Ball'N'Flag (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Balloon Stand (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Banana Nana (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bare Metal (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bare Metal 2.0 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Basic Championship Wrestling (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Battery Chad - Shock the World (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Battle Kid - Fortress of Peril (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Battle Kid 2 - Mountain of Torment (USA) (V1.000) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Battlezone (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Beat'em & Eat'em (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Berzerk (World) (NES Mini Version) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Beyond the Pins (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Big City Sliding Blaster (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Biocats (World) (v1.04) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Black Box Challenge (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Blazing Blocks (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Blob Land (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Blob Quest (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Blobert (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Block Dude (World) (v1.00) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bloodfall (World) (NESDev 2019) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Blurred Lines 2048 (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bobl (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bogen (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bomb Sweeper (TR).nes": [
+    "translation"
+  ],
+  "nes/Bootee (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bovinium Quest - Batteries Not Included (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bowels of the Beast (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Brandon, You're Going to Hell! (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bravesoft Windows 2000 (Russia) (Subor Keyboard) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Breakout (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Brick Breaker (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Brilliant Pebbles (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Brix Battle (World) (NESDev 2016) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Bust-A-Nut - The Flight of the Harbinger (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Button Smasher (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/CORGS Simulator (World) (Aftermarket) (Unl) (Alt).zip": [
+    "homebrew"
+  ],
+  "nes/CUBE (World) (v1.04) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Candelabra - Estoscerro (World) (Digital) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Candyman - Be My Victim (World) (v0.12) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Canyon Bomber (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Captain Tsubasa (Japan) (TR).nes": [
+    "translation"
+  ],
+  "nes/Captain Tsubasa II - Super Striker (Japan) (TR).nes": [
+    "translation"
+  ],
+  "nes/Carpet Shark (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cave Driller (World) (v2.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Centipede (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cha Cha Cha (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Championship 2015 (World) (www.retroPLAYER.nl) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Chase (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Che-Man (World) (En,De,Es) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cheril Perils Classic (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cheril in Cadaverion (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cheril in the Cave (World) (En) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cheril the Goddess (World) (NESDev 2016) (Aftermarket) (Unl) (Alt).zip": [
+    "homebrew"
+  ],
+  "nes/Cheril the Writer (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Chessnovice (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Chicken of the Farm (World) (NESDev 2018) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Chrono Trigger - The Wheel of Time (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/ChronoKnight (World) (Byte-Off 2020) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/City Trouble (USA, Europe) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Closeout (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Closing In! Barney's Daring Escape (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Coin World (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Commie Killer (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/ConTroll (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Concentration Room (World) (v0.01) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Convention Quest (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Convoy, The (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cornball Cocksuckers (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cowlitz Gamers Adventure, The (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cowlitz Gamers' 2nd Adventure, The (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Cowlitz Gamers' Lost Adventure, The (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Crap Job! (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/CrazyBus (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Crillion (World) (v1.1) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Critical Match (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Crypto (World) (Global Game Jam 2016) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Crypto-Fascist (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Crystal Castles (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/D+Pad Hero (USA) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/D+Pad Hero II (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/DABG - Double Action Blaster Guys (World) (NESDev 2014) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/DC26-6502 - Brainfuck Interpreter (World) (2nd Print Edition) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/DENDY Compo II (World) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/DemonDistrict (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Depths (World) (Ludum Dare 44) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Desert Escape! (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Desert Falcon (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Deth Complex 2 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Deth Complex! (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Diablo II (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Diablobetes (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dig Dug (TR).nes": [
+    "translation"
+  ],
+  "nes/Dikki Painguin in - TKO for the Third Reich (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dinamitci Adamlar (TR).nes": [
+    "translation"
+  ],
+  "nes/Dizzy - Melanchony of Existance - Chapter 0 (World) (En,Pl) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dizzy - Sheep Disaster (World) (2017-07-06) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Double Action 53 - Volume 2 (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dragon Ball Adventure (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Dragon Feet (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dragon Leap (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dragon Master (World) (Digital) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dream Dog Dilemma (World) (Ludum Dare 49) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dreamworld Pogie (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Driar (World) (v1.0) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Duck Tails (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dude - The Deck Swabber (World) (2023-10-19) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dungeon Explorer (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Dungeons & Doomknights (World) (Digital) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/E.T. - The Extra Terrestrial (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Earth Bound Zero (Neo Demiforce Hack).zip": [
+    "hack"
+  ],
+  "nes/Eelectric (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Enigmacore (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Escape from Atlantis, The (USA) (Piko Interactive) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Escape from Flooded Ruins (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Espitene (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Espitenen und Herr Pimponen (World) (En) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Euchre (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/F-FF (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Fairy's Treasure (TR).nes": [
+    "translation"
+  ],
+  "nes/Falling (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Falling Tiles (World) (NESDev 2019) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/FamiDepth (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Famicom Jump - Heroes History (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Famicom de Pon (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Famicompo Pico (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Famicompo Pico 2 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Farming Mushrooms in LOWAS (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Fearless (World) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Feline Flood Fiasco (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Flipull (TR).nes": [
+    "translation"
+  ],
+  "nes/Food Fight (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Galactic Ascension (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Germ Squashers (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Gravitar (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Grind, The (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Halloween 2015 NA Scare Cart (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Halloween 2016 NA Scare Cart (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Halloween 2017 NA Scare Cart (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Happy Camper (USA) (NintendoAge) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Haunted House (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Hoppin' Mad (USA) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Journey (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Kevin Power in Concert Carnage (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Kevin Power in Too Many Games (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Kira Kira Star Night DX (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Klasik Macera Adaları (TR).nes": [
+    "translation"
+  ],
+  "nes/Larry and the Long Look for a Luscious Lover (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Legend of Zelda, The (USA) (TR).nes": [
+    "translation"
+  ],
+  "nes/M.U.S.C.L.E. (TR).nes": [
+    "translation"
+  ],
+  "nes/Meteor Swarm (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Mike Ditka's Big Play Football (USA) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Mike Tyson's Intergalactic Power Punch (USA) (NintendoAge) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Mystic Origins (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Nighttime Bastards (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/NintendoAge Halloween 2009 (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Nuts & Milk (TR).nes": [
+    "translation"
+  ],
+  "nes/Planet Smashers (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Pooyan (TR).nes": [
+    "translation"
+  ],
+  "nes/REKT (USA) (Limited Edition) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Saboteur (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Savas Sehri (TR).nes": [
+    "translation"
+  ],
+  "nes/Scramble (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Sgt. Helmet Training Day (USA, Europe) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Sneak 'n Peak (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Soccer (TR).nes": [
+    "translation"
+  ],
+  "nes/Solaris (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Spin Master (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Star Versus (USA, Europe) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Sudoku 2007 (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Super C (TR).nes": [
+    "translation"
+  ],
+  "nes/Super Mario Bros. 2j (USA) (RetroZone) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "nes/Tortoises (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Tower Defense 1990 (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/VGBS Gaming Podcast - Season 1 (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Vegavox (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Vegavox II (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Waldos Forever (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Warlords (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Yar's Revenge (USA) (Atari Flashback) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/Zelda II - The Adventure of Link (USA) (TR).nes": [
+    "translation"
+  ],
+  "nes/cajoNES (World) (Music Program) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/cajoNES DELUXE! (World) (Music Program) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "nes/nekketsu story (TR).nes": [
+    "translation"
+  ],
+  "ps1/Grand Theft Auto - London 1969 [Standalone hack by MrMario2011 v2.0].chd": [
+    "hack"
+  ],
+  "ps1/Imadoki no Vampire - Bloody Bride (Japan) [T-En by Bloody Bride Translation Project v1.01] [i].chd": [
+    "translation"
+  ],
+  "ps1/Klaymen Klaymen - The Mystery of the Neverhood (Japan) [T-En] [n].chd": [
+    "translation"
+  ],
+  "ps1/Pro Evolution Soccer (USA) [2020 season hack].chd": [
+    "hack"
+  ],
+  "ps1/Resident Evil - Director's Cut (France) [T-It by Resident Evil DC Translation Blog v1.1] [Add by Thaeus v1.0].chd": [
+    "translation"
+  ],
+  "ps1/Suikogaiden Vol. 1 - Swordsman of Harmonia (Japan) [T-En by Suikogaiden Translation Project v1.1] [n].chd": [
+    "translation"
+  ],
+  "ps1/Suikogaiden Vol. 2 - Duel at Crystal Valley (Japan) [T-En by Suikogaiden Translation Project v1.1] [n].chd": [
+    "translation"
+  ],
+  "snes/16 BIT XMAS 2011 - Christmas Craze (World) (Aftermarket) (Unl) (Alt).zip": [
+    "homebrew"
+  ],
+  "snes/16 BIT XMAS 2012 - Snowball Fight (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/2048 (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/BLT (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Borderline (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Bucket (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Chrono Trigger (USA) (TR).sfc": [
+    "translation"
+  ],
+  "snes/Classic Kong (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Classic Kong Complete (World) (v2.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Clock Tower (Japan) (TR).smc": [
+    "translation"
+  ],
+  "snes/Creepy Bird (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Dottie - Dreads Nought (World) (v1.1) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/DuckTales (World) (REV-A) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/EarthBound (USA) (TR).sfc": [
+    "translation"
+  ],
+  "snes/Fork Parker's Crunch Out (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Gourmet Warriors (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Hilda (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Hind Strike (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Incognity - A Rover Story (World) (v0.9.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Jet Pilot Rising (World) (De) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Keeping SNES Alive (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Last Super, The (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Legend of Zelda, The (World) (Digital) (REV-F) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "snes/Legend of Zelda, The - A Link to the Past (USA) (TR).smc": [
+    "translation"
+  ],
+  "snes/Little Medusa (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Lizard (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/MazezaM Challenge (World) (En,Fr) (v1.2) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/MazezaM Challenge DX (World) (En,Fr) (v2.1) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Mega Family Bros (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Mega Man II (World) (REV-B) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "snes/Mega Man IV (World) (REV-A) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "snes/Metroid (World) (REV-E) (Aftermarket) (Pirate).zip": [
+    "homebrew"
+  ],
+  "snes/Moto-X (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Mr. Bloppy Saves the World (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/N-Warp Daisakusen (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/New Super Mario Land (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Old Towers (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Pinkie (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Qwak (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Skipp and Friends - Unexpected Journey (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Super Block'em Sock'em (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Super Boss Gaiden (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Super MIDI Pak (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Super Mario World (USA) (TR).smc": [
+    "translation"
+  ],
+  "snes/Super Rambler (World) (v1.01) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Super Siika (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Super Sudoku (World) (v1.0) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Super Thor Quest (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Supercooked! (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Sure Instinct (World) (v1.0) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Sydney Hunter and the Caverns of Death (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/TV-Chan's Great Escape! (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Tchou (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Teenage Queen (World) (v1.4) (NTSC) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/UWOL - Quest for Money (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Undercover Cops (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Unholy Night - The Darkness Hunter (USA) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/Yo-Yo Shuriken (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ],
+  "snes/sNESert Golfing (World) (Aftermarket) (Unl).zip": [
+    "homebrew"
+  ]
 }

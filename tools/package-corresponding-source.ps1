@@ -3,6 +3,7 @@ param(
     [string]$OutputPath
 )
 
+Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1"
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -40,17 +41,48 @@ $allowedTrackedChanges = @{
     mgba = @('src/gb/gb.c', 'src/gb/video.c')
     libretrodroid = @(
         'README.md',
+        'libretrodroid/src/main/cpp/CMakeLists.txt',
+        'libretrodroid/src/main/cpp/audio.cpp',
+        'libretrodroid/src/main/cpp/audio.h',
         'libretrodroid/src/main/cpp/core.cpp',
+        'libretrodroid/src/main/cpp/environment.cpp',
+        'libretrodroid/src/main/cpp/environment.h',
+        'libretrodroid/src/main/cpp/fpssync.cpp',
+        'libretrodroid/src/main/cpp/fpssync.h',
         'libretrodroid/src/main/cpp/input.cpp',
         'libretrodroid/src/main/cpp/input.h',
         'libretrodroid/src/main/cpp/libretrodroid.cpp',
+        'libretrodroid/src/main/cpp/libretrodroid.h',
         'libretrodroid/src/main/cpp/libretrodroidjni.cpp',
+        'libretrodroid/src/main/cpp/libretrodroidjni.h',
+        'libretrodroid/src/main/cpp/renderers/es3/es3utils.cpp',
+        'libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.cpp',
+        'libretrodroid/src/main/cpp/renderers/es3/framebufferrenderer.h',
+        'libretrodroid/src/main/cpp/resamplers/streamresampler.cpp',
+        'libretrodroid/src/main/cpp/resamplers/streamresampler.h',
+        'libretrodroid/src/main/cpp/resamplers/wsolastretcher.cpp',
+        'libretrodroid/src/main/cpp/resamplers/wsolastretcher.h',
         'libretrodroid/src/main/cpp/rumble.h',
-        'libretrodroid/src/main/cpp/utils/javautils.h'
+        'libretrodroid/src/main/cpp/utils/javautils.h',
+        'libretrodroid/src/main/cpp/utils/utils.cpp',
+        'libretrodroid/src/main/cpp/utils/utils.h',
+        'libretrodroid/src/main/cpp/vfs/fdwrapper.cpp',
+        'libretrodroid/src/main/cpp/vfs/vfs.cpp',
+        'libretrodroid/src/main/cpp/video.cpp',
+        'libretrodroid/src/main/cpp/video.h',
+        'libretrodroid/src/main/cpp/videolayout.cpp',
+        'libretrodroid/src/main/cpp/videolayout.h',
+        'libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt',
+        'libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java'
     )
     ppsspp = @('CMakeLists.txt', 'libretro/CMakeLists.txt', 'libretro/libretro.cpp')
 }
 $additionalNativeFiles = @{
+    libretrodroid = @(
+        'libretrodroid/src/main/java/com/swordfish/libretrodroid/EmulationThreadQueue.kt',
+        'libretrodroid/src/test/cpp/GameFileTest.cpp',
+        'libretrodroid/src/test/kotlin/com/swordfish/libretrodroid/EmulationThreadQueueTest.kt'
+    )
     ppsspp = @('Tools/build_retrobit_armv7.sh', 'libretro/pgo_harness.cpp')
 }
 $rootExcludedPrefixes = @(
@@ -74,12 +106,18 @@ if ($nativeRevisions.Contains('fceumm') -and (Select-String -LiteralPath $fceumm
 }
 
 function Invoke-Git {
-    param([string]$Repository, [string[]]$Arguments)
-    $output = & $git -C $Repository -c core.quotepath=false @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    param([string]$Repository, [string[]]$Arguments, [int[]]$AllowedExitCodes = @(0))
+    $previousPreference = $ErrorActionPreference
+    try {
+        # Windows PowerShell treats Git's CRLF warnings on stderr as errors.
+        $ErrorActionPreference = 'Continue'
+        $output = & $git -C $Repository -c core.quotepath=false @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previousPreference }
+    if ($AllowedExitCodes -notcontains $exitCode) {
         throw ("git {0} failed in {1}: {2}" -f ($Arguments -join ' '), $Repository, ($output -join [Environment]::NewLine))
     }
-    return @($output | ForEach-Object { [string]$_ })
+    return @($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
 }
 
 function Get-Revision([string]$Repository) {
@@ -185,6 +223,29 @@ function Write-StateManifest([string]$Directory, [string[]]$Files, [string]$Pref
     Write-TextLines (Join-Path $Directory 'SOURCE_STATE.sha256') $lines
 }
 
+function Assert-LibretroDroidSource([string]$Repository, [string]$ScratchDirectory) {
+    $untracked = @(Invoke-Git $Repository @('ls-files', '--others', '--exclude-standard') | Sort-Object)
+    foreach ($relative in $untracked) {
+        if ($additionalNativeFiles.libretrodroid -cnotcontains $relative) { throw "Unexpected untracked libretrodroid source: $relative" }
+    }
+    $patchFiles = @($allowedTrackedChanges.libretrodroid | Where-Object { $_ -cne 'README.md' }) + $additionalNativeFiles.libretrodroid
+    $patchPath = Join-Path $projectRoot 'native-patches/libretrodroid-serialization.patch'
+    $diffPath = Join-Path $ScratchDirectory 'libretrodroid-current.patch'
+    try {
+        $null = Invoke-Git $Repository (@('diff', '--binary', '--no-ext-diff', "--output=$diffPath", 'HEAD', '--') + $patchFiles)
+        foreach ($relative in $untracked) {
+            $addition = Invoke-Git $Repository @('diff', '--binary', '--no-ext-diff', '--no-index', '--', '/dev/null', $relative) @(1)
+            [IO.File]::AppendAllText($diffPath, ($addition -join "`n") + "`n", $utf8)
+        }
+        $null = Invoke-Git $Repository @('apply', '--reverse', '--check', $patchPath)
+        if ((Get-FileHash -LiteralPath $diffPath -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash) {
+            throw 'LibretroDroid sources do not match the recorded patch.'
+        }
+    } finally {
+        if (Test-Path -LiteralPath $diffPath) { Remove-Item -LiteralPath $diffPath }
+    }
+}
+
 $rootRevision = Get-Revision $projectRoot
 $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $staging = Join-Path $tempParent ('c' + [Guid]::NewGuid().ToString('N').Substring(0, 7))
@@ -209,21 +270,30 @@ try {
         $actual = Get-Revision $repository
         if ($actual -cne $expected) { throw "Unexpected $name revision: $actual" }
         $status = Invoke-Git $repository @('status', '--porcelain', '--untracked-files=normal')
+        $allowed = if ($allowedTrackedChanges.ContainsKey($name)) { $allowedTrackedChanges[$name] } else { @() }
+        if ($name -eq 'libretrodroid') { $allowed += $additionalNativeFiles[$name] }
         foreach ($line in $status) {
             if ($line.Length -lt 4 -or $line.Substring(0, 2) -eq '??') { continue }
             $changed = $line.Substring(3)
-            $allowed = if ($allowedTrackedChanges.ContainsKey($name)) { $allowedTrackedChanges[$name] } else { @() }
             if ($allowed -cnotcontains $changed) { throw "Unexpected tracked source change in ${name}: $line" }
         }
+        if ($name -eq 'libretrodroid') { Assert-LibretroDroidSource $repository $archiveRoot }
         $destination = Join-Path $archiveRoot "native-sources/$name"
         $null = New-Item -ItemType Directory -Path $destination -Force
         $files = Copy-GitTree $repository $destination "native-sources/$name" -NativeTree
         if ($additionalNativeFiles.ContainsKey($name)) {
             foreach ($relative in $additionalNativeFiles[$name]) {
+                $eligible = Invoke-Git $repository @('ls-files', '--cached', '--others', '--exclude-standard', '--', $relative)
+                if ($eligible -cnotcontains $relative -or (Test-Excluded "native-sources/$name/$relative" -Native)) {
+                    throw "Excluded additional $name source file: $relative"
+                }
                 $member = Copy-File (Join-Path $repository $relative) (Join-Path $destination $relative) "native-sources/$name/$relative"
                 if (-not $member) { throw "Missing additional $name source file: $relative" }
-                $files += $member
+                if ($files -cnotcontains $member) { $files += $member }
             }
+        }
+        if ($name -eq 'libretrodroid') {
+            $null = Invoke-Git $destination @('apply', '--reverse', '--check', (Join-Path $projectRoot 'native-patches/libretrodroid-serialization.patch'))
         }
         if ($name -eq 'ppsspp') {
             $pgoSource = Join-Path $projectRoot 'native-sources/ppsspp-retrobit-armv7/pgo'
@@ -363,14 +433,61 @@ PPSSPP ARMv7 (run in the directory containing SOURCE_FILE_SHA256.txt):
 - FFmpeg is disabled. Inspect DT_NEEDED before distribution; libavcodec,
   libavformat, libavutil, libswscale, and libswresample must not appear.
 
-LibretroDroid bridge:
+LibretroDroid bridge (Windows PowerShell, extracted archive root):
 - Obtain the pinned upstream LibretroDroid 0.14.0 AAR separately. Its required
   SHA-256 is CD987ED8D0E2AF1410B1AD81F53DF2163339E3AE4105B8906A7FDC314998B414.
-- The bridge source and its nested libretro-common/oboe sources are included.
-- Create the build-logs directory in the extracted archive root.
-- Run tools/build-libretrodroid.ps1 with -SourceArchive, -SDKRoot, and -OriginalAar.
-- The script verifies the source-state manifest and writes the rebuilt AAR to
-  app/libs/libretrodroid-0.14.0-retrobit.aar.
+- The patched bridge, nested libretro-common/oboe sources, EmulationThreadQueue.kt,
+  EmulationThreadQueueTest.kt and GameFileTest.cpp are included in SOURCE_STATE.sha256.
+- Use JDK 17.0.21.1+2 and the SDK versions above. The reviewed dependency hashes
+  are in tools/libretrodroid-toolchain-inputs.json, not a machine's preflight log.
+- Populate the local user's Gradle cache with those exact Kotlin, coroutines,
+  annotations, Trove and Lifecycle JARs (including Gradle 8.9's Lifecycle API
+  transforms). Use existing local dependencies; this step neither runs Gradle
+  nor downloads anything. Missing or different inputs abort; do not replace pins
+  with hashes from arbitrary/newer files. No repository credentials, signing
+  material, local.properties or private dependency configuration is needed.
+- Start powershell.exe -NoProfile and create a fresh local manifest as follows.
+  Only the reviewed tool files and JAR patterns are read; the resulting paths
+  are relative to the SDK parent, supplied JDK, or local user home, never absolute.
+
+  Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1"
+  $ErrorActionPreference = 'Stop'
+  $sdk = (Resolve-Path -LiteralPath (Read-Host 'Local Android SDK directory')).ProviderPath
+  $jdk = (Resolve-Path -LiteralPath (Read-Host 'Local JDK directory')).ProviderPath
+  $original = (Resolve-Path -LiteralPath (Read-Host 'Pinned upstream AAR file')).ProviderPath
+  $pins = Get-Content -LiteralPath tools/libretrodroid-toolchain-inputs.json -Raw | ConvertFrom-Json
+  $sdkName = Split-Path $sdk -Leaf
+  if ($sdkName -like 'jdk-*') { throw 'SDK directory name cannot start with jdk-.' }
+  $tools = @(foreach ($entry in $pins.tools) {
+      $isJdk = $entry.path.StartsWith('jdk-')
+      $path = if ($isJdk) { Join-Path $jdk ($entry.path -replace '^[^/]+/', '') } else { Join-Path $sdk ($entry.path -replace '^sdk/', '') }
+      if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $entry.sha256) { throw "Pinned tool mismatch: $($entry.path)" }
+      $relative = if ($isJdk) { $entry.path } else { $sdkName + '/' + ($entry.path -replace '^sdk/', '') }
+      [ordered]@{ path = $relative; sha256 = $entry.sha256 }
+  })
+  $homePrefix = [IO.Path]::GetFullPath($HOME).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+  $cache = @(foreach ($entry in $pins.cache_selection) {
+      $candidates = @(Get-ChildItem -Path (Join-Path $HOME $entry.pattern) -File -ErrorAction SilentlyContinue | Where-Object {
+          $_.FullName.StartsWith($homePrefix, [StringComparison]::OrdinalIgnoreCase) -and
+          (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -ceq $entry.sha256
+      } | Sort-Object FullName)
+      if ($candidates.Count -eq 0) { throw "Pinned local JAR missing: $($entry.artifact)" }
+      $relative = $candidates[0].FullName.Substring($homePrefix.Length).Replace('\', '/')
+      [ordered]@{ path = $relative; artifact = $entry.artifact; sha256 = $entry.sha256 }
+  })
+  if (-not (Test-Path -LiteralPath build-logs -PathType Container)) { $null = New-Item -ItemType Directory -Path build-logs }
+  $run = [Guid]::NewGuid().ToString('N')
+  $manifestPath = Join-Path (Get-Location) "build-logs/libretrodroid-toolchain-$run.json"
+  if (Test-Path -LiteralPath $manifestPath) { throw 'Refusing to overwrite a toolchain manifest.' }
+  $json = [ordered]@{ tools = $tools; cache_selection = $cache } | ConvertTo-Json -Depth 5
+  [IO.File]::WriteAllText($manifestPath, $json, (New-Object Text.UTF8Encoding($false)))
+  & ./tools/build-libretrodroid.ps1 -SourceArchive -SDKRoot $sdk -JdkRoot $jdk -OriginalAar $original -ToolchainManifest $manifestPath
+
+- The builder verifies every pinned input and the source-state manifest, compiles
+  GameFileTest.cpp for all four ABIs, and requires all 15 queue host tests to pass.
+  Native test compilation is not execution; execute it only on an authorized runtime.
+- The rebuilt AAR is written to app/libs/libretrodroid-0.14.0-retrobit.aar. Build logs
+  and the generated local manifest stay in build-logs and must not be redistributed.
 
 Android app:
 - Create local.properties with sdk.dir pointing to the Android SDK. Do not put

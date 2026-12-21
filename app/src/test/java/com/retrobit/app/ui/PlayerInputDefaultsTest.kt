@@ -24,12 +24,12 @@ class PlayerInputDefaultsTest {
         var toggles = 0
         fun pressBoth() {
             chord.update(1, KeyEvent.KEYCODE_BUTTON_L1, true)
-            if (chord.update(1, KeyEvent.KEYCODE_BUTTON_R2, true)) chord.startHold(1, this) { toggles++ }
+            if (chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, true)) chord.startHold(1, this) { toggles++ }
         }
         pressBoth()
         kotlinx.coroutines.delay(30)
         assertEquals(0, toggles)
-        chord.update(1, KeyEvent.KEYCODE_BUTTON_R2, false)
+        chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, false)
         pressBoth()
         chord.clear()
         pressBoth()
@@ -98,23 +98,17 @@ class PlayerInputDefaultsTest {
         }
     }
 
-    @Test fun triggerAxisAndDigitalButtonShareOneHold() {
+    @Test fun rightTriggerDoesNotParticipateInFastForward() {
         val chord = ShoulderChord()
-        val key = KeyEvent.KEYCODE_BUTTON_R2
-        check(!chord.update(1, KeyEvent.KEYCODE_BUTTON_L1, true))
-        check(!chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, true))
-        check(chord.update(1, key, true, axis = true))
-        check(!chord.update(1, key, true))
-        check(!chord.update(1, key, false, axis = true))
-        check(!chord.update(1, key, true))
-        check(!chord.update(1, key, false))
-        check(chord.update(1, key, true))
+        assertFalse(chord.update(1, KeyEvent.KEYCODE_BUTTON_L1, true))
+        assertFalse(chord.update(1, KeyEvent.KEYCODE_BUTTON_R2, true))
+        assertTrue(chord.update(1, KeyEvent.KEYCODE_BUTTON_R1, true))
     }
 
     @Test fun shouldersToggleOnlyOnTheSamePadsChordEdge() {
         val chord = ShoulderChord()
         val left = KeyEvent.KEYCODE_BUTTON_L1
-        val right = KeyEvent.KEYCODE_BUTTON_R2
+        val right = KeyEvent.KEYCODE_BUTTON_R1
         assertFalse(chord.update(1, left, true))
         assertFalse(chord.update(2, right, true))
         assertTrue(chord.update(1, right, true))

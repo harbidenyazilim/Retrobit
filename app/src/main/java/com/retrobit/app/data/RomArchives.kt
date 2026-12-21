@@ -7,6 +7,13 @@ import org.apache.commons.compress.utils.SeekableInMemoryByteChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.CancellationException
+import java.util.zip.CRC32
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 /** One unpackable member of a ROM archive, with the path stored inside the archive. */
@@ -18,6 +25,7 @@ class ArchiveLimitException : java.io.IOException("Archive byte limit exceeded")
 /** Charges bytes as they are written; throws [ArchiveLimitException] to stop the copy. */
 fun interface WriteMeter {
     fun add(bytes: Long)
+    fun checkActive() {}
 }
 
 /**
@@ -29,6 +37,10 @@ object RomArchives {
     enum class Kind { Zip, SevenZ }
 
     private val buffer = 128 * 1024
+    private val discardOutput = object : java.io.OutputStream() {
+        override fun write(value: Int) {}
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {}
+    }
 
     /** SAF descriptors must be read directly: reopening /proc/self/fd can lose provider access. */
     private fun directKind(open: () -> java.nio.channels.SeekableByteChannel): Kind? = runCatching {
@@ -76,85 +88,187 @@ object RomArchives {
         val entry = zip.getEntry(entryName)
             ?: zip.entries.asSequence().firstOrNull { !it.isDirectory && it.name.replace('\\', '/') == entryName }
             ?: return false
-        zip.getInputStream(entry).use { writeMember(it, target, memberLimit, meter) }
+        verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use { writeMember(it, target, memberLimit, meter) }
         true
+    } catch (error: CancellationException) {
+        throw error
     } catch (error: ArchiveLimitException) {
         throw error
     } catch (_: Exception) {
         false
     }
 
-    /**
-     * Reads inner entries of a nested ZIP inside an already-open outer ZIP without reopening the outer ZIP.
-     * Streams central/local ZIP headers directly via [java.util.zip.ZipInputStream] using ~16 KiB RAM and
-     * zero temp disk space regardless of nested archive size; falls back to temp-file inspection only when
-     * the nested archive is non-ZIP (e.g. a 7z container with a .zip extension).
-     */
+    /** Streams nested ZIPs, using a verified seekable reader for unsupported STORED descriptors. */
     fun inspectNestedZipEntries(
         outerZip: CommonsZipFile,
         entryName: String,
         cacheDir: File,
         maxCount: Int,
-        maxInMemoryBytes: Long = 8L * 1024 * 1024
+        maxInMemoryBytes: Long = 8L * 1024 * 1024,
+        meter: WriteMeter? = null
     ): List<ArchiveEntry>? = runCatching {
         val outerEntry = outerZip.getEntry(entryName)
             ?: outerZip.entries.asSequence().firstOrNull { !it.isDirectory && it.name.replace('\\', '/') == entryName }
             ?: return null
+        val memberLimit = 4L * 1024 * 1024 * 1024
+        val expandedLimit = 24L * 1024 * 1024 * 1024
+        if (outerEntry.size > memberLimit) throw ArchiveLimitException()
         val limit = if (maxCount == Int.MAX_VALUE) maxCount else maxCount + 1
-        // Fast zero-disk, constant-memory streaming pass for standard nested ZIPs.
-        val streamed = runCatching {
-            outerZip.getInputStream(outerEntry).use { raw ->
+        var nestedZip = false
+        meter?.checkActive()
+        try {
+            verifiedZipInput(outerZip.getInputStream(outerEntry), outerEntry.size, outerEntry.crc).use { raw ->
                 val buffered = java.io.BufferedInputStream(raw, 16 * 1024)
                 buffered.mark(4)
                 val sig0 = buffered.read()
                 val sig1 = buffered.read()
                 buffered.reset()
-                if (sig0 == 0x50 && sig1 == 0x4B) {
+                nestedZip = sig0 == 0x50 && sig1 == 0x4B
+                if (nestedZip) {
                     val found = ArrayList<ArchiveEntry>()
-                    java.util.zip.ZipInputStream(buffered).use { zis ->
+                    NestedZipInputStream(buffered, meter).use { zis ->
+                        var expanded = 0L
                         while (found.size < limit) {
+                            meter?.checkActive()
                             val inner = zis.nextEntry ?: break
+                            if (!inner.isDirectory && found.size == maxCount) {
+                                found += ArchiveEntry(inner.name.replace('\\', '/'), inner.size.coerceAtLeast(1L), inner.name)
+                                return found
+                            }
+                            val bytes = copyBounded(zis, discardOutput, minOf(memberLimit, expandedLimit - expanded), meter)
+                            expanded += bytes
                             if (!inner.isDirectory) {
-                                // Local ZIP headers may omit size (-1) when data descriptors are used;
-                                // keep a positive sentinel (1L) so low-storage indexing never drops valid entries.
-                                val entrySize = if (inner.size >= 0L) inner.size else 1L
-                                found += ArchiveEntry(inner.name.replace('\\', '/'), entrySize, inner.name)
+                                found += ArchiveEntry(inner.name.replace('\\', '/'), bytes, inner.name)
                             }
                         }
+                        // An over-cap list is rejected by the caller without reading the rest of the archive.
+                        if (found.size < limit) copyBounded(buffered, discardOutput, memberLimit, meter)
                     }
-                    found.takeIf { it.isNotEmpty() }
-                } else null
+                    return found.takeIf { it.isNotEmpty() }
+                }
             }
-        }.getOrNull()
-        if (streamed != null) return streamed
+        } catch (_: StoredZipDescriptorException) {
+            // Only a structurally detected unsupported header can reach the verified fallback.
+        }
 
         val declaredSize = outerEntry.size
-        if (declaredSize in 1L..maxInMemoryBytes) {
-            val bytes = outerZip.getInputStream(outerEntry).use { input ->
+        if (declaredSize in 1L..minOf(maxInMemoryBytes, Int.MAX_VALUE.toLong())) {
+            val bytes = verifiedZipInput(outerZip.getInputStream(outerEntry), outerEntry.size, outerEntry.crc).use { input ->
                 val out = ByteArrayOutputStream(declaredSize.toInt().coerceAtLeast(1024))
-                copyBounded(input, out, maxInMemoryBytes)
+                copyBounded(input, out, minOf(maxInMemoryBytes, memberLimit), meter)
                 out.toByteArray()
             }
-            if (bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
+            if (nestedZip) {
                 SeekableInMemoryByteChannel(bytes).use { mem ->
                     CommonsZipFile.builder().setSeekableByteChannel(mem).get().use { inner ->
-                        return inner.entries.asSequence().filterNot { it.isDirectory }.take(limit)
-                            .map { ArchiveEntry(it.name.replace('\\', '/'), it.size.coerceAtLeast(0L), it.name) }
-                            .toList()
+                        return inspectVerifiedNestedZip(inner, mem, maxCount, meter)
                     }
                 }
             }
         }
+        meter?.checkActive()
         val tmp = File.createTempFile("nested-peek-", ".tmp", cacheDir)
         try {
-            outerZip.getInputStream(outerEntry).use { input ->
-                writeMember(input, tmp, 4L * 1024 * 1024 * 1024, null)
+            verifiedZipInput(outerZip.getInputStream(outerEntry), outerEntry.size, outerEntry.crc).use { input ->
+                writeMember(input, tmp, memberLimit, meter)
             }
-            entries(tmp, maxCount)
+            if (nestedZip) {
+                Files.newByteChannel(tmp.toPath()).use { channel ->
+                    CommonsZipFile.builder().setSeekableByteChannel(channel).get().use { inner ->
+                        inspectVerifiedNestedZip(inner, channel, maxCount, meter)
+                    }
+                }
+            } else entries(tmp, maxCount)
         } finally {
             runCatching { tmp.delete() }
         }
-    }.getOrNull()
+    }.getOrElse { error -> if (error is CancellationException) throw error else null }
+
+    private class StoredZipDescriptorException : java.io.IOException()
+
+    private class NestedZipInputStream(input: InputStream, private val meter: WriteMeter?) :
+        java.util.zip.ZipInputStream(input) {
+        override fun getNextEntry(): java.util.zip.ZipEntry? {
+            meter?.checkActive()
+            closeEntry()
+            // Peek inside the reader's pushback stream to include inflater read-ahead.
+            val source = `in` as java.io.PushbackInputStream
+            val header = ByteArray(30)
+            var count = 0
+            while (count < header.size) {
+                meter?.checkActive()
+                val read = source.read(header, count, header.size - count)
+                meter?.checkActive()
+                if (read < 0) break
+                count += read
+            }
+            source.unread(header, 0, count)
+            if (count >= 4 && header[0] == 0x50.toByte() && header[1] == 0x4b.toByte() &&
+                header[2] == 3.toByte() && header[3] == 4.toByte()) {
+                if (count < header.size) throw ZipException("Truncated ZIP local header")
+                if ((header[6].toInt() and 8) != 0 && header[8] == 0.toByte() && header[9] == 0.toByte()) {
+                    throw StoredZipDescriptorException()
+                }
+            }
+            return super.getNextEntry()
+        }
+    }
+
+    private fun inspectVerifiedNestedZip(
+        zip: CommonsZipFile,
+        channel: java.nio.channels.SeekableByteChannel,
+        maxCount: Int,
+        meter: WriteMeter?
+    ): List<ArchiveEntry>? {
+        val found = ArrayList<ArchiveEntry>()
+        var expanded = 0L
+        val memberLimit = 4L * 1024 * 1024 * 1024
+        val expandedLimit = 24L * 1024 * 1024 * 1024
+        val members = zip.entries
+        while (members.hasMoreElements()) {
+            meter?.checkActive()
+            val entry = members.nextElement()
+            if (!entry.isDirectory && found.size == maxCount) {
+                found += ArchiveEntry(entry.name.replace('\\', '/'), entry.size.coerceAtLeast(1L), entry.name)
+                return found
+            }
+            verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use { input ->
+                val bytes = copyBounded(input, discardOutput, minOf(memberLimit, expandedLimit - expanded), meter)
+                expanded += bytes
+                if (!entry.isDirectory) found += ArchiveEntry(entry.name.replace('\\', '/'), bytes, entry.name)
+            }
+            if (entry.generalPurposeBit.usesDataDescriptor()) {
+                verifyNestedDescriptor(channel, entry, meter)
+            }
+        }
+        return found.takeIf { it.isNotEmpty() }
+    }
+
+    private fun verifyNestedDescriptor(
+        channel: java.nio.channels.SeekableByteChannel,
+        entry: org.apache.commons.compress.archivers.zip.ZipArchiveEntry,
+        meter: WriteMeter?
+    ) {
+        if (entry.dataOffset < 0 || entry.compressedSize < 0 ||
+            entry.compressedSize > channel.size() - entry.dataOffset) throw ZipException("Truncated ZIP member")
+        channel.position(entry.dataOffset + entry.compressedSize)
+        val bytes = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        while (bytes.hasRemaining()) {
+            meter?.checkActive()
+            if (channel.read(bytes) < 0) break
+        }
+        fun matches(offset: Int, zip64: Boolean): Boolean {
+            val length = if (zip64) 20 else 12
+            if (bytes.position() < offset + length) return false
+            val crc = bytes.getInt(offset).toLong() and 0xffffffffL
+            val compressed = if (zip64) bytes.getLong(offset + 4) else bytes.getInt(offset + 4).toLong() and 0xffffffffL
+            val size = if (zip64) bytes.getLong(offset + 12) else bytes.getInt(offset + 8).toLong() and 0xffffffffL
+            return crc == entry.crc && compressed == entry.compressedSize && size == entry.size
+        }
+        val signed = bytes.position() >= 4 && bytes.getInt(0) == 0x08074b50
+        if (!matches(0, false) && !matches(0, true) &&
+            !(signed && (matches(4, false) || matches(4, true)))) throw ZipException("ZIP data descriptor mismatch")
+    }
 
     fun entriesDirect(open: () -> java.nio.channels.SeekableByteChannel, maxCount: Int): List<ArchiveEntry> =
         runCatching {
@@ -176,6 +290,16 @@ object RomArchives {
             }
         }.getOrDefault(emptyList())
 
+    fun readEntryTextFromOpenZip(zip: CommonsZipFile, name: String, meter: WriteMeter? = null): String? =
+        runCatching {
+            val entry = zip.getEntry(name)
+                ?: zip.entries.asSequence().firstOrNull { !it.isDirectory && it.name.replace('\\', '/') == name }
+                ?: return null
+            verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use {
+                String(it.readAtMost(512 * 1024, meter), Charsets.UTF_8)
+            }
+        }.getOrElse { error -> if (error is CancellationException) throw error else null }
+
     fun readEntryTextDirect(open: () -> java.nio.channels.SeekableByteChannel, name: String): String? =
         runCatching {
             when (directKind(open)) {
@@ -183,7 +307,7 @@ object RomArchives {
                     org.apache.commons.compress.archivers.zip.ZipFile.builder().setSeekableByteChannel(channel).get().use { zip ->
                         val entry = zip.entries.asSequence().firstOrNull { !it.isDirectory && it.name.replace('\\', '/') == name }
                             ?: return null
-                        zip.getInputStream(entry).use { String(it.readAtMost(512 * 1024), Charsets.UTF_8) }
+                        verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use { String(it.readAtMost(512 * 1024), Charsets.UTF_8) }
                     }
                 }
                 Kind.SevenZ -> open().use { channel ->
@@ -207,9 +331,10 @@ object RomArchives {
                 Kind.Zip -> open().use { channel ->
                     org.apache.commons.compress.archivers.zip.ZipFile.builder().setSeekableByteChannel(channel).get().use { zip ->
                         zip.entries.asSequence().filterNot { it.isDirectory }.forEach { entry ->
+                            meter?.checkActive()
                             val name = entry.name.replace('\\', '/')
                             val target = wanted[name] ?: return@forEach
-                            zip.getInputStream(entry).use { writeMember(it, target, memberLimit, meter) }
+                            verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use { writeMember(it, target, memberLimit, meter) }
                             done += name
                         }
                     }
@@ -218,6 +343,7 @@ object RomArchives {
                     SevenZFile.builder().setSeekableByteChannel(channel).get().use { archive ->
                         var entry = archive.nextEntry
                         while (entry != null) {
+                            meter?.checkActive()
                             val name = entry.name.replace('\\', '/')
                             val target = wanted[name]
                             if (!entry.isDirectory && target != null) {
@@ -231,6 +357,8 @@ object RomArchives {
                 null -> return null
             }
             done
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: ArchiveLimitException) {
             throw error
         } catch (error: SecurityException) {
@@ -321,17 +449,18 @@ object RomArchives {
                             !it.isDirectory && it.name.replace('\\', '/') == entryName
                         }
                         ?: return@runCatching false
-                    zip.getInputStream(entry).use { input ->
+                    verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use { input ->
                         writeMember(input, target, memberLimit, meter)
                     }
                 }
                 true
-            }.getOrElse { error -> if (error is ArchiveLimitException) throw error else false }
+            }.getOrElse { error -> if (error is ArchiveLimitException || error is CancellationException) throw error else false }
 
             Kind.SevenZ -> runCatching {
                 SevenZFile(source).use { archive ->
                     var entry = archive.nextEntry
                     while (entry != null) {
+                        meter?.checkActive()
                         if (entry.name.replace('\\', '/') == entryName) {
                             writeMember(archive, target, memberLimit, meter)
                             return@runCatching true
@@ -340,7 +469,7 @@ object RomArchives {
                     }
                     false
                 }
-            }.getOrElse { error -> if (error is ArchiveLimitException) throw error else false }
+            }.getOrElse { error -> if (error is ArchiveLimitException || error is CancellationException) throw error else false }
 
             null -> false
         }
@@ -364,9 +493,10 @@ object RomArchives {
             when (kindOf(source)) {
                 Kind.Zip -> ZipFile(source).use { zip ->
                     zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
+                        meter?.checkActive()
                         val name = entry.name.replace('\\', '/')
                         val target = wanted[name] ?: return@forEach
-                        zip.getInputStream(entry).use { input ->
+                        verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use { input ->
                             writeMember(input, target, memberLimit, meter)
                         }
                         done += name
@@ -376,6 +506,7 @@ object RomArchives {
                 Kind.SevenZ -> SevenZFile(source).use { archive ->
                     var entry = archive.nextEntry
                     while (entry != null) {
+                        meter?.checkActive()
                         val name = entry.name.replace('\\', '/')
                         val target = wanted[name]
                         if (target != null && !entry.isDirectory) {
@@ -389,7 +520,7 @@ object RomArchives {
                 null -> return null
             }
             done
-        }.getOrElse { error -> if (error is ArchiveLimitException) throw error else null }
+        }.getOrElse { error -> if (error is ArchiveLimitException || error is CancellationException) throw error else null }
     }
 
     /** Reads a small text member (cue/gdi) without unpacking the whole archive. */
@@ -402,7 +533,7 @@ object RomArchives {
                             !it.isDirectory && it.name.replace('\\', '/') == entryName
                         }
                         ?: return null
-                    zip.getInputStream(entry).use { it.readAtMost(maxBytes) }
+                    verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use { it.readAtMost(maxBytes) }
                 }
 
                 Kind.SevenZ -> SevenZFile(source).use { archive ->
@@ -419,15 +550,20 @@ object RomArchives {
             String(bytes, Charsets.UTF_8)
         }.getOrNull()
 
-    private fun java.io.InputStream.readAtMost(limit: Int): ByteArray {
+    private fun java.io.InputStream.readAtMost(limit: Int, meter: WriteMeter? = null): ByteArray {
         val output = java.io.ByteArrayOutputStream()
         val chunk = ByteArray(16 * 1024)
         var remaining = limit
         while (remaining > 0) {
+            meter?.checkActive()
             val read = read(chunk, 0, minOf(chunk.size, remaining))
             if (read <= 0) break
             output.write(chunk, 0, read)
             remaining -= read
+        }
+        if (remaining == 0 && limit > 0) {
+            meter?.checkActive()
+            read()
         }
         return output.toByteArray()
     }
@@ -456,9 +592,10 @@ object RomArchives {
         when (kindOf(source)) {
             Kind.Zip -> ZipFile(source).use { zip ->
                 zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
+                    meter?.checkActive()
                     val target = File(root, entry.name.replace('\\', '/')).canonicalFile
                     if (!inside(target.path, root.path + File.separator)) return@forEach
-                    zip.getInputStream(entry).use { input ->
+                    verifiedZipInput(zip.getInputStream(entry), entry.size, entry.crc).use { input ->
                         writeMember(input, target, memberLimit, meter)
                     }
                 }
@@ -467,6 +604,7 @@ object RomArchives {
             Kind.SevenZ -> SevenZFile(source).use { archive ->
                 var entry = archive.nextEntry
                 while (entry != null) {
+                    meter?.checkActive()
                     val current = entry
                     val target = File(root, current.name.replace('\\', '/')).canonicalFile
                     if (!current.isDirectory &&
@@ -481,29 +619,78 @@ object RomArchives {
             null -> return false
         }
         true
-    }.getOrElse { error -> if (error is ArchiveLimitException) throw error else false }
+    }.getOrElse { error -> if (error is ArchiveLimitException || error is CancellationException) throw error else false }
 
-    /**
-     * Copies one member with a hard byte cap. A limit hit deletes the partial target before the
-     * exception reaches the caller, so a lying header never leaves a half-written file behind.
-     */
-    private fun writeMember(input: java.io.InputStream, target: File, memberLimit: Long, meter: WriteMeter?) {
-        target.parentFile?.mkdirs()
-        try {
-            FileOutputStream(target).use { output -> copyBounded(input, output, memberLimit, meter) }
-        } catch (error: ArchiveLimitException) {
-            runCatching { target.delete() }
-            throw error
+    private class VerifiedZipInputStream(input: InputStream, private val size: Long, private val expectedCrc: Long) :
+        FilterInputStream(input) {
+        private val crc = CRC32()
+        private var count = 0L
+
+        init {
+            if (size < 0 || expectedCrc !in 0L..0xffffffffL) throw ZipException("Missing ZIP member metadata")
+        }
+
+        private fun checked(read: Int): Int {
+            if (read < 0) {
+                if (count != size || crc.value != expectedCrc) throw ZipException("ZIP member integrity mismatch")
+            } else {
+                count += read
+                if (count > size) throw ZipException("ZIP member length mismatch")
+            }
+            return read
+        }
+
+        override fun read(): Int {
+            val value = `in`.read()
+            if (value < 0) checked(-1) else {
+                crc.update(value)
+                checked(1)
+            }
+            return value
+        }
+
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+            val read = `in`.read(bytes, offset, length)
+            if (read > 0) crc.update(bytes, offset, read)
+            return checked(read)
+        }
+
+        override fun skip(bytes: Long): Long {
+            val chunk = ByteArray(16 * 1024)
+            var skipped = 0L
+            while (skipped < bytes) {
+                val read = read(chunk, 0, minOf(chunk.size.toLong(), bytes - skipped).toInt())
+                if (read < 0) break
+                skipped += read
+            }
+            return skipped
         }
     }
 
-    private fun writeMember(input: SevenZFile, target: File, memberLimit: Long, meter: WriteMeter?) {
-        target.parentFile?.mkdirs()
-        try {
-            FileOutputStream(target).use { output -> input.copyBounded(output, memberLimit, meter) }
-        } catch (error: ArchiveLimitException) {
-            runCatching { target.delete() }
+    private fun verifiedZipInput(input: InputStream, size: Long, crc: Long): InputStream =
+        try { VerifiedZipInputStream(input, size, crc) } catch (error: Exception) {
+            input.close()
             throw error
+        }
+
+    private fun writeMember(input: InputStream, target: File, memberLimit: Long, meter: WriteMeter?) =
+        writeTarget(target, meter) { output -> copyBounded(input, output, memberLimit, meter) }
+
+    private fun writeMember(input: SevenZFile, target: File, memberLimit: Long, meter: WriteMeter?) =
+        writeTarget(target, meter) { output -> input.copyBounded(output, memberLimit, meter) }
+
+    private fun writeTarget(target: File, meter: WriteMeter?, write: (FileOutputStream) -> Unit) {
+        meter?.checkActive()
+        val parent = requireNotNull(target.absoluteFile.parentFile)
+        check(parent.isDirectory || parent.mkdirs()) { "Cannot create extraction directory" }
+        val temporary = File.createTempFile(".extract-", ".tmp", parent)
+        try {
+            FileOutputStream(temporary).use(write)
+            meter?.checkActive()
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
         }
     }
 
@@ -521,10 +708,12 @@ object RomArchives {
         val chunk = ByteArray(buffer)
         var total = 0L
         while (true) {
+            meter?.checkActive()
             val read = input.read(chunk)
+            meter?.checkActive()
             if (read < 0) break
+            if (read.toLong() > memberLimit - total) throw ArchiveLimitException()
             total += read
-            if (total > memberLimit) throw ArchiveLimitException()
             meter?.add(read.toLong())
             output.write(chunk, 0, read)
         }
@@ -539,10 +728,12 @@ object RomArchives {
         val chunk = ByteArray(buffer)
         var total = 0L
         while (true) {
+            meter?.checkActive()
             val read = read(chunk)
+            meter?.checkActive()
             if (read < 0) break
+            if (read.toLong() > memberLimit - total) throw ArchiveLimitException()
             total += read
-            if (total > memberLimit) throw ArchiveLimitException()
             meter?.add(read.toLong())
             output.write(chunk, 0, read)
         }

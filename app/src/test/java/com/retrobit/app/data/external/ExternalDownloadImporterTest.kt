@@ -34,6 +34,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExternalDownloadImporterTest {
+    @Test fun shelfSyncAddsOnlySelectedConsolesWhileReadingEveryPage() = runBlocking {
+        val offsets = mutableListOf<String?>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val offset = request.url.queryParameter("offset")
+            offsets += offset
+            val json = if (offset == "0") {
+                """{"schema":"retrobit-open-catalog/v1","name":"Test","total":3,"offset":0,"limit":2,"nextOffset":2,
+                    "items":[
+                      {"id":"n","console":"nes","title":"NES Test","filename":"test.nes","url":"https://unit.invalid/test.nes"},
+                      {"id":"s","console":"snes","title":"SNES Test","filename":"test.sfc","url":"https://unit.invalid/test.sfc"}]}"""
+            } else {
+                """{"schema":"retrobit-open-catalog/v1","name":"Test","total":3,"offset":2,"limit":2,
+                    "items":[{"id":"g","console":"gba","title":"GBA Test","filename":"test.gba","url":"https://unit.invalid/test.gba"}]}"""
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("test")
+                .code(200).body(json.toResponseBody()).build()
+        }.build()
+        val games = mutableListOf<LibraryGame>()
+        val progress = mutableListOf<Pair<Int, Int>>()
+        val skippedInvalidCount = ExternalImportHttp(client).fetchCatalogShelfPages(
+            CustomCatalogSource("https://unit.invalid/api/feed"), false, false,
+            pageSize = 2, consoles = setOf("nes", "gba")
+        ) { batch, fetched, total ->
+            games += batch
+            progress += fetched to total
+        }
+        assertEquals(listOf("0", "2"), offsets)
+        assertEquals(listOf("nes", "gba"), games.map { it.consoleId })
+        assertEquals(listOf(2 to 3, 3 to 3), progress)
+        assertEquals(0, skippedInvalidCount)
+    }
+
     @Test fun tagAndConsoleFiltersArePreservedAcrossPages() = runBlocking {
         val params = mutableListOf<HttpUrl>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -63,7 +96,7 @@ class ExternalDownloadImporterTest {
     }
 
     @Test fun catalogTagsSurviveShelfSerialization() {
-        val tags = listOf("hack", "pirate", "bootleg", "unlicensed", "homebrew", "translation")
+        val tags = listOf("hack", "homebrew", "translation")
         val item = OpenCatalogItem("id", "nes", title = "Game", filename = "game.nes",
             url = "https://unit.invalid/game", tags = tags)
         val encoded = CloudRoms.encode(CloudRomPayload(item.toPackItem()))
@@ -173,7 +206,7 @@ class ExternalDownloadImporterTest {
     private val origin = HttpUrl.Builder().scheme("https").host("unit.invalid").build()
 
     @Test
-    fun streamsVerifiedCatalogPagesAndCarriesForwardMatchingBios() = runBlocking {
+    fun streamsVerifiedCatalogPagesCountsInvalidEntriesAndCarriesForwardMatchingBios() = runBlocking {
         val source = CustomCatalogSource("https://unit.invalid/api/feed?token=test&verified=0&bios=0&packs=1")
         val requests = mutableListOf<HttpUrl>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -186,7 +219,7 @@ class ExternalDownloadImporterTest {
                     "items":[
                         {"id":"nes","console":"nes","title":"NES","filename":"sample.nes","verified":true,
                          "url":"https://unit.invalid/nes"},
-                        {"id":"invalid","console":"nes","title":"Invalid","filename":"wrong.iso","verified":true,
+                        {"id":"invalid","console":"nes","title":"Invalid","filename":"../evil.nes","verified":true,
                          "url":"https://unit.invalid/invalid"}
                     ],
                     "bios":[{"id":"ps1-bios","console":"ps1","filename":"firmware.bin",
@@ -211,7 +244,7 @@ class ExternalDownloadImporterTest {
 
         val batches = mutableListOf<List<LibraryGame>>()
         val progress = mutableListOf<Pair<Int, Int>>()
-        ExternalImportHttp(client).fetchCatalogShelfPages(source, false, true, pageSize = 400) { games, fetched, total ->
+        val skippedInvalidCount = ExternalImportHttp(client).fetchCatalogShelfPages(source, false, true, pageSize = 400) { games, fetched, total ->
             batches += games
             progress += fetched to total
         }
@@ -226,6 +259,7 @@ class ExternalDownloadImporterTest {
             assertEquals(listOf("0"), url.queryParameterValues("packs"))
         }
         assertEquals(listOf(2 to 3, 3 to 3), progress)
+        assertEquals(1, skippedInvalidCount)
         val nes = batches[0].single()
         assertEquals("nes", nes.consoleId)
         assertTrue(nes.isCloudRom)
@@ -317,9 +351,9 @@ class ExternalDownloadImporterTest {
                 .message("test").header("ETag", "\"v1\"")
             if (request.header("Range") == "bytes=0-0") {
                 assertNull(request.header("If-Range"))
-                assertEquals(5000, chain.connectTimeoutMillis())
-                assertEquals(6000, chain.readTimeoutMillis())
-                assertEquals(TimeUnit.SECONDS.toNanos(7), chain.call().timeout().timeoutNanos())
+                assertEquals(8000, chain.connectTimeoutMillis())
+                assertEquals(12000, chain.readTimeoutMillis())
+                assertEquals(TimeUnit.SECONDS.toNanos(15), chain.call().timeout().timeoutNanos())
                 response.code(206).header("Content-Range", "bytes 0-0/${data.size}")
                     .body(data.copyOf(1).toResponseBody()).build()
             } else {
@@ -536,6 +570,46 @@ class ExternalDownloadImporterTest {
 
     private fun reply(request: Request, status: Int = 200) =
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("test")
+
+    @Test fun knownSmallCloudRomFromCustomCatalogUsesOneFullGet() = runBlocking {
+        val url = "https://unit.invalid/rom/demo.nes"
+        val data = ByteArray(32 * 1024) { it.toByte() }
+        val requests = mutableListOf<Request>()
+        val http = ExternalImportHttp(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request
+            if (request.header("Range") == "bytes=0-0") {
+                reply(request, 206).header("Content-Range", "bytes 0-0/${data.size}")
+                    .body(data.copyOf(1).toResponseBody()).build()
+            } else {
+                reply(request).body(data.toResponseBody()).build()
+            }
+        }.build())
+        val payload = CloudRomPayload(
+            RbPackItem("rom", "nes", filename = "demo.nes", size = data.size.toLong(), url = url,
+                parts = listOf(RbPackPart("demo.nes", url))),
+            catalogUrl = "https://unit.invalid/feed"
+        )
+        val validator = ExternalImportValidator()
+        val part = validator.validateItem(payload.item, "rom").downloadParts().single()
+        val root = Files.createTempDirectory("small-cloud-rom").toFile()
+        try {
+            val target = root.resolve(part.filename)
+            assertEquals(data.size.toLong(), part.size)
+            val downloaded = http.downloadToFile(
+                part, target, ExternalImportValidator.MAX_ROM_BYTES, validator, ByteArray(8192),
+                preferSingleGet = true
+            ) { _, _ -> }
+            val request = requests.single()
+            assertEquals(url, request.url.toString())
+            assertEquals("GET", request.method)
+            assertNull(request.header("Range"))
+            assertEquals(data.size.toLong(), downloaded)
+            assertArrayEquals(data, target.readBytes())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test fun smallArchiveAndFullProxyResponsesUseOnlyOneGet() = runBlocking {
         val root = Files.createTempDirectory("archive-single").toFile()

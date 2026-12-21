@@ -713,7 +713,7 @@
     <string name="help_bios_title">Status der BIOS-Dateien</string>
     <string name="help_bios_desc">Eigene BIOS-Dateien im privaten Systemverzeichnis von Retrobit:</string>
     <string name="help_controls_shortcuts_title">Tastenkürzel im Spiel</string>
-    <string name="help_controls_shortcuts_body">• Pause / Menü: Start + Select, L1 + R1 + Start oder L3 + R3\n• L1 + R2 gedrückt halten · Schnellvorlauf (1 s)\n• Bis zu 4 Spieler: Mische USB-/Bluetooth-Gamepads, Wi-Fi-PhonePads und eine echte Tastatur ganz nach Bedarf.</string>
+    <string name="help_controls_shortcuts_body">• Pause / Menü: Start + Select, L1 + R1 + Start oder L3 + R3\n• L1 + R1 gedrückt halten · Schnellvorlauf (1 s)\n• Bis zu 4 Spieler: Mische USB-/Bluetooth-Gamepads, Wi-Fi-PhonePads und eine echte Tastatur ganz nach Bedarf.</string>
     <string name="help_controls_gamepad_title">Automatische Gamepad-Erkennung &amp; Feinabstimmung</string>
     <string name="help_controls_gamepad_body">Controller von Xbox, PlayStation, Nintendo, 8BitDo, Logitech sowie generische Android-Controller werden automatisch erkannt. Passe unter Einstellungen → Gamepad radiale Totzone, Stick-Reaktionskurve, Vibration, Turbo-Autofire, Vorgaben pro Konsole und den visuellen Live-Controller-Tester an.</string>
     <string name="help_controls_keyboard_title">Belegung der echten Tastatur</string>
@@ -751,15 +751,11 @@
     <string name="neogeo_bios_auto">Automatisch</string>
     <string name="neogeo_bios_aes">AES (Heimkonsole)</string>
     <string name="neogeo_bios_mvs">MVS (Arcade)</string>
-    <string name="settings_ps1_enhanced_res">Erhöhte 3D-Auflösung für PS1</string>
-    <string name="settings_ps1_enhanced_res_desc">Schärft 3D-Grafik. Für 2D-Sprite-Spiele besser auslassen.</string>
     <string name="player_speed_row">Spielgeschwindigkeit · %1$s</string>
     <string name="player_neogeo_bios_row">Neo-Geo-BIOS · %1$s</string>
     <string name="player_neogeo_bios_hint">Wenn das Spiel nicht startet, wechsle in Einstellungen → Wiedergabe → Neo-Geo-BIOS-Modus zwischen MVS und AES.</string>
     <string name="player_ps1_hle_notice">PS1 · HLE-BIOS. Wenn die Grafik verzerrt wirkt, importiere ein eigenes PS1-BIOS (z. B. scph5501.bin) in Einstellungen → Wiedergabe.</string>
     <string name="player_psp_constrained_notice">PSP-Spiele laufen auf diesem Gerät eventuell langsamer. Stelle bei Bedarf in den Einstellungen die interne Auflösung niedriger.</string>
-    <string name="player_ps1_res_2d">PS1-Ausgabe · 2D akkurat</string>
-    <string name="player_ps1_res_3d">PS1-Ausgabe · 3D erhöht</string>
     <string name="player_core_option_restart_hint">Gespeichert. Starte das Spiel neu, um die Core-Änderungen anzuwenden.</string>
 
     <string name="player_confirm_exit_title">Dieses Spiel verlassen?</string>
@@ -875,7 +871,7 @@
     <string name="catalog_sync_title">Bibliotheks-Abgleich</string>
     <string name="catalog_sync_none">Spiele selbst auswählen</string>
     <string name="catalog_sync_verified">Nur geprüfte Spiele</string>
-    <string name="catalog_sync_all">Gesamtes Archiv</string>
+    <string name="catalog_sync_all">Alle Quelleneinträge</string>
     <string name="catalog_sync_progress">Wird zum Regal hinzugefügt: %1$d / %2$d</string>
     <string name="catalog_sync_button">Zur Bibliothek hinzufügen</string>
     <string name="catalog_sync_done">%1$d Spiele zum Regal hinzugefügt (0 MB).</string>
@@ -922,7 +918,7 @@
     <string name="cloud_downloading_bios">Benötigtes BIOS wird importiert…</string>
     <string name="cloud_downloading_hint">Internetverbindung erforderlich. Die Startzeit hängt von deiner Verbindungsgeschwindigkeit ab.</string>
     <string name="cloud_stage_bios">BIOS wird heruntergeladen: %1$s</string>
-    <string name="cloud_stage_game">Spiel wird heruntergeladen: %1$s</string>
+    <string name="cloud_stage_game">Wird aus Quelle geladen: %1$s</string>
     <string name="cloud_bios_saved">BIOS wurde dauerhaft auf dem Gerät gespeichert.</string>
     <string name="cloud_error_offline">Bitte prüfe deine Internetverbindung.</string>
     <string name="cloud_save_permanent">Dauerhaft speichern</string>
@@ -951,7 +947,7 @@
     <string name="arcade_daily_refill_timer">Bis zur täglichen Aufladung auf 5 Token: %1$s</string>
     <string name="arcade_daily_refill_full">Tagesminimum erreicht · 5 Jetons</string>
     <string name="arcade_pass_section">RETROBIT UNBEGRENZTER CLOUD-PASS</string>
-    <string name="arcade_pass_desc">Unbegrenztes Streaming aus dem Online-Katalog und unbegrenztes lokales Speichern ohne Jetons. Alle Supporter-Funktionen sind bei aktivem Pass enthalten.</string>
+    <string name="arcade_pass_desc">Unbegrenzter Zugriff auf deine verbundenen JSON-Bibliotheksquellen und lokales Offline-Caching ohne Jetons. Alle Supporter-Funktionen sind bei aktivem Pass enthalten.</string>
     <string name="arcade_pass_monthly_title">Monats-Pass</string>
     <string name="arcade_pass_yearly_title">VIP-Jahrespass</string>
     <string name="arcade_badge_popular">AM BELIEBTESTEN</string>
@@ -968,7 +964,7 @@
     <string name="arcade_supporter_campaign_desc">Einmal zahlen und alle Supporter-Funktionen dauerhaft freischalten!</string>
     <string name="arcade_supporter_campaign_owned">Supporter dauerhaft freigeschaltet ✓</string>
     <string name="arcade_pass_active_banner">Unbegrenzter Cloud-Pass aktiv ✓</string>
-    <string name="arcade_rules_strip">Deine eigenen lokalen ROMs &amp; ZIPs sind immer kostenlos. Katalog durchsuchen kostet 0 Token · Streamen 1 Token (0 wenn gecacht) · Dauerhaft aufs Gerät speichern 3 Token.</string>
+    <string name="arcade_rules_strip">Deine eigenen lokalen Dateien &amp; ZIPs sind immer kostenlos. Quellen durchsuchen kostet 0 Token · Cloud-Start 1 Token (0 wenn gecacht) · Offline-Cache 3 Token.</string>
     <string name="arcade_sub_disclosure">Das Abo ist optional. Google Play verlängert es je nach Tarif monatlich oder jährlich und bucht den Betrag automatisch ab. Nach einer Kündigung in Google Play bleibt der Zugang bis zum Ende des bezahlten Zeitraums bestehen.</string>
     <string name="arcade_tokens_needed">Nicht genug Token (%1$d nötig). Hole dir Token oder den Unlimited Pass im Arcade-Shop.</string>
     <string name="arcade_out_of_tokens_title">Keine Token mehr!</string>
@@ -995,12 +991,24 @@
     <string name="catalog_browse">Spiele auswählen</string>
     <string name="catalog_sync_starting">Katalog wird gelesen…</string>
     <string name="rom_tag_hack">Hack</string>
-    <string name="rom_tag_pirate">Raubkopie</string>
-    <string name="rom_tag_bootleg">Bootleg</string>
-    <string name="rom_tag_unlicensed">Nicht lizenziert</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Übersetzung</string>
-    <string name="player_speed_hold">L1 + R2 gedrückt halten (1 s)</string>
+    <string name="player_speed_hold">L1+R1</string>
     <string name="import_zip_batch">Archiv %1$d / %2$d</string>
     <string name="cloud_connecting">Verbindung wird hergestellt…</string>
+    <string name="cloud_region">Region · %1$s</string>
+    <string name="cloud_metadata_unknown">Unbekannt</string>
+    <string name="cover_manager_check_cloud">Cloud-Cover prüfen</string>
+    <string name="cloud_save_to_device">Auf Gerät speichern</string>
+    <string name="storage_remove_online_catalog">Online-Katalog entfernen</string>
+    <string name="storage_remove_by_console">Spiele nach Konsole entfernen</string>
+    <string name="storage_remove_catalog_confirm">Katalogquellen und Cloud-Spiele entfernen? Lokale Spiele und Spielstände bleiben auf dem Gerät.</string>
+    <string name="storage_remove_console_confirm">Einträge dieser Konsole aus der Bibliothek entfernen? ROMs und Spielstände bleiben auf dem Gerät.</string>
+    <string name="storage_remove_action">Entfernen</string>
+    <string name="storage_remove_console_help">Spielstände und BIOS-Dateien bleiben auf dem Gerät.</string>
+    <string name="catalog_remove_source_confirm">Cloud-Spiele aus dieser Quelle werden aus der Bibliothek entfernt. Lokale Spiele und Spielstände bleiben auf dem Gerät.</string>
+    <plurals name="external_import_invalid_skipped">
+        <item quantity="one">%d ungültiger Eintrag übersprungen</item>
+        <item quantity="other">%d ungültige Einträge übersprungen</item>
+    </plurals>
 </resources>

@@ -197,6 +197,7 @@ fun GameListScreen(
         vm.preloadConsoleMetadata(consoleGames)
     }
     var webCoverSearchGame by remember { mutableStateOf<LibraryGame?>(null) }
+    var restoreCoverFocusId by remember { mutableStateOf<String?>(null) }
 
     // Sort large console lists (1,000+ games) off the main thread using precomputed CollationKeys
     // so opening huge ROM collections never stalls UI composition.
@@ -210,7 +211,8 @@ fun GameListScreen(
     var launchingRandom by remember(consoleId) { mutableStateOf(false) }
     val selection = rememberSaveable(consoleId) { mutableStateOf<String?>(null) }
     var selectedId by selection
-    LaunchedEffect(consoleGames, favorites, settings.librarySort, searchQuery, regionsByGame, activeRegion, collator) {
+    val liveFeaturedTitles by vm.liveFeaturedTitles.collectAsStateWithLifecycle()
+    LaunchedEffect(consoleGames, favorites, settings.librarySort, searchQuery, regionsByGame, activeRegion, collator, liveFeaturedTitles) {
         val gameRegions = regionsByGame
         if (regionFilter != null && gameRegions == null) return@LaunchedEffect
         if (regionFilter != activeRegion) regionFilter = activeRegion
@@ -237,9 +239,12 @@ fun GameListScreen(
                     compareByDescending<LibraryGame> { it.playSeconds }.then(byTitle)
                 )
                 SettingsData.SORT_TITLE -> matches.sortedWith(byTitle)
-                else -> matches.sortedWith(
-                    compareByDescending<LibraryGame> { it.isFavorite(favorites) }.then(byTitle)
-                )
+                else -> {
+                    val currentFeatured = liveFeaturedTitles
+                    val ranks = matches.associate { it.id to vm.featuredGameRank(it, currentFeatured) }
+                    matches.sortedWith(compareByDescending<LibraryGame> { it.isFavorite(favorites) }
+                        .thenBy { ranks[it.id] ?: Int.MAX_VALUE }.then(byTitle))
+                }
             }
             ordered to ordered.indices.associateBy { ordered[it].id }
         }
@@ -270,6 +275,17 @@ fun GameListScreen(
     val backFocus = remember { FocusRequester() }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = 0)
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = 0)
+    LaunchedEffect(games, shelf) {
+        snapshotFlow {
+            if (shelf) gridState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index }
+            else listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index }
+        }.collectLatest { lastVisible ->
+            if (lastVisible == null) return@collectLatest
+            delay(350)
+            val first = (lastVisible + 1).coerceAtMost(games.size)
+            vm.cacheNearbyCovers(games.subList(first, (first + 6).coerceAtMost(games.size)))
+        }
+    }
     var pendingFocusId by remember(consoleId) { mutableStateOf<String?>(null) }
     var lastSort by remember { mutableStateOf(settings.librarySort) }
     val openedAt = remember { android.os.SystemClock.uptimeMillis() }
@@ -382,6 +398,15 @@ fun GameListScreen(
         } else {
             withFrameNanos { }
             runCatching { backFocus.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(restoreCoverFocusId, windowFocused, gameIndex) {
+        val id = restoreCoverFocusId
+        if (id != null && windowFocused) {
+            withFrameNanos { }
+            gameIndex[id]?.let(::focusGame)
+            restoreCoverFocusId = null
         }
     }
 
@@ -594,6 +619,7 @@ fun GameListScreen(
                                 LaunchedEffect(game.id) { vm.ensureCover(game) }
                                 RetroGameCard(
                                     game = game,
+                                    onCoverUnavailable = { vm.recoverCatalogCover(game, it) },
                                     coverUrl = remember(game, settings) { derivedStateOf { vm.coverLink(game, settings, covers) } }.value,
                                     favorite = remember(game) { derivedStateOf { game.isFavorite(favorites) } }.value,
                                     showConsole = false,
@@ -716,6 +742,7 @@ fun GameListScreen(
                                     LaunchedEffect(game.id) { vm.ensureCover(game) }
                                     RetroGameCard(
                                         game = game,
+                                        onCoverUnavailable = { vm.recoverCatalogCover(game, it) },
                                         coverUrl = remember(game, settings) { derivedStateOf { vm.coverLink(game, settings, covers) } }.value,
                                         favorite = remember(game) { derivedStateOf { game.isFavorite(favorites) } }.value,
                                         showConsole = false,
@@ -827,7 +854,10 @@ fun GameListScreen(
         CoverWebSearchDialog(
             vm = vm,
             game = target,
-            onDismiss = { webCoverSearchGame = null }
+            onDismiss = {
+                restoreCoverFocusId = target.id
+                webCoverSearchGame = null
+            }
         )
     }
 }
@@ -1022,6 +1052,7 @@ private fun GamePreview(
     }
 
     PreviewWithCover(
+        onCoverUnavailable = { vm.recoverCatalogCover(game, it) },
         snapUrl = snap,
         console = console,
         scanlines = settings.uiScanlines && !LocalConstrained.current,

@@ -158,9 +158,9 @@ class CoreManager internal constructor(
             "pcsx_rearmed_memcard2" to "none",
             // Maximum 2D/3D sprite accuracy for PCSX-ReARMed NEON GPU: disables speed hacks and
             // frame skipping that drop or corrupt sprites, and enables tex_adj_v2 when enhanced res is on.
-            "pcsx_rearmed_neon_enhancement_enable" to if (settings.ps1EnhancedRes) "enabled" else "disabled",
+            "pcsx_rearmed_neon_enhancement_enable" to "enabled",
             "pcsx_rearmed_neon_enhancement_no_main" to "disabled",
-            "pcsx_rearmed_neon_enhancement_tex_adj_v2" to if (settings.ps1EnhancedRes) "enabled" else "disabled",
+            "pcsx_rearmed_neon_enhancement_tex_adj_v2" to "enabled",
             "pcsx_rearmed_neon_interlace_enable_v2" to "disabled",
             // Auto applies accurate DMA walking to games that need it. Keep I-cache,
             // SMC checks, dithering and the NEON sprite path intact on ARM.

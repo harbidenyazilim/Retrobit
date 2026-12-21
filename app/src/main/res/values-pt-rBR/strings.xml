@@ -713,7 +713,7 @@
     <string name="help_bios_title">Situação dos arquivos de BIOS</string>
     <string name="help_bios_desc">Arquivos de BIOS fornecidos por você, guardados no diretório privado de sistema do Retrobit:</string>
     <string name="help_controls_shortcuts_title">Atalhos dentro do jogo</string>
-    <string name="help_controls_shortcuts_body">• Pausa / menu: Start + Select, L1 + R1 + Start ou L3 + R3\n• Segure L1 + R2 · Avanço rápido (1 s)\n• Até 4 jogadores: misture gamepads USB/Bluetooth, PhonePads por Wi-Fi e um teclado físico, tudo junto.</string>
+    <string name="help_controls_shortcuts_body">• Pausa / menu: Start + Select, L1 + R1 + Start ou L3 + R3\n• Segure L1 + R1 · Avanço rápido (1 s)\n• Até 4 jogadores: misture gamepads USB/Bluetooth, PhonePads por Wi-Fi e um teclado físico, tudo junto.</string>
     <string name="help_controls_gamepad_title">Detecção automática e ajuste do gamepad</string>
     <string name="help_controls_gamepad_body">Controles Xbox, PlayStation, Nintendo, 8BitDo, Logitech e genéricos de Android são reconhecidos automaticamente. Use Configurações → Gamepad para ajustar a zona morta radial, a curva de resposta dos analógicos, a vibração, o turbo, os presets por console e o testador visual de controle ao vivo.</string>
     <string name="help_controls_keyboard_title">Mapeamento de teclado físico</string>
@@ -751,15 +751,11 @@
     <string name="neogeo_bios_auto">Automático</string>
     <string name="neogeo_bios_aes">AES (casa)</string>
     <string name="neogeo_bios_mvs">MVS (arcade)</string>
-    <string name="settings_ps1_enhanced_res">Resolução 3D aprimorada de PS1</string>
-    <string name="settings_ps1_enhanced_res_desc">Deixa os gráficos 3D mais nítidos. Deixe desligado em jogos 2D com sprites.</string>
     <string name="player_speed_row">Velocidade do jogo · %1$s</string>
     <string name="player_neogeo_bios_row">BIOS de Neo Geo · %1$s</string>
     <string name="player_neogeo_bios_hint">Se o jogo não iniciar, tente alternar entre MVS e AES em Configurações → Reprodutor → Modo de BIOS de Neo Geo.</string>
     <string name="player_ps1_hle_notice">PS1 · BIOS HLE. Se os gráficos saírem tortos, importe a sua própria BIOS de PS1 (por exemplo scph5501.bin) em Configurações → Reprodutor.</string>
     <string name="player_psp_constrained_notice">Jogos de PSP podem rodar mais devagar neste aparelho. Reduza a resolução interna em Configurações se precisar.</string>
-    <string name="player_ps1_res_2d">Render PS1 · 2D fiel</string>
-    <string name="player_ps1_res_3d">Render PS1 · 3D aprimorado</string>
     <string name="player_core_option_restart_hint">Salvo. Reinicie o jogo para aplicar as mudanças do núcleo.</string>
 
     <string name="player_confirm_exit_title">Sair deste jogo?</string>
@@ -875,7 +871,7 @@
     <string name="catalog_sync_title">Sincronização da biblioteca</string>
     <string name="catalog_sync_none">Escolher jogos manualmente</string>
     <string name="catalog_sync_verified">Somente jogos verificados</string>
-    <string name="catalog_sync_all">Todo o acervo</string>
+    <string name="catalog_sync_all">Todas as entradas da fonte</string>
     <string name="catalog_sync_progress">Adicionando à estante: %1$d / %2$d</string>
     <string name="catalog_sync_button">Adicionar à biblioteca</string>
     <string name="catalog_sync_done">%1$d jogos adicionados à estante (0 MB).</string>
@@ -922,7 +918,7 @@
     <string name="cloud_downloading_bios">Importando a BIOS necessária…</string>
     <string name="cloud_downloading_hint">Conexão com a internet necessária. O tempo de abertura depende da velocidade da sua conexão.</string>
     <string name="cloud_stage_bios">Baixando BIOS: %1$s</string>
-    <string name="cloud_stage_game">Baixando o jogo: %1$s</string>
+    <string name="cloud_stage_game">Carregando da fonte: %1$s</string>
     <string name="cloud_bios_saved">BIOS salvo permanentemente no aparelho.</string>
     <string name="cloud_error_offline">Verifique sua conexão com a internet.</string>
     <string name="cloud_save_permanent">Salvar permanentemente</string>
@@ -951,7 +947,7 @@
     <string name="arcade_daily_refill_timer">Para a próxima recarga diária de 5 fichas: %1$s</string>
     <string name="arcade_daily_refill_full">Mínimo diário atingido · 5 fichas</string>
     <string name="arcade_pass_section">PASS CLOUD ILIMITADO RETROBIT</string>
-    <string name="arcade_pass_desc">Streaming ilimitado do Catálogo Online e salvamentos ilimitados no dispositivo sem fichas. Inclui todas as funções do pacote de apoio enquanto o passe estiver ativo.</string>
+    <string name="arcade_pass_desc">Acesso ilimitado às suas fontes de biblioteca JSON conectadas e cache local offline sem fichas. Inclui todas as funções do pacote de apoio enquanto o passe estiver ativo.</string>
     <string name="arcade_pass_monthly_title">Pass mensal</string>
     <string name="arcade_pass_yearly_title">Passe anual VIP</string>
     <string name="arcade_badge_popular">MAIS POPULAR</string>
@@ -968,7 +964,7 @@
     <string name="arcade_supporter_campaign_desc">Um pagamento único e todos os benefícios do pacote de apoio são seus para sempre!</string>
     <string name="arcade_supporter_campaign_owned">Pacote de apoio vitalício ativo ✓</string>
     <string name="arcade_pass_active_banner">Cloud Pass ilimitado ativo ✓</string>
-    <string name="arcade_rules_strip">Suas próprias ROMs e ZIPs locais são sempre grátis. Navegar nos catálogos custa 0 fichas · Streaming custa 1 ficha (0 se estiver no cache) · Salvar permanentemente no aparelho custa 3 fichas.</string>
+    <string name="arcade_rules_strip">Seus próprios arquivos e ZIPs locais são sempre grátis. Explorar fontes custa 0 fichas · Abertura na nuvem 1 ficha (0 se estiver no cache) · Cache offline 3 fichas.</string>
     <string name="arcade_sub_disclosure">A assinatura é opcional. O Google Play renova e cobra automaticamente todo mês ou ano, conforme seu plano. Cancele no Google Play a qualquer momento e mantenha o acesso até o final do período pago.</string>
     <string name="arcade_tokens_needed">Fichas insuficientes (%1$d necessárias). Compre fichas ou ative o Pass ilimitado na Loja Arcade.</string>
     <string name="arcade_out_of_tokens_title">Suas fichas acabaram!</string>
@@ -995,12 +991,25 @@
     <string name="catalog_browse">Escolher jogos</string>
     <string name="catalog_sync_starting">Lendo o catálogo…</string>
     <string name="rom_tag_hack">Hack</string>
-    <string name="rom_tag_pirate">Pirata</string>
-    <string name="rom_tag_bootleg">Bootleg</string>
-    <string name="rom_tag_unlicensed">Sem licença</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Tradução</string>
-    <string name="player_speed_hold">Segure L1 + R2 (1 s)</string>
+    <string name="player_speed_hold">L1+R1</string>
     <string name="import_zip_batch">Arquivo %1$d / %2$d</string>
     <string name="cloud_connecting">Conectando…</string>
+    <string name="cloud_region">Região · %1$s</string>
+    <string name="cloud_metadata_unknown">Desconhecido</string>
+    <string name="cover_manager_check_cloud">Verificar capas na nuvem</string>
+    <string name="cloud_save_to_device">Salvar no dispositivo</string>
+    <string name="storage_remove_online_catalog">Remover catálogo online</string>
+    <string name="storage_remove_by_console">Remover jogos por console</string>
+    <string name="storage_remove_catalog_confirm">Remover fontes do catálogo e jogos na nuvem? Os jogos locais e os dados salvos ficam no dispositivo.</string>
+    <string name="storage_remove_console_confirm">Remover da biblioteca os jogos deste console? As ROMs e os dados salvos ficam no dispositivo.</string>
+    <string name="storage_remove_action">Remover</string>
+    <string name="storage_remove_console_help">Os dados salvos e os arquivos de BIOS ficam no dispositivo.</string>
+    <string name="catalog_remove_source_confirm">Os jogos na nuvem desta fonte serão removidos da biblioteca. Os jogos locais e os dados salvos ficam no dispositivo.</string>
+    <plurals name="external_import_invalid_skipped">
+        <item quantity="one">%d entrada inválida ignorada</item>
+        <item quantity="many">Entradas inválidas ignoradas (%d)</item>
+        <item quantity="other">%d entradas inválidas ignoradas</item>
+    </plurals>
 </resources>

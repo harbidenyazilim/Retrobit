@@ -47,6 +47,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,7 +69,6 @@ import com.retrobit.app.ui.components.tvFocus
 @Composable
 fun SetupScreen(vm: AppViewModel, onCustomCatalog: () -> Unit) {
     val isTv = LocalIsTv.current
-    val settings by vm.settings.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val pickZip = rememberRomZipLauncher(vm)
     val pickFiles = rememberImportLauncher(vm)
@@ -198,7 +200,8 @@ private fun SetupIntroduction(landscape: Boolean, compact: Boolean, isTv: Boolea
             text = stringResource(R.string.setup_title),
             style = if (compact) MaterialTheme.typography.titleLarge
                 else MaterialTheme.typography.headlineMedium,
-            textAlign = textAlign
+            textAlign = textAlign,
+            modifier = Modifier.semantics { heading() }
         )
         Text(
             text = stringResource(R.string.setup_saf_desc),
@@ -243,16 +246,24 @@ private fun SetupPreferences(vm: AppViewModel, landscape: Boolean) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf(
-                SettingsData.LANGUAGE_SYSTEM to "AUTO",
-                SettingsData.LANGUAGE_EN to "EN",
-                SettingsData.LANGUAGE_TR to "TR",
-                SettingsData.LANGUAGE_ES to "ES"
-            ).forEach { (code, label) ->
+                SettingsData.LANGUAGE_SYSTEM to R.string.language_system,
+                SettingsData.LANGUAGE_EN to R.string.language_en,
+                SettingsData.LANGUAGE_TR to R.string.language_tr,
+                SettingsData.LANGUAGE_ES to R.string.language_es
+            ).forEach { (code, labelRes) ->
+                val languageName = stringResource(labelRes)
                 FilterChip(
                     selected = settings.language == code,
                     onClick = { vm.setLanguage(code) },
-                    modifier = Modifier.setupControl(RoundedCornerShape(8.dp)),
-                    label = { Text(label, maxLines = 1, softWrap = false) }
+                    modifier = Modifier.setupControl(RoundedCornerShape(8.dp))
+                        .semantics { contentDescription = languageName },
+                    label = {
+                        Text(
+                            if (code == SettingsData.LANGUAGE_SYSTEM) "AUTO" else code.uppercase(java.util.Locale.ROOT),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 )
             }
         }

@@ -17,6 +17,27 @@ internal class PhonePadReportChanges {
     }
 }
 
+internal class PhonePadReportDelivery(
+    private val currentEpoch: () -> Any?,
+    private val isClosed: () -> Boolean,
+    private val post: (() -> Unit) -> Unit,
+    private val deliver: (Int, ByteArray, Long, Boolean) -> Unit
+) {
+    private val changes = PhonePadReportChanges()
+
+    fun enqueue(seat: Int, report: ByteArray, receivedAt: Long, stale: Boolean = false): Boolean {
+        if (isClosed()) return false
+        val queuedEpoch = currentEpoch() ?: return false
+        if (!changes.shouldPost(queuedEpoch, seat, report)) return false
+        post {
+            if (!isClosed() && currentEpoch() === queuedEpoch) {
+                deliver(seat, report, receivedAt, stale)
+            }
+        }
+        return true
+    }
+}
+
 /** Owned by the UDP worker. Retain sequence high-water marks after releasing seats. */
 internal class PhonePadPeers {
     enum class Connection { PAIRED, RECONNECTED, ACTIVE }

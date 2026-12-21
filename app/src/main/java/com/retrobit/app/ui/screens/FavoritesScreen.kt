@@ -17,6 +17,9 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -76,33 +79,53 @@ fun FavoritesScreen(
 ) {
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
-    val covers by vm.coverUrls.collectAsStateWithLifecycle()
+    val coverState = vm.coverUrls.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val safe = LocalSafeArea.current
 
     var consoleFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var sort by rememberSaveable { mutableStateOf(SORT_AZ) }
-    var focusedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selection = rememberSaveable { mutableStateOf<String?>(null) }
+    var focusedId by selection
     val gridState = rememberLazyGridState()
 
     val all = remember(favorites, library) { library.filter { it.isFavorite(favorites) } }
     val present = remember(all) {
-        ConsoleCatalog.consoles.filter { c -> all.any { it.consoleId == c.id } }
+        val ids = all.mapTo(HashSet()) { it.consoleId }
+        ConsoleCatalog.consoles.filter { it.id in ids }
     }
     val appLocale = LocalConfiguration.current.locales[0]
     val collator = remember(appLocale) {
         Collator.getInstance(appLocale).apply { strength = Collator.PRIMARY }
     }
-    val shown = remember(all, consoleFilter, sort, collator) {
-        val filtered = all.filter { consoleFilter == null || it.consoleId == consoleFilter }
-        when (sort) {
-            SORT_RECENT -> filtered.sortedByDescending { it.lastPlayedAt }
-            SORT_MOST -> filtered.sortedWith(compareByDescending<LibraryGame> { it.playSeconds }.thenByDescending { it.playCount })
-            else -> filtered.sortedWith { a, b -> collator.compare(a.title, b.title) }
+    var shown by remember { mutableStateOf<List<LibraryGame>>(emptyList()) }
+    LaunchedEffect(all, consoleFilter, sort, collator) {
+        val system = consoleFilter
+        val order = sort
+        val titleCollator = collator.clone() as Collator
+        shown = withContext(Dispatchers.Default) {
+            val filtered = all.filter { system == null || it.consoleId == system }
+            when (order) {
+                SORT_RECENT -> filtered.sortedByDescending { it.lastPlayedAt }
+                SORT_MOST -> filtered.sortedWith(compareByDescending<LibraryGame> { it.playSeconds }.thenByDescending { it.playCount })
+                else -> {
+                    val keys = filtered.associate { it.id to titleCollator.getCollationKey(it.title) }
+                    filtered.sortedWith { a, b -> keys.getValue(a.id).compareTo(keys.getValue(b.id)) }
+                }
+            }
         }
     }
-    val focusedGame = shown.firstOrNull { it.id == focusedId }
-    val backdropConsole = focusedGame?.consoleId ?: consoleFilter ?: shown.firstOrNull()?.consoleId
+    val positions = remember(shown) { shown.indices.associateBy { shown[it].id } }
+    val coverSlot = remember(shown) {
+        shown.minOfOrNull { coverAspectRatio(ConsoleCatalog.get(it.consoleId)) } ?: 1f
+    }
+    fun focusedGame() = positions[focusedId]?.let { shown.getOrNull(it) }
+    val backdropConsole by remember(shown, positions, selection, consoleFilter) {
+        derivedStateOf {
+            positions[selection.value]?.let { shown.getOrNull(it)?.consoleId }
+                ?: consoleFilter ?: shown.firstOrNull()?.consoleId
+        }
+    }
     val accent = consoleStyle(ConsoleCatalog.get(backdropConsole)).accent
     val requesters = remember { HashMap<String, FocusRequester>() }
     val backFocus = remember { FocusRequester() }
@@ -111,23 +134,26 @@ fun FavoritesScreen(
     val sounds = LocalUiSounds.current
 
     fun removeFocused() {
-        val game = focusedGame ?: return
+        val game = focusedGame() ?: return
         sounds.play(UiSound.Favorite)
-        refocusIndex = shown.indexOf(game)
+        refocusIndex = positions[game.id]
         vm.toggleLibraryFavorite(game)
     }
 
     // Returning from a detail sheet restores the card the user left, not the first one.
-    LaunchedEffect(Unit) {
+    var entryFocusRequested by remember { mutableStateOf(false) }
+    LaunchedEffect(shown) {
+        if (entryFocusRequested || (shown.isEmpty() && all.isNotEmpty())) return@LaunchedEffect
         delay(60)
-        val index = shown.indexOfFirst { it.id == focusedId }
-        if (index >= 0 && requesters[focusedId] == null) gridState.scrollToItem(index)
-        if (index >= 0) withFrameNanos { }
+        val index = positions[focusedId]
+        if (index != null && requesters[focusedId] == null) gridState.scrollToItem(index)
+        withFrameNanos { }
         runCatching {
             requesters[focusedId]?.requestFocus()
                 ?: shown.firstOrNull()?.let { requesters[it.id]?.requestFocus() }
                 ?: backFocus.requestFocus()
         }
+        entryFocusRequested = true
     }
     // The card that held focus is gone once it leaves the favourites; hand focus to its neighbour.
     LaunchedEffect(shown) {
@@ -212,7 +238,7 @@ fun FavoritesScreen(
                         state = gridState,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(shown, key = { _, g -> g.id }) { i, game ->
+                        itemsIndexed(shown, key = { _, g -> g.id }, contentType = { _, _ -> "cover" }) { i, game ->
                             val requester = remember(game.id) { FocusRequester() }
                             DisposableEffect(game.id) {
                                 requesters[game.id] = requester
@@ -221,17 +247,18 @@ fun FavoritesScreen(
                             LaunchedEffect(game.id) { vm.ensureCover(game) }
                             RetroGameCard(
                                 game = game,
-                                coverUrl = covers["lib:${game.id}"] ?: game.coverUrl,
+                                onCoverUnavailable = { vm.recoverCatalogCover(game, it) },
+                                coverUrl = remember(game, coverState) {
+                                    derivedStateOf { coverState.value["lib:${game.id}"] ?: game.coverUrl }
+                                }.value,
                                 favorite = true,
                                 showConsole = true,
                                 onPlay = { vm.playLibrary(game) },
                                 onDetails = { onDetails(game) },
-                                onFocused = { focusedId = game.id },
+                                onFocused = { focusedId = game.id; entryFocusRequested = true },
                                 focusRequester = requester,
                                 entryDelayMs = rememberEntryDelay(openedAt, i),
-                                coverSlot = remember(shown) {
-                                    shown.minOf { coverAspectRatio(ConsoleCatalog.get(it.consoleId)) }
-                                }
+                                coverSlot = coverSlot
                             )
                         }
                     }
@@ -241,7 +268,7 @@ fun FavoritesScreen(
                 hints = buildList {
                     if (shown.isNotEmpty()) {
                         add(GamepadHint("A", stringResource(R.string.play), HintGreen) {
-                            focusedGame?.let { vm.playLibrary(it) }
+                            focusedGame()?.let { vm.playLibrary(it) }
                         })
                     }
                     add(GamepadHint("B", stringResource(R.string.hint_back), HintRed, onBack))

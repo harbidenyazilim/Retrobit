@@ -713,7 +713,7 @@
     <string name="help_bios_title">État des fichiers BIOS</string>
     <string name="help_bios_desc">Fichiers BIOS fournis par l\'utilisateur, stockés dans le répertoire système privé de Retrobit :</string>
     <string name="help_controls_shortcuts_title">Raccourcis en jeu</string>
-    <string name="help_controls_shortcuts_body">• Pause / Menu : Start + Select, L1 + R1 + Start, ou L3 + R3\n• Maintenir L1 + R2 · Avance rapide (1 s)\n• Jusqu\'à 4 joueurs : combine sans souci manettes USB/Bluetooth, PhonePad en Wi-Fi et clavier physique.</string>
+    <string name="help_controls_shortcuts_body">• Pause / Menu : Start + Select, L1 + R1 + Start, ou L3 + R3\n• Maintenir L1 + R1 · Avance rapide (1 s)\n• Jusqu\'à 4 joueurs : combine sans souci manettes USB/Bluetooth, PhonePad en Wi-Fi et clavier physique.</string>
     <string name="help_controls_gamepad_title">Détection automatique &amp; réglage de la manette</string>
     <string name="help_controls_gamepad_body">Les manettes Xbox, PlayStation, Nintendo, 8BitDo, Logitech et les manettes Android génériques sont reconnues automatiquement. Va dans Paramètres → Manette pour régler la zone morte radiale, la courbe de réponse des sticks, la vibration, le tir turbo, les préréglages par console et le testeur de manette visuel en direct.</string>
     <string name="help_controls_keyboard_title">Affectation du clavier physique</string>
@@ -751,15 +751,11 @@
     <string name="neogeo_bios_auto">Auto</string>
     <string name="neogeo_bios_aes">AES (salon)</string>
     <string name="neogeo_bios_mvs">MVS (arcade)</string>
-    <string name="settings_ps1_enhanced_res">Résolution 3D améliorée PS1</string>
-    <string name="settings_ps1_enhanced_res_desc">Affine les graphismes 3D. Laisse désactivé pour les jeux en sprites 2D.</string>
     <string name="player_speed_row">Vitesse du jeu · %1$s</string>
     <string name="player_neogeo_bios_row">BIOS Neo Geo · %1$s</string>
     <string name="player_neogeo_bios_hint">Si le jeu ne démarre pas, essaie de basculer entre MVS et AES dans Paramètres → Lecteur → Mode BIOS Neo Geo.</string>
     <string name="player_ps1_hle_notice">PS1 · BIOS HLE. Si les graphismes sont déformés, importe ton propre BIOS PS1 (par ex. scph5501.bin) dans Paramètres → Lecteur.</string>
     <string name="player_psp_constrained_notice">Les jeux PSP peuvent tourner plus lentement sur cet appareil. Baisse la résolution interne dans Paramètres si besoin.</string>
-    <string name="player_ps1_res_2d">Rendu PS1 · 2D fidèle</string>
-    <string name="player_ps1_res_3d">Rendu PS1 · 3D améliorée</string>
     <string name="player_core_option_restart_hint">Enregistré. Redémarre le jeu pour appliquer les modifications du cœur.</string>
 
     <string name="player_confirm_exit_title">Quitter ce jeu ?</string>
@@ -875,7 +871,7 @@
     <string name="catalog_sync_title">Synchronisation de la bibliothèque</string>
     <string name="catalog_sync_none">Choisir les jeux manuellement</string>
     <string name="catalog_sync_verified">Jeux vérifiés uniquement</string>
-    <string name="catalog_sync_all">Toute la collection</string>
+    <string name="catalog_sync_all">Toutes les entrées de la source</string>
     <string name="catalog_sync_progress">Ajout à l\'étagère : %1$d / %2$d</string>
     <string name="catalog_sync_button">Ajouter à la bibliothèque</string>
     <string name="catalog_sync_done">%1$d jeux ajoutés à l\'étagère (0 Mo).</string>
@@ -922,7 +918,7 @@
     <string name="cloud_downloading_bios">Import du BIOS requis…</string>
     <string name="cloud_downloading_hint">Connexion Internet requise. Le délai de lancement dépend de la vitesse de votre connexion.</string>
     <string name="cloud_stage_bios">Téléchargement du BIOS : %1$s</string>
-    <string name="cloud_stage_game">Téléchargement du jeu : %1$s</string>
+    <string name="cloud_stage_game">Chargement depuis la source : %1$s</string>
     <string name="cloud_bios_saved">BIOS enregistré définitivement sur l\'appareil.</string>
     <string name="cloud_error_offline">Vérifie ta connexion Internet.</string>
     <string name="cloud_save_permanent">Enregistrer définitivement</string>
@@ -951,7 +947,7 @@
     <string name="arcade_daily_refill_timer">Prochaine recharge quotidienne de 5 jetons dans : %1$s</string>
     <string name="arcade_daily_refill_full">Minimum quotidien atteint · 5 jetons</string>
     <string name="arcade_pass_section">PASS CLOUD ILLIMITÉ RETROBIT</string>
-    <string name="arcade_pass_desc">Streaming illimité du Catalogue en ligne et sauvegardes illimitées sur l\'appareil sans dépenser de jetons. Toutes les fonctionnalités supporter sont incluses tant que le pass est actif.</string>
+    <string name="arcade_pass_desc">Accès illimité à vos sources de bibliothèque JSON connectées et mise en cache locale hors ligne sans dépenser de jetons. Toutes les fonctionnalités supporter sont incluses tant que le pass est actif.</string>
     <string name="arcade_pass_monthly_title">Pass mensuel</string>
     <string name="arcade_pass_yearly_title">Pass annuel VIP</string>
     <string name="arcade_badge_popular">PLUS POPULAIRE</string>
@@ -968,7 +964,7 @@
     <string name="arcade_supporter_campaign_desc">Un seul achat · Toutes les fonctionnalités supporter sont à toi pour toujours !</string>
     <string name="arcade_supporter_campaign_owned">Pack supporter à vie actif ✓</string>
     <string name="arcade_pass_active_banner">Cloud Pass illimité actif ✓</string>
-    <string name="arcade_rules_strip">Tes propres ROM et ZIP locales restent toujours gratuites. Parcourir les catalogues coûte 0 jeton · Le streaming 1 jeton (0 si en cache) · La sauvegarde permanente sur l\'appareil 3 jetons.</string>
+    <string name="arcade_rules_strip">Vos propres fichiers et ZIP locaux restent toujours gratuits. Parcourir les sources coûte 0 jeton · Lancement cloud 1 jeton (0 si en cache) · Cache hors ligne 3 jetons.</string>
     <string name="arcade_sub_disclosure">L\'abonnement est facultatif. Google Play le renouvelle et prélève le montant chaque mois ou chaque année selon le forfait. Tu peux le résilier dans Google Play et conserver l\'accès jusqu\'à la fin de la période payée.</string>
     <string name="arcade_tokens_needed">Jetons insuffisants (%1$d requis). Achète des jetons ou débloque le Pass illimité dans la Boutique Arcade.</string>
     <string name="arcade_out_of_tokens_title">Plus de jetons !</string>
@@ -995,12 +991,25 @@
     <string name="catalog_browse">Choisir les jeux</string>
     <string name="catalog_sync_starting">Lecture du catalogue…</string>
     <string name="rom_tag_hack">Hack</string>
-    <string name="rom_tag_pirate">Pirate</string>
-    <string name="rom_tag_bootleg">Bootleg</string>
-    <string name="rom_tag_unlicensed">Sans licence</string>
     <string name="rom_tag_homebrew">Homebrew</string>
     <string name="rom_tag_translation">Traduction</string>
-    <string name="player_speed_hold">Maintenir L1 + R2 (1 s)</string>
+    <string name="player_speed_hold">L1+R1</string>
     <string name="import_zip_batch">Archive %1$d / %2$d</string>
     <string name="cloud_connecting">Connexion…</string>
+    <string name="cloud_region">Région · %1$s</string>
+    <string name="cloud_metadata_unknown">Inconnu</string>
+    <string name="cover_manager_check_cloud">Vérifier les jaquettes cloud</string>
+    <string name="cloud_save_to_device">Enregistrer sur l’appareil</string>
+    <string name="storage_remove_online_catalog">Supprimer le catalogue en ligne</string>
+    <string name="storage_remove_by_console">Retirer les jeux par console</string>
+    <string name="storage_remove_catalog_confirm">Supprimer les sources et les jeux cloud ? Les jeux locaux et les sauvegardes restent sur l’appareil.</string>
+    <string name="storage_remove_console_confirm">Retirer les jeux de cette console de la bibliothèque ? Les ROM et les sauvegardes restent sur l’appareil.</string>
+    <string name="storage_remove_action">Retirer</string>
+    <string name="storage_remove_console_help">Les sauvegardes et les fichiers BIOS restent sur l’appareil.</string>
+    <string name="catalog_remove_source_confirm">Les jeux cloud de cette source seront retirés de la bibliothèque. Les jeux locaux et les sauvegardes restent sur l’appareil.</string>
+    <plurals name="external_import_invalid_skipped">
+        <item quantity="one">%d entrée non valide ignorée</item>
+        <item quantity="many">Entrées non valides ignorées (%d)</item>
+        <item quantity="other">%d entrées non valides ignorées</item>
+    </plurals>
 </resources>

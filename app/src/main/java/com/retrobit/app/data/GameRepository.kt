@@ -75,11 +75,12 @@ class GameRepository(context: Context) {
     // Preserve the original byId iteration order for ambiguous prefixes.
     private val normalizedTitles by lazy { byId.values.map { normalize(it.title) to it } }
 
-    fun matchByTitle(rawTitle: String): CatalogGame? {
+    fun matchByTitle(rawTitle: String, consoleId: String? = null): CatalogGame? {
         val wanted = normalize(rawTitle)
         if (wanted.isBlank()) return null
-        normalizedTitles.firstOrNull { it.first == wanted }?.let { return it.second }
-        return normalizedTitles.firstOrNull { (titled, _) ->
+        normalizedTitles.firstOrNull { (title, game) -> title == wanted && (consoleId == null || game.consoleId == consoleId) }?.let { return it.second }
+        return normalizedTitles.firstOrNull { (titled, game) ->
+            if (consoleId != null && game.consoleId != consoleId) return@firstOrNull false
             if (titled.length < 4) return@firstOrNull false
             val longer = if (wanted.length >= titled.length) wanted else titled
             val shorter = if (wanted.length >= titled.length) titled else wanted

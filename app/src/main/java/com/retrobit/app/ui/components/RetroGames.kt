@@ -33,8 +33,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -450,12 +453,22 @@ fun GameListRow(
                 GameListBadge.MULTIPLAYER -> GameRowPill(stringResource(R.string.game_multiplayer_short), badgeColor)
                 GameListBadge.TURKISH_FLAG -> TurkishFlag(12.dp, Modifier.padding(start = 8.dp))
                 GameListBadge.REGION -> GameRowPill(regionLabel.orEmpty(), badgeColor, Modifier.widthIn(max = 80.dp))
-                GameListBadge.CLOUD -> GameRowPill(
-                    stringResource(R.string.cloud_play_badge),
-                    if (focused) textColor else HintBlue
-                )
+                GameListBadge.CLOUD -> CloudPlayIcon(Modifier.padding(start = 8.dp), if (focused) textColor else HintBlue)
             }
         }
+    }
+}
+
+@Composable
+private fun CloudPlayIcon(modifier: Modifier = Modifier, tint: Color = HintBlue) {
+    Box(
+        modifier.size(23.dp).background(Color(0xE60E1422), CircleShape)
+            .border(1.dp, tint.copy(alpha = 0.65f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Rounded.Cloud, stringResource(R.string.cloud_play_badge),
+            tint = tint, modifier = Modifier.size(17.dp))
+        Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E1422), modifier = Modifier.size(10.dp))
     }
 }
 
@@ -494,7 +507,8 @@ fun RetroGameCard(
     // Mixed-console shelves (search "all", favourites) share one cover slot so titles line up.
     coverSlot: Float? = null,
     highlighted: Boolean = false,
-    dimmed: Boolean = false
+    dimmed: Boolean = false,
+    onCoverUnavailable: (String) -> Unit = {}
 ) {
     val console = ConsoleCatalog.get(game.consoleId)
     val style = consoleStyle(console)
@@ -543,29 +557,18 @@ fun RetroGameCard(
                     )
             ) {
                 if (constrained && !coverUrl.isNullOrBlank()) {
-                    ShelfCover(coverUrl, game.title, console)
+                    ShelfCover(coverUrl, game.title, console, onCoverUnavailable)
                 } else GameCover(
                     url = coverUrl,
                     title = game.title,
                     console = console,
                     modifier = Modifier.fillMaxSize().padding(3.dp),
                     corner = 4.dp,
-                    framed = framed && !focused && !LocalConstrained.current
+                    framed = framed && !focused && !LocalConstrained.current,
+                    onUnavailable = onCoverUnavailable
                 )
                 if (game.isCloudRom) {
-                    Text(
-                        stringResource(R.string.cloud_play_badge),
-                        fontFamily = TechFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 8.5.sp,
-                        color = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .background(Color(0xD90E1422), RoundedCornerShape(5.dp))
-                            .border(1.dp, HintBlue.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    )
+                    CloudPlayIcon(Modifier.align(Alignment.TopEnd).padding(6.dp))
                 }
                 // No player-count badge over the box art; the multiplayer filter keeps its border.
             }
@@ -609,12 +612,12 @@ fun RetroGameCard(
 // AsyncImage resolves the measured, bounded cover slot in pixels. This accounts for
 // adaptive grid columns and each system's aspect ratio without another subcomposition.
 @Composable
-private fun ShelfCover(url: String, title: String, console: ConsoleInfo?) {
+private fun ShelfCover(url: String, title: String, console: ConsoleInfo?, onUnavailable: (String) -> Unit) {
     var failed by remember(url) { mutableStateOf(false) }
     if (failed) {
         GameCover(null, title, console, Modifier.fillMaxSize().padding(3.dp), corner = 4.dp, framed = false)
     }
-    CoverImage(url, title, Modifier.fillMaxSize().padding(6.dp), crossfade = false) {
+    CoverImage(url, title, Modifier.fillMaxSize().padding(6.dp), crossfade = false, onUnavailable = onUnavailable) {
         failed = it is AsyncImagePainter.State.Error
     }
 }

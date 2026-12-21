@@ -35,7 +35,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +52,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -124,6 +129,7 @@ import com.retrobit.app.data.external.OpenCatalogItem
 import com.retrobit.app.data.external.OpenCatalogPack
 import com.retrobit.app.messageResId
 import com.retrobit.app.ui.`import`.CatalogSyncOptions
+import com.retrobit.app.ui.`import`.CatalogConsoleOptions
 import com.retrobit.app.ui.`import`.actionLabel
 import com.retrobit.app.ui.components.LocalIsTv
 import com.retrobit.app.ui.components.LocalPadUse
@@ -152,6 +158,8 @@ fun CustomCatalogScreen(
     val searchFieldFocus = remember { FocusRequester() }
     var selected by remember(initialSource) { mutableStateOf(initialSource) }
     var adding by remember { mutableStateOf(false) }
+    var showCoverCenter by remember { mutableStateOf(false) }
+    val isTr by vm.isTr.collectAsStateWithLifecycle()
     var pendingRemoval by remember { mutableStateOf<CustomCatalogSource?>(null) }
     var pendingSyncSource by remember { mutableStateOf<CustomCatalogSource?>(null) }
     LaunchedEffect(initialSource) {
@@ -181,7 +189,7 @@ fun CustomCatalogScreen(
                 R.string.arcade_purchase_success_tokens,
                 R.string.arcade_purchase_success_pass,
                 R.string.arcade_purchase_success_supporter_bonus,
-                R.string.import_error -> snackbar.showSnackbar(context.getString(message.resId, *message.args.toTypedArray()))
+                R.string.import_error -> snackbar.showSnackbar(message.text(context))
             }
         }
     }
@@ -204,6 +212,12 @@ fun CustomCatalogScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    IconButton(
+                        onClick = { showCoverCenter = true },
+                        modifier = Modifier.catalogControl(scaleOnFocus = !constrained)
+                    ) {
+                        Icon(Icons.Rounded.Image, stringResource(R.string.cover_manager_title))
+                    }
                     ArcadeWalletPill(
                         wallet = arcadeWallet,
                         onClick = vm::openArcadeShop,
@@ -283,20 +297,24 @@ fun CustomCatalogScreen(
         }
     }
     pendingSyncSource?.let { syncSource ->
-        var mode by remember(syncSource) { mutableStateOf(CatalogShelfSyncMode.VERIFIED_ONLY) }
+        var mode by remember(syncSource) { mutableStateOf(CatalogShelfSyncMode.ALL_ARCHIVE) }
+        var consoles by remember(syncSource) { mutableStateOf(emptySet<String>()) }
         AlertDialog(
             onDismissRequest = { pendingSyncSource = null },
             title = { Text(syncSource.displayName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CatalogSyncOptions(mode) { mode = it }
+                    if (mode != CatalogShelfSyncMode.NONE) {
+                        CatalogConsoleOptions(consoles) { consoles = it }
+                    }
                 }
             },
             confirmButton = {
                 Button(onClick = {
                     pendingSyncSource = null
                     if (mode == CatalogShelfSyncMode.NONE) selected = syncSource
-                    else vm.syncCatalogToShelf(syncSource, mode)
+                    else vm.syncCatalogToShelf(syncSource, mode, consoles)
                 }, modifier = Modifier.catalogControl(scaleOnFocus = false)) {
                     Text(stringResource(mode.actionLabel))
                 }
@@ -307,12 +325,27 @@ fun CustomCatalogScreen(
             }
         )
     }
+    if (showCoverCenter) {
+        Dialog(
+            onDismissRequest = { showCoverCenter = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(Modifier.fillMaxSize().padding(8.dp), shape = MaterialTheme.shapes.large) {
+                CoverManagerScreen(vm, isTr) { showCoverCenter = false }
+            }
+        }
+    }
     pendingRemoval?.let { source ->
         val cancelFocus = remember { FocusRequester() }
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
             title = { Text(stringResource(R.string.catalog_remove)) },
-            text = { Text(source.displayName) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(source.displayName)
+                    Text(stringResource(R.string.catalog_remove_source_confirm))
+                }
+            },
             dismissButton = {
                 if (LocalPadUse.current) RequestFocusOnWindowFocus(cancelFocus)
                 TextButton(onClick = { pendingRemoval = null },
@@ -405,7 +438,8 @@ private fun CatalogSourceForm(vm: AppViewModel, constrained: Boolean, onSaved: (
     val context = LocalContext.current
     var url by remember { mutableStateOf(TextFieldValue()) }
     var name by remember { mutableStateOf(TextFieldValue()) }
-    var syncMode by remember { mutableStateOf(CatalogShelfSyncMode.VERIFIED_ONLY) }
+    var syncMode by remember { mutableStateOf(CatalogShelfSyncMode.ALL_ARCHIVE) }
+    var selectedConsoles by remember { mutableStateOf(emptySet<String>()) }
     var errorRes by remember { mutableStateOf<Int?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -450,7 +484,7 @@ private fun CatalogSourceForm(vm: AppViewModel, constrained: Boolean, onSaved: (
                     }
                     val saved = vm.addCustomCatalogSource(validatedUrl, savedName)
                     if (syncMode != CatalogShelfSyncMode.NONE) {
-                        vm.syncCatalogToShelf(saved, syncMode)
+                        vm.syncCatalogToShelf(saved, syncMode, selectedConsoles)
                     } else onSaved(saved)
                 } catch (error: CancellationException) {
                     throw error
@@ -498,6 +532,9 @@ private fun CatalogSourceForm(vm: AppViewModel, constrained: Boolean, onSaved: (
                 )
         )
         CatalogSyncOptions(syncMode) { syncMode = it }
+        if (syncMode != CatalogShelfSyncMode.NONE) {
+            CatalogConsoleOptions(selectedConsoles) { selectedConsoles = it }
+        }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -538,31 +575,43 @@ private fun Modifier.catalogField(
         runCatching { down.requestFocus() }
         return true
     }
-    return onPreInterceptKeyBeforeSoftKeyboard(::leaveField).onPreviewKeyEvent { event ->
-        if (event.hasModifiers()) return@onPreviewKeyEvent false
-        if (event.key == Key.Backspace || event.key == Key.Delete) {
-            // Apply hardware deletes to the current selection before the text field's IME key handling.
-            if (event.type == KeyEventType.KeyDown) {
-                val current = value()
-                val edited = current.deleteCharacter(backward = event.key == Key.Backspace)
-                if (edited != current) onValueChange(edited)
+    return textFieldDeleteKeys(value, onValueChange)
+        .onPreInterceptKeyBeforeSoftKeyboard(::leaveField)
+        .onPreviewKeyEvent { event ->
+            if (event.hasModifiers()) return@onPreviewKeyEvent false
+            if (leaveField(event)) return@onPreviewKeyEvent true
+            if (!padUse || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val direction = when (event.key) {
+                Key.DirectionDown -> FocusDirection.Down
+                Key.DirectionUp -> FocusDirection.Up
+                Key.DirectionRight -> {
+                    val current = value()
+                    if (!rightAtEnd || current.selection != TextRange(current.text.length)) return@onPreviewKeyEvent false
+                    FocusDirection.Right
+                }
+                else -> return@onPreviewKeyEvent false
             }
-            return@onPreviewKeyEvent true
+            focusManager.moveFocus(direction).also { moved -> if (moved) keyboard?.hide() }
         }
-        if (leaveField(event)) return@onPreviewKeyEvent true
-        if (!padUse || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-        val direction = when (event.key) {
-            Key.DirectionDown -> FocusDirection.Down
-            Key.DirectionUp -> FocusDirection.Up
-            Key.DirectionRight -> {
-                val current = value()
-                if (!rightAtEnd || current.selection != TextRange(current.text.length)) return@onPreviewKeyEvent false
-                FocusDirection.Right
-            }
-            else -> return@onPreviewKeyEvent false
+        .tvFocus(scaleOnFocus = false)
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal fun Modifier.textFieldDeleteKeys(
+    value: () -> TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit
+): Modifier {
+    fun delete(event: KeyEvent): Boolean {
+        if (event.key != Key.Backspace && event.key != Key.Delete) return false
+        if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) return false
+        if (event.type == KeyEventType.KeyDown) {
+            val current = value()
+            val edited = current.deleteCharacter(backward = event.key == Key.Backspace)
+            if (edited != current) onValueChange(edited)
         }
-        focusManager.moveFocus(direction).also { moved -> if (moved) keyboard?.hide() }
-    }.tvFocus(scaleOnFocus = false)
+        return true
+    }
+    return onPreInterceptKeyBeforeSoftKeyboard(::delete).onPreviewKeyEvent(::delete)
 }
 
 internal fun TextFieldValue.deleteCharacter(backward: Boolean): TextFieldValue {
@@ -624,9 +673,7 @@ private fun CatalogBrowser(
     var query by remember(source) { mutableStateOf("") }
     var console by remember(source) { mutableStateOf<String?>(null) }
     var section by remember(source) { mutableStateOf(CatalogSection.ITEMS) }
-    var selectedTag by remember(source) { mutableStateOf<String?>(null) }
-    var hasTags by remember(source) { mutableStateOf(false) }
-    val tag = selectedTag.takeIf { section == CatalogSection.ITEMS }
+    val tag: String? = null
     var offset by remember(source, console, query, tag, localNetwork) { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }
     val games = remember(source, console, query, tag, localNetwork) { CatalogRows(OpenCatalogItem::id) }
@@ -664,7 +711,6 @@ private fun CatalogBrowser(
         loading = true
         try {
             val page = vm.browseCatalog(source, console, query, offset, tag)
-            if (page.items.any { !it.tags.isNullOrEmpty() }) hasTags = true
             // The final page removes the footer. Transfer its focus before appending the results.
             if (footerFocused && page.nextOffset == null) focusManager.moveFocus(FocusDirection.Up)
             games.append(page.items)
@@ -884,17 +930,6 @@ private fun CatalogBrowser(
                         )
                     }
                 }
-                if (section == CatalogSection.ITEMS && hasTags) {
-                    items(catalogTagLabels.keys.toList(), key = { "tag:$it" }, contentType = { "filter" }) { key ->
-                        CatalogFilterPill(
-                            label = stringResource(catalogTagLabels.getValue(key)),
-                            selected = key == tag,
-                            constrained = constrained,
-                            upFocus = tabsFocus,
-                            onClick = { selectedTag = if (key == tag) null else key }
-                        )
-                    }
-                }
                 if (choices.rows.isNotEmpty()) {
                     item("all", contentType = "filter") {
                         CatalogFilterPill(
@@ -955,7 +990,9 @@ private fun CatalogBrowser(
             when (section) {
                 CatalogSection.ITEMS -> itemsIndexed(games.rows, key = { _, it -> "item:${it.id}" },
                     contentType = { _, _ -> "game" }) { index, item ->
-                    val isSelected = bulkMode && selectedBulk.containsKey(item.id)
+                    val isSelected by remember(item.id, bulkMode, selectedBulk) {
+                        derivedStateOf { bulkMode && selectedBulk.containsKey(item.id) }
+                    }
                     CatalogCard(
                         title = item.title,
                         consoleId = item.console,
@@ -1222,7 +1259,6 @@ private fun CatalogCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                CatalogTags(game?.tags, MaterialTheme.colorScheme.tertiaryContainer)
             }
         }
     }
@@ -1230,9 +1266,6 @@ private fun CatalogCard(
 
 private val catalogTagLabels = mapOf(
     "hack" to R.string.rom_tag_hack,
-    "pirate" to R.string.rom_tag_pirate,
-    "bootleg" to R.string.rom_tag_bootleg,
-    "unlicensed" to R.string.rom_tag_unlicensed,
     "homebrew" to R.string.rom_tag_homebrew,
     "translation" to R.string.rom_tag_translation
 )

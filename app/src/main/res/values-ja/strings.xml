@@ -710,7 +710,7 @@
     <string name="help_bios_title">BIOSファイルの状態</string>
     <string name="help_bios_desc">ユーザーが用意し、Retrobitの内部システムフォルダーに保存されたBIOSファイル:</string>
     <string name="help_controls_shortcuts_title">プレイ中のショートカット</string>
-    <string name="help_controls_shortcuts_body">• ポーズ / メニュー: Start + Select、L1 + R1 + Start、または L3 + R3\n• L1 + R2 を長押し · 早送り (1秒)\n• 最大4プレイヤー: USB/Bluetoothのゲームパッド、Wi-Fi PhonePad、外付けキーボードを、そのまま混ぜて使えます。</string>
+    <string name="help_controls_shortcuts_body">• ポーズ / メニュー: Start + Select、L1 + R1 + Start、または L3 + R3\n• L1 + R1 を長押し · 早送り (1秒)\n• 最大4プレイヤー: USB/Bluetoothのゲームパッド、Wi-Fi PhonePad、外付けキーボードを、そのまま混ぜて使えます。</string>
     <string name="help_controls_gamepad_title">ゲームパッドの自動検出と調整</string>
     <string name="help_controls_gamepad_body">Xbox、PlayStation、Nintendo、8BitDo、Logitech、汎用のAndroidコントローラーは自動的に認識されます。設定 → ゲームパッドで、円形のデッドゾーン、スティックの応答カーブ、振動、ターボ連射、コンソール別のプリセット、実際に動かして確かめるコントローラーテスターを調整できます。</string>
     <string name="help_controls_keyboard_title">外付けキーボードの割り当て</string>
@@ -748,15 +748,11 @@
     <string name="neogeo_bios_auto">自動</string>
     <string name="neogeo_bios_aes">AES (家庭機)</string>
     <string name="neogeo_bios_mvs">MVS (アーケード)</string>
-    <string name="settings_ps1_enhanced_res">PS1の3D解像度強化</string>
-    <string name="settings_ps1_enhanced_res_desc">3Dグラフィックをシャープにします。2Dスプライトのゲームではオフのままにしてください。</string>
     <string name="player_speed_row">ゲーム速度 · %1$s</string>
     <string name="player_neogeo_bios_row">Neo Geo BIOS · %1$s</string>
     <string name="player_neogeo_bios_hint">ゲームが起動しないときは、設定 → プレイヤー → Neo GeoのBIOSモードでMVSとAESを切り替えてみてください。</string>
     <string name="player_ps1_hle_notice">PS1 · HLE BIOS。画像が乱れる場合は、設定 → プレイヤーでご自身のPS1 BIOS (例: scph5501.bin) をインポートしてください。</string>
     <string name="player_psp_constrained_notice">PSPのゲームはこの端末では重くなることがあります。必要なら設定で内部解像度を下げてください。</string>
-    <string name="player_ps1_res_2d">PS1の描画 · 2D正確</string>
-    <string name="player_ps1_res_3d">PS1の描画 · 3D強化</string>
     <string name="player_core_option_restart_hint">保存しました。コアの変更はゲームの再起動後に適用されます。</string>
 
     <string name="player_confirm_exit_title">このゲームをやめますか?</string>
@@ -872,7 +868,7 @@
     <string name="catalog_sync_title">ライブラリ同期</string>
     <string name="catalog_sync_none">自分でゲームを選ぶ</string>
     <string name="catalog_sync_verified">確認済みゲームのみ</string>
-    <string name="catalog_sync_all">すべてのゲーム</string>
+    <string name="catalog_sync_all">すべてのソース項目</string>
     <string name="catalog_sync_progress">棚に追加中: %1$d / %2$d</string>
     <string name="catalog_sync_button">ライブラリに追加</string>
     <string name="catalog_sync_done">%1$d件のゲームを棚に追加しました (0 MB)。</string>
@@ -919,7 +915,7 @@
     <string name="cloud_downloading_bios">必要なBIOSをインポート中…</string>
     <string name="cloud_downloading_hint">インターネット接続が必要です。起動までの時間は回線の速度によって変わります。</string>
     <string name="cloud_stage_bios">BIOSをダウンロード中: %1$s</string>
-    <string name="cloud_stage_game">ゲームをダウンロード中: %1$s</string>
+    <string name="cloud_stage_game">ソースから読み込み中: %1$s</string>
     <string name="cloud_bios_saved">BIOSを端末に永久に保存しました。</string>
     <string name="cloud_error_offline">インターネット接続を確認してください。</string>
     <string name="cloud_save_permanent">端末に永久保存</string>
@@ -948,7 +944,7 @@
     <string name="arcade_daily_refill_timer">次の毎日5トークン補充まで: %1$s</string>
     <string name="arcade_daily_refill_full">毎日の補充基準を達成 · 最低5トークン</string>
     <string name="arcade_pass_section">RETROBIT 無制限クラウドパス</string>
-    <string name="arcade_pass_desc">トークンを消費せず、オンラインカタログの無制限ストリーミングと端末への保存を利用できます。パスの有効期間中はサポーター機能をすべて利用できます。</string>
+    <string name="arcade_pass_desc">トークンを消費せず、接続したJSONライブラリソースへの無制限アクセスとローカルのオフラインキャッシュを利用できます。パスの有効期間中はサポーター機能をすべて利用できます。</string>
     <string name="arcade_pass_monthly_title">月額パス</string>
     <string name="arcade_pass_yearly_title">年間VIPパス</string>
     <string name="arcade_badge_popular">一番人気</string>
@@ -965,7 +961,7 @@
     <string name="arcade_supporter_campaign_desc">一度の購入で、すべてのサポーター機能がずっと使えます！</string>
     <string name="arcade_supporter_campaign_owned">買い切りサポーターパック有効 ✓</string>
     <string name="arcade_pass_active_banner">無制限クラウドパス有効 ✓</string>
-    <string name="arcade_rules_strip">お手持ちのローカルROMやZIPは常に無料です。カタログ閲覧は0トークン · 配信は1トークン（キャッシュ済みなら0） · 本体への永久保存は3トークン。</string>
+    <string name="arcade_rules_strip">お手持ちのローカルファイルやZIPは常に無料です。ソース閲覧は0トークン · クラウド起動は1トークン（キャッシュ済みなら0） · オフラインキャッシュは3トークン。</string>
     <string name="arcade_sub_disclosure">定期購入は任意です。プランに応じてGoogle Playで毎月または毎年自動更新され、料金が請求されます。Google Playで解約しても、お支払い済みの期間が終わるまで利用できます。</string>
     <string name="arcade_tokens_needed">トークンが足りません（%1$d 必要）。アーケードショップでトークンを購入するか無制限パスを有効にしてください。</string>
     <string name="arcade_out_of_tokens_title">トークンがなくなりました！</string>
@@ -992,12 +988,23 @@
     <string name="catalog_browse">ゲームを選ぶ</string>
     <string name="catalog_sync_starting">カタログを読み込み中…</string>
     <string name="rom_tag_hack">ハック</string>
-    <string name="rom_tag_pirate">海賊版</string>
-    <string name="rom_tag_bootleg">ブートレグ</string>
-    <string name="rom_tag_unlicensed">非公認</string>
     <string name="rom_tag_homebrew">ホームブリュー</string>
     <string name="rom_tag_translation">翻訳</string>
-    <string name="player_speed_hold">L1 + R2 を長押し (1秒)</string>
+    <string name="player_speed_hold">L1+R1</string>
     <string name="import_zip_batch">アーカイブ %1$d / %2$d</string>
     <string name="cloud_connecting">接続中…</string>
+    <string name="cloud_region">地域 · %1$s</string>
+    <string name="cloud_metadata_unknown">不明</string>
+    <string name="cover_manager_check_cloud">クラウドのカバーを確認</string>
+    <string name="cloud_save_to_device">端末に保存</string>
+    <string name="storage_remove_online_catalog">オンラインカタログを削除</string>
+    <string name="storage_remove_by_console">機種別にゲームを削除</string>
+    <string name="storage_remove_catalog_confirm">カタログの参照先とクラウドゲームを削除しますか？端末内のゲームとセーブデータは残ります。</string>
+    <string name="storage_remove_console_confirm">この機種のゲームをライブラリから削除しますか？ROMとセーブデータは端末に残ります。</string>
+    <string name="storage_remove_action">削除</string>
+    <string name="storage_remove_console_help">セーブデータとBIOSファイルは端末に残ります。</string>
+    <string name="catalog_remove_source_confirm">このソースのクラウドゲームはライブラリから削除されます。端末内のゲームとセーブデータはそのまま残ります。</string>
+    <plurals name="external_import_invalid_skipped">
+        <item quantity="other">無効な項目を%d件スキップしました</item>
+    </plurals>
 </resources>

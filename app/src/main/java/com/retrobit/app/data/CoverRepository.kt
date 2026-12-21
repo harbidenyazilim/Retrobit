@@ -201,9 +201,6 @@ class CoverRepository(
         }
     }
 
-    private fun isIndexedSystem(consoleId: String, fileName: String): Boolean =
-        indexKeysForConsole(consoleId, fileName).any { it in INDEX_REPOS }
-
     private fun lookupInIndex(
         sysKeys: List<String>,
         rawNames: List<String>
@@ -490,17 +487,11 @@ class CoverRepository(
     }
 
     suspend fun coverForLibrary(game: LibraryGame): String? {
-        game.directCover()?.let { return it }
         if (!cacheLoaded) withContext(Dispatchers.IO) { ensureCacheLoaded() }
         val (known, cached) = peekLibraryCover(game)
         if (known) return cached
         val key = libraryKey(game)
         val effectiveFile = game.coverFileName()
-        if (!isIndexedSystem(game.consoleId, effectiveFile)) {
-            probed += key
-            logInfo("miss id=${game.id} sys=${game.consoleId} reason=$MISS_REASON_SYS_ABSENT")
-            return null
-        }
         // A visible offline hit must never queue behind a miss doing HEAD or wiki requests.
         val indexed = withContext(visibleIndex) { libraryIndexCovers(game) }
         if (indexed.isNotEmpty()) {
@@ -553,8 +544,7 @@ class CoverRepository(
         }
         if (url == null) {
             val catalog = gameRepository.findById(game.catalogId)
-                ?: gameRepository.matchByTitle(resolved)
-                    ?.takeIf { it.consoleId == game.consoleId }
+                ?: probeNames.firstNotNullOfOrNull { gameRepository.matchByTitle(it, game.consoleId) }
             if (catalog != null) {
                 url = catalogCover(catalog, budget)
                 if (url != null) hitSource = "catalog"
@@ -571,7 +561,7 @@ class CoverRepository(
             return url
         }
         // Transient offline errors and systems absent from the bundled index must not lock out
-        // the game in the 30-day negative miss cache.
+        // the game in the negative miss cache.
         if (offline || budget.offline) {
             logInfo("miss id=${game.id} sys=${game.consoleId} reason=$MISS_REASON_OFFLINE")
             return null
@@ -619,10 +609,10 @@ class CoverRepository(
 
     /** Instant cache/miss-log lookup without network I/O: (known, urlOrNull). */
     fun peekLibraryCover(game: LibraryGame): Pair<Boolean, String?> {
-        game.directCover()?.let { return true to it }
         val key = libraryKey(game)
         cachedLibraryCover(game, key)?.let { return true to it }
         if (key in probed || recentMiss(key)) return true to null
+        game.directCover()?.let { return true to it }
         return false to null
     }
 
@@ -1229,7 +1219,7 @@ class CoverRepository(
             return out.toList()
         }
 
-        private const val MISS_TTL_MS = 30L * 24 * 60 * 60 * 1000
+        private const val MISS_TTL_MS = 7L * 24 * 60 * 60 * 1000
         private val GALLERIES = listOf("Named_Boxarts", "Named_Titles", "Named_Snaps")
         private val REGION_TAGS = listOf(
             "USA", "Europe", "World", "Japan",

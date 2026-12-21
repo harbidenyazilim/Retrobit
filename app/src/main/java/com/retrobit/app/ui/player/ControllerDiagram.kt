@@ -58,7 +58,7 @@ internal fun mappedConsoleKeys(console: String, rom: String, preset: String, pre
 
 @Composable
 internal fun ControllerDiagram(console: String, title: String, rom: String, preset: String,
-                              prefs: GamepadPrefs, deviceLayout: String?) {
+                              prefs: GamepadPrefs, deviceLayout: String?, modifier: Modifier = Modifier) {
     val keys = remember(console, rom, preset, prefs, deviceLayout) {
         mappedConsoleKeys(console, rom, preset, prefs, deviceLayout)
     }
@@ -66,7 +66,7 @@ internal fun ControllerDiagram(console: String, title: String, rom: String, pres
     val description = remember(title, keys, dpad) {
         "$title · D-PAD → $dpad · " + buttons.joinToString(", ") { "${it.name} → ${keys[it.code]}" }
     }
-    Box(Modifier.fillMaxWidth().aspectRatio(480f / 224f).semantics { contentDescription = description }
+    Box(modifier.fillMaxWidth().aspectRatio(480f / 224f).semantics { contentDescription = description }
         .drawWithCache {
             val shell = android.graphics.Path().apply {
                 moveTo(80f, 39f)
@@ -115,7 +115,7 @@ internal fun ControllerDiagram(console: String, title: String, rom: String, pres
                 label("▲", 80f, 78f, muted, 20f)
                 label("▼", 80f, 141f, muted, 20f)
                 label(dpad, 80f, 110f, cyan, 74f)
-                label("L1 + R2   ·   1 s", 240f, 137f, muted, 100f, 14f)
+                label("L1 + R1", 240f, 137f, muted, 100f, 14f)
                 for (key in buttons) {
                     val target = keys.getValue(key.code)
                     val color = if (target == "–") muted else cyan

@@ -839,24 +839,9 @@ fun ConsoleWordmark(
 ) {
     val style = consoleStyle(console)
     val text = style.wordmark
-    if (LocalConstrained.current && LocalRetroTheme.current) {
+    if (LocalConstrained.current && size.value <= 24f) {
         Text(text, modifier = modifier, fontFamily = TechFont, fontWeight = FontWeight.Black,
             fontSize = size * 0.88f, lineHeight = size, color = Color.White, maxLines = 1, softWrap = false)
-        return
-    }
-    if (!LocalRetroTheme.current) {
-        Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
-            Text(
-                text,
-                fontWeight = FontWeight.Bold,
-                fontSize = size * 0.72f,
-                lineHeight = size * 0.9f,
-                letterSpacing = size * 0.05f,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
         return
     }
     RetroConsoleMark(console?.id, text, style.accent, size, showStrip, alignEnd, modifier)
@@ -1161,7 +1146,7 @@ fun RetroBackdrop(
         }
         val bakeWidth = (widthPx * bakeScale).toInt().coerceAtLeast(8)
         val bakeHeight = (heightPx * bakeScale).toInt().coerceAtLeast(8)
-        val bakeLines = scanlines && !constrained
+        val bakeLines = scanlines
         fun recipeFor(id: String?) = BackdropRecipe(
             id,
             effects.backdropFor(id),
@@ -1179,7 +1164,8 @@ fun RetroBackdrop(
             listOfNotNull(order.getOrNull(at - 1), order.getOrNull(at + 1), order.getOrNull(at + 2))
                 .forEach { bakedBackdrop(context, recipeFor(it)) }
         }
-        val artModifier = if (constrained) Modifier.fillMaxSize() else Modifier.fillMaxSize().graphicsLayer {
+        val centeredPortrait = !LocalIsTv.current && heightPx > widthPx
+        val artModifier = if (constrained || centeredPortrait) Modifier.fillMaxSize() else Modifier.fillMaxSize().graphicsLayer {
             val p = t?.value ?: 0.5f
             val s = if (handheld) 1.03f + 0.04f * p else 1.05f + 0.06f * p
             scaleX = s
@@ -1214,7 +1200,7 @@ fun RetroBackdrop(
                 modifier = Modifier.fillMaxSize()
             )
         }
-        if (handheld && !constrained) {
+        if (handheld) {
             Box(Modifier.fillMaxSize().lcdGrid())
             // Pale backlight band crossing the panel now and then, the pocket-screen tell.
             glare?.let { g ->

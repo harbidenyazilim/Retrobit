@@ -465,9 +465,9 @@ class RetroPlayerActivity : AppCompatActivity() {
         return handled
     }
 
-    private fun speedKey(device: Int, key: Int, down: Boolean, axis: Boolean = false) {
-        if (key != KeyEvent.KEYCODE_BUTTON_L1 && key != KeyEvent.KEYCODE_BUTTON_R2) return
-        if (controller.shoulders.update(device, key, down, axis)) {
+    private fun speedKey(device: Int, key: Int, down: Boolean) {
+        if (key != KeyEvent.KEYCODE_BUTTON_L1 && key != KeyEvent.KEYCODE_BUTTON_R1) return
+        if (controller.shoulders.update(device, key, down)) {
             controller.shoulders.startHold(device, lifecycleScope) {
                 if (hasWindowFocus() && gameplayInputActive() && !controller.emulationPaused) {
                     controller.onSpeedHold?.invoke()
@@ -920,9 +920,6 @@ class RetroPlayerActivity : AppCompatActivity() {
         val source = deviceId to key
         val target = port to gamepadKey(key, device)
         val previous = if (pressed) axisCoreTargets.put(source, target) else axisCoreTargets.remove(source)
-        if (key == KeyEvent.KEYCODE_BUTTON_R2 && pressed != (previous != null)) {
-            speedKey(deviceId, key, pressed, axis = true)
-        }
         var forwarded = false
         if (previous != null && previous != target) forwarded = syncCoreKey(view, previous)
         val targetForwarded = syncCoreKey(view, target, sampleMotionDeviceId = deviceId)

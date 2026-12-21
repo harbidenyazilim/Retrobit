@@ -64,7 +64,8 @@ internal fun Modifier.metallicShimmer(clock: State<Float>?, highlight: Color): M
             val t = clock.value
             if (t < 0.38f) {
                 val x = -width + (size.width + width) * (t / 0.38f)
-                translate(left = x) { drawRect(brush, size = band) }
+                val fade = (minOf(t, 0.38f - t) / 0.045f).coerceIn(0f, 1f)
+                translate(left = x) { drawRect(brush, size = band, alpha = fade) }
             }
         }
     }

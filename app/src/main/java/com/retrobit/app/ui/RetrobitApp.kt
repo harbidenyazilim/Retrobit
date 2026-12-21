@@ -1,8 +1,6 @@
 package com.retrobit.app.ui
 
 import com.retrobit.app.ui.components.LocalConstrained
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import com.retrobit.app.ui.components.LocalUiEffects
 import com.retrobit.app.data.SettingsData
 import com.retrobit.app.data.UiEffect
@@ -50,7 +48,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
@@ -64,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -160,7 +158,7 @@ fun RetrobitApp(vm: AppViewModel, onSelectRomFolder: () -> Unit) {
     PhonePadPairingDialog()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val isTv = rememberIsTv(settings.layoutMode)
-    val constrained = DeviceClass.isConstrained(LocalContext.current)
+    val constrained = DeviceClass.isConstrained(LocalContext.current) && !settings.coolAnimations
     // A tablet keeps the touch-first look but must still accept D-pad focus as soon as a pad is
     // connected, so "pad use" is broader than the TV layout flag.
     val padUse = isTv || rememberGamepadPresent()
@@ -182,8 +180,8 @@ fun RetrobitApp(vm: AppViewModel, onSelectRomFolder: () -> Unit) {
         com.retrobit.app.ui.components.LocalPadUse provides padUse,
         LocalSafeArea provides safe,
         LocalRetroTheme provides settings.retroTheme,
-        LocalConstrained provides (constrained || isTv),
-        LocalReducedMotion provides (settings.reducedMotion || constrained || isTv),
+        LocalConstrained provides constrained,
+        LocalReducedMotion provides settings.reducedMotion,
         LocalUiEffects provides settings,
         LocalContentColor provides MaterialTheme.colorScheme.onBackground
     ) {
@@ -234,7 +232,7 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
 
     LaunchedEffect(Unit) {
         vm.messages.collect { message ->
-            val text = context.getString(message.resId, *message.args.toTypedArray())
+            val text = message.text(context)
             if (message.playGameId != null) {
                 val result = snackbarHostState.showSnackbar(
                     text, actionLabel = context.getString(R.string.import_play_action),
@@ -247,6 +245,13 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
         }
     }
 
+    LaunchedEffect(lifecycleState, libraryLoaded) {
+        if (lifecycleState != Lifecycle.State.RESUMED || !libraryLoaded) return@LaunchedEffect
+        while (true) {
+            vm.refreshFeaturedTitles()
+            delay(60_000L)
+        }
+    }
     LaunchedEffect(lifecycleState) {
         if (lifecycleState == Lifecycle.State.RESUMED) vm.checkPendingReviewAndShop()
     }
@@ -262,11 +267,12 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
         }
     }
     if (!settingsLoaded || !libraryLoaded) {
-        StartupGate(error = libraryError, onRetry = vm::retryLibraryLoad)
+        if (libraryError) StartupGate(onRetry = vm::retryLibraryLoad)
+        else RetrobitSplashOverlay(onFinished = {}, waitingForLibrary = true)
         return
     }
 
-    // The branded intro always plays FIRST on cold launch — before Quick-Start / SetupScreen —
+    // The branded intro always plays FIRST on cold launch â€” before Quick-Start / SetupScreen â€”
     // and can be replayed on demand from About. Rendering a black gate while introVisible is true
     // guarantees SetupScreen never flashes underneath before IntroVideoActivity opens.
     var introVisible by remember { mutableStateOf(!settings.introShown) }
@@ -299,24 +305,25 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
         return
     }
 
-    // One owner for background indexing. On TV, let the first interactive frame draw
-    // before competing with navigation for CPU. Visible covers still load on demand.
-    val deferIndex = LocalConstrained.current
-    LaunchedEffect(lifecycleState, importing, deferIndex) {
-        if (lifecycleState != Lifecycle.State.RESUMED || importing) return@LaunchedEffect
-        try {
-            if (deferIndex) androidx.compose.runtime.withFrameNanos { }
-            vm.library.map { it.size }.distinctUntilChanged().collect {
-                vm.cancelPrefetch()
-                vm.prefetchCovers()
-            }
-        } finally {
-            vm.cancelPrefetch()
-        }
-    }
-
     val syncingCatalog by vm.syncingCatalog.collectAsStateWithLifecycle()
     val syncFinished by vm.catalogSyncFinished.collectAsStateWithLifecycle()
+    val deferIndex = LocalConstrained.current
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    val coverWorkActive = lifecycleState == Lifecycle.State.RESUMED && windowFocused &&
+        !importing && !syncingCatalog && !catalogVisible && !arcadeShopVisible &&
+        pendingExternalImport == null && settings.onboardingDone && currentRoute != "arcade"
+    val coverScreenKey = backStackEntry?.id
+    DisposableEffect(vm, coverWorkActive, deferIndex, coverScreenKey) {
+        vm.setCoverWorkActive(coverWorkActive, deferIndex, coverScreenKey)
+        onDispose { vm.setCoverWorkActive(false, deferIndex, coverScreenKey) }
+    }
+    LaunchedEffect(vm) {
+        vm.library.collect { vm.prefetchCovers() }
+    }
+    LaunchedEffect(vm, settings.customCovers) {
+        vm.hydrateKnownCovers()
+    }
+
     if (syncingCatalog) {
         LaunchedEffect(Unit) {
             catalogVisible = false
@@ -342,7 +349,7 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
             onConfirm = { vm.confirmExternalImport(request) },
             onCancel = { vm.cancelExternalImport(request) },
             onAddCloud = { vm.addCloudExternalImport(request) },
-            onConfirmCatalog = { syncMode -> vm.confirmExternalImport(request, syncMode) },
+            onConfirmCatalog = { syncMode, consoles -> vm.confirmExternalImport(request, syncMode, consoles) },
             hasUnlimitedCloud = arcadeWallet.hasUnlimitedPass)
     }
 
@@ -398,16 +405,22 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
     val attractEnabled = isTv && settings.supporterUnlocked && settings.attractMode &&
         !importing && !syncingCatalog && !catalogVisible && currentRoute != "arcade" && lifecycleState == Lifecycle.State.RESUMED
     val idle = remember { AttractIdleClock() }
-    val input = if (!attractEnabled) Modifier else Modifier
+    val input = Modifier
         .onPreviewKeyEvent { event ->
-            if (event.type == KeyEventType.KeyDown) idle.reset()
+            if (event.type == KeyEventType.KeyDown) {
+                if (attractEnabled) idle.reset()
+                vm.onCoverNavigation()
+            }
             false
         }
-        .pointerInput(idle) {
+        .pointerInput(idle, vm, attractEnabled) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.changes.any { it.pressed }) idle.reset()
+                    if (attractEnabled && event.changes.any { it.pressed }) idle.reset()
+                    if (event.changes.any { it.pressed || it.scrollDelta != androidx.compose.ui.geometry.Offset.Zero }) {
+                        vm.onCoverNavigation()
+                    }
                 }
             }
         }
@@ -417,18 +430,8 @@ private fun RetrobitAppContent(vm: AppViewModel, onSelectRomFolder: (() -> Unit)
             .background(if (settings.retroTheme) RetroInk else MaterialTheme.colorScheme.background)
             .then(input)
     ) {
-        val allowBackdropMotion = (currentRoute == null || currentRoute == "systems") && !constrained
-        val routeReducedMotion = settings.reducedMotion || !allowBackdropMotion
-        val routeUiEffects = remember(settings, allowBackdropMotion, constrained) {
-            when {
-                constrained -> settings.copy(disabledUiEffects = settings.disabledUiEffects + setOf(
-                    UiEffect.NAVIGATION.key, UiEffect.FOCUS.key, UiEffect.CAROUSEL.key,
-                    UiEffect.CONSOLE_DETAILS.key, UiEffect.BACKDROP_MOTION.key, UiEffect.BACKDROP_TRANSITION.key
-                ))
-                allowBackdropMotion -> settings
-                else -> settings.copy(disabledUiEffects = settings.disabledUiEffects + UiEffect.BACKDROP_MOTION.key)
-            }
-        }
+        val routeReducedMotion = settings.reducedMotion
+        val routeUiEffects = settings
         val cheap = !routeUiEffects.animates(UiEffect.NAVIGATION)
         NavigationLayout(constrained, routeUiEffects, routeReducedMotion) {
             NavHost(
@@ -799,7 +802,7 @@ private fun BoxScope.StatusBanners(vm: AppViewModel) {
                         modifier = Modifier.height(30.dp)
                     ) {
                         Text(
-                            supporterPrice?.let { "$it · ${stringResource(R.string.supporter_live_preview_unlock)}" }
+                            supporterPrice?.let { "$it Â· ${stringResource(R.string.supporter_live_preview_unlock)}" }
                                 ?: stringResource(R.string.supporter_live_preview_unlock),
                             style = MaterialTheme.typography.labelSmall,
                             color = pillGold,
@@ -812,7 +815,7 @@ private fun BoxScope.StatusBanners(vm: AppViewModel) {
                         modifier = Modifier.height(30.dp)
                     ) {
                         Text(
-                            "✕",
+                            "âœ•",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White.copy(alpha = 0.78f)
                         )
@@ -839,11 +842,9 @@ private fun BoxScope.StatusBanners(vm: AppViewModel) {
  * for the remote. Nothing is reset or deleted here.
  */
 @Composable
-private fun StartupGate(error: Boolean, onRetry: () -> Unit) {
+private fun StartupGate(onRetry: () -> Unit) {
     val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(error) {
-        if (error) runCatching { retryFocus.requestFocus() }
-    }
+    LaunchedEffect(Unit) { runCatching { retryFocus.requestFocus() } }
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center
@@ -872,15 +873,7 @@ private fun StartupGate(error: Boolean, onRetry: () -> Unit) {
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(20.dp))
-            if (!error) {
-                CircularProgressIndicator(strokeWidth = 3.dp)
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    stringResource(R.string.library_loading),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
+            run {
                 Text(
                     stringResource(R.string.library_load_error_title),
                     style = MaterialTheme.typography.titleLarge,

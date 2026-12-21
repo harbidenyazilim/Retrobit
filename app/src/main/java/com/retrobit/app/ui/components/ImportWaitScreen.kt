@@ -26,6 +26,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.retrobit.app.R
@@ -48,7 +52,8 @@ fun ImportProgressDetails(progress: ImportProgress?, accent: Color, modifier: Mo
         Text(
             importStageLabel(progress),
             style = MaterialTheme.typography.labelLarge,
-            color = accent
+            color = accent,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
         )
         if (fraction == null) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = accent)
@@ -99,7 +104,7 @@ fun ImportWaitScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(stringResource(R.string.import_library_title), style = MaterialTheme.typography.headlineSmall,
-                color = retroOnSurface())
+                color = retroOnSurface(), modifier = Modifier.semantics { heading() })
             Text(stringResource(R.string.import_library_locked), style = MaterialTheme.typography.bodyMedium,
                 color = retroOnSurface(0.78f))
             ImportProgressDetails(progress, accent, Modifier.fillMaxWidth())

@@ -61,7 +61,7 @@ private val SplashOut = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
  * Adapts duration on reduced-motion/constrained TV hardware and dismisses immediately on any input.
  */
 @Composable
-fun RetrobitSplashOverlay(onFinished: () -> Unit) {
+fun RetrobitSplashOverlay(onFinished: () -> Unit, waitingForLibrary: Boolean = false) {
     val reducedMotion = LocalReducedMotion.current
     val constrained = LocalConstrained.current
     val isTv = LocalIsTv.current
@@ -79,6 +79,15 @@ fun RetrobitSplashOverlay(onFinished: () -> Unit) {
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
+        if (waitingForLibrary) {
+            logoAlpha.snapTo(1f)
+            logoScale.snapTo(1f)
+            wordmarkAlpha.snapTo(1f)
+            wordmarkShift.snapTo(0f)
+            sloganAlpha.snapTo(1f)
+            dividerWidth.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (reducedMotion) {
             launch { logoAlpha.animateTo(1f, tween(220)) }
             launch { glowAlpha.animateTo(0.85f, tween(260)) }

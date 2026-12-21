@@ -141,7 +141,6 @@ import com.retrobit.app.ui.components.HintBlue
 import com.retrobit.app.ui.components.HintGreen
 import com.retrobit.app.ui.components.HintYellow
 import com.retrobit.app.ui.components.LocalIsTv
-import com.retrobit.app.ui.components.LocalPadUse
 import com.retrobit.app.ui.components.LocalRetroTheme
 import com.retrobit.app.ui.components.LocalSafeArea
 import com.retrobit.app.ui.components.LocalUiSounds
@@ -169,6 +168,7 @@ import com.retrobit.app.ui.theme.PixelFont
 import com.retrobit.app.ui.theme.Display
 import com.retrobit.app.ui.minigames.GameCornerArtwork
 import com.retrobit.app.ui.minigames.GameCornerBackdrop
+import com.retrobit.app.ui.components.sectionSwipe
 import com.retrobit.app.ui.minigames.TvCornerBackdrop
 import com.retrobit.app.ui.minigames.GameId
 import kotlinx.coroutines.delay
@@ -287,9 +287,6 @@ fun SystemsScreen(
     val settingsFocus = remember { FocusRequester() }
     val phonepadFocus = remember { FocusRequester() }
     val bannerPlayFocus = remember { FocusRequester() }
-    val selectHintFocus = remember { FocusRequester() }
-    val heroFocus = remember { FocusRequester() }
-    val padUse = LocalPadUse.current
     var carouselFocused by remember { mutableStateOf(false) }
     var focusedCardId by remember { mutableStateOf<String?>(null) }
     var headerFocused by remember { mutableStateOf(false) }
@@ -324,15 +321,6 @@ fun SystemsScreen(
 
     fun focusHeader() {
         runCatching { if (currentImporting) bannerPlayFocus.requestFocus() else favoritesFocus.requestFocus() }
-    }
-
-    fun focusSelectedAction() {
-        val target = when {
-            padUse -> selectHintFocus
-            currentImporting -> bannerPlayFocus
-            else -> heroFocus
-        }
-        runCatching { target.requestFocus() }
     }
 
     fun select(i: Int, requestFocus: Boolean = false) {
@@ -437,9 +425,11 @@ fun SystemsScreen(
         retryFocus()
     }
 
+    val swipeLauncher = !LocalIsTv.current && !importing
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            .sectionSwipe(swipeLauncher, index) { select(currentIndex() + it) }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || !screenFocused || currentImporting) {
                     return@onPreviewKeyEvent false
@@ -491,7 +481,7 @@ fun SystemsScreen(
             selected.console?.id?.let { lastConsoleBackdrop = it }
         }
         val backdrop: @Composable (Boolean) -> Unit = { gameCorner ->
-            if (gameCorner) GameCornerBackdrop(scanlines = !constrained && settings.uiScanlines)
+            if (gameCorner) GameCornerBackdrop(scanlines = settings.uiScanlines)
             else RetroBackdrop(selected.console?.id ?: lastConsoleBackdrop, scanlines = settings.uiScanlines, order = systemIds)
         }
         if (standardTv) {
@@ -710,7 +700,6 @@ fun SystemsScreen(
                     }
                     val heroClickModifier = Modifier
                         .weight(1f, fill = false)
-                        .focusRequester(heroFocus)
                         .onPreviewKeyEvent { event ->
                             if (event.key != Key.DirectionUp && event.key != Key.DirectionDown) {
                                 return@onPreviewKeyEvent false
@@ -883,7 +872,7 @@ fun SystemsScreen(
                                     true
                                 }
                                 Key.DirectionDown -> {
-                                    if (event.type == KeyEventType.KeyDown) focusSelectedAction()
+                                    if (event.type == KeyEventType.KeyDown) focusHeader()
                                     true
                                 }
                                 Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
@@ -908,10 +897,7 @@ fun SystemsScreen(
                                 }
                                 true
                             }
-                            Key.DirectionDown -> {
-                                if (event.type == KeyEventType.KeyDown) focusSelectedAction()
-                                true
-                            }
+                            Key.DirectionDown -> true
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                                 when (event.type) {
                                     KeyEventType.KeyDown -> confirmDown = true
@@ -956,13 +942,7 @@ fun SystemsScreen(
                         add(GamepadHint("START", stringResource(R.string.hint_menu), retroOnSurface(), onSettings))
                     }
                 },
-                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-                firstActionModifier = Modifier.focusRequester(selectHintFocus)
-                    .onPreviewKeyEvent { event ->
-                        if (event.key != Key.DirectionUp) return@onPreviewKeyEvent false
-                        if (event.type == KeyEventType.KeyDown) focusCarouselCard()
-                        true
-                    }
+                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
             )
         }
     }
@@ -1268,6 +1248,7 @@ internal fun LauncherCarousel(
                                 cardRequesters[entry.id] = requester
                                 onDispose { cardRequesters.remove(entry.id) }
                             }
+                            val cardDistance = remember(i) { derivedStateOf { abs(i - displayed).coerceAtMost(2) } }
                             SystemPanel(
                                 console = entry,
                                 count = if (entry.isGameCorner) GameId.entries.size else counts[entry.id] ?: 0,
@@ -1279,7 +1260,7 @@ internal fun LauncherCarousel(
                                 height = height,
                                 compact = false,
                                 modifier = Modifier.width(width),
-                                tvDistance = { abs(i - displayed) }
+                                tvDistance = { cardDistance.value }
                             )
                         }
                     }

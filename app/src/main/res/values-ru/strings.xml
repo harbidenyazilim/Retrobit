@@ -2,4 +2,18 @@
 <resources>
     <string name="import_rom_folder">Выбрать папку с ROM</string>
     <string name="player_cheats_busy">Поиск читов…</string>
+    <string name="cloud_save_to_device">Сохранить на устройстве</string>
+    <string name="storage_remove_online_catalog">Удалить онлайн-каталог</string>
+    <string name="storage_remove_by_console">Удалить игры по консолям</string>
+    <string name="storage_remove_catalog_confirm">Удалить источники и облачные игры? Локальные игры и сохранения останутся на устройстве.</string>
+    <string name="storage_remove_console_confirm">Удалить игры этой консоли из библиотеки? ROM и сохранения останутся на устройстве.</string>
+    <string name="storage_remove_action">Удалить</string>
+    <string name="storage_remove_console_help">Сохранения и файлы BIOS останутся на устройстве.</string>
+    <string name="catalog_remove_source_confirm">Облачные игры из этого источника будут удалены из библиотеки. Локальные игры и сохранения останутся на устройстве.</string>
+    <plurals name="external_import_invalid_skipped">
+        <item quantity="one">Пропущена %d недопустимая запись</item>
+        <item quantity="few">Пропущены %d недопустимые записи</item>
+        <item quantity="many">Пропущено %d недопустимых записей</item>
+        <item quantity="other">Пропущено %d недопустимых записей</item>
+    </plurals>
 </resources>

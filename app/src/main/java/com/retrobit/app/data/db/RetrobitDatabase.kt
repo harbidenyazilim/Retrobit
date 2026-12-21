@@ -167,6 +167,35 @@ class RetrobitDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NA
         return db.delete(TABLE_GAMES, "$COL_ID = ?", arrayOf(id)) > 0
     }
 
+    fun deleteCloudGames(ids: List<String>) {
+        val db = writableDatabase
+        val prefix = LibraryGame.CLOUD_ROM_PREFIX
+        db.beginTransaction()
+        try {
+            for (batch in ids.chunked(500)) {
+                val placeholders = batch.joinToString(",") { "?" }
+                db.delete(
+                    TABLE_GAMES,
+                    "substr($COL_PENDING_ENTRY, 1, ?) = ? AND $COL_ID IN ($placeholders)",
+                    (listOf(prefix.length.toString(), prefix) + batch).toTypedArray()
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun deleteLibrarySelection(consoleId: String?) {
+        if (consoleId != null) {
+            writableDatabase.delete(TABLE_GAMES, "$COL_CONSOLE_ID = ?", arrayOf(consoleId))
+        } else {
+            val prefix = LibraryGame.CLOUD_ROM_PREFIX
+            writableDatabase.delete(TABLE_GAMES, "substr($COL_PENDING_ENTRY, 1, ?) = ?",
+                arrayOf(prefix.length.toString(), prefix))
+        }
+    }
+
     fun clearAllGames() {
         val db = writableDatabase
         db.delete(TABLE_GAMES, null, null)

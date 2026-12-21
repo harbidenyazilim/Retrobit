@@ -3,6 +3,7 @@ package com.retrobit.app.data
 import android.content.Context
 import android.util.Log
 import com.retrobit.app.data.db.RetrobitDatabase
+import com.retrobit.app.data.external.CloudRoms
 import com.retrobit.app.data.external.decodeHtmlEntities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.util.UUID
 
@@ -240,6 +242,23 @@ class LibraryRepository(private val context: Context) {
         _library.value = games
     }
 
+    suspend fun removeLibrarySelection(consoleId: String?) = mutate {
+        db.deleteLibrarySelection(consoleId)
+        val games = db.getAllGames()
+        rebuildIdentityIndex(games)
+        _library.value = games
+    }
+
+    suspend fun removeCloudGamesFromCatalog(catalogUrl: String) = mutate {
+        val ids = cloudGameIdsFromCatalog(_library.value, catalogUrl)
+        if (ids.isNotEmpty()) {
+            db.deleteCloudGames(ids)
+            val games = db.getAllGames()
+            rebuildIdentityIndex(games)
+            _library.value = games
+        }
+    }
+
     suspend fun clearLibrary() = mutate {
         db.clearAllGames()
         identityIndex.clear()
@@ -332,6 +351,24 @@ class LibraryRepository(private val context: Context) {
     fun favoriteKey(catalogId: String) = "catalog:$catalogId"
 
     // endregion
+}
+
+internal fun cloudGameIdsFromCatalog(games: List<LibraryGame>, catalogUrl: String): List<String> {
+    fun sourceKey(url: String): String {
+        val address = url.toHttpUrlOrNull() ?: return url
+        // The payload stores the source URL itself. Explicit query parameters can identify different feeds.
+        return address.newBuilder()
+            .encodedPath(address.encodedPath.trimEnd('/').ifEmpty { "/" })
+            .encodedQuery(address.encodedQuery?.takeIf(String::isNotEmpty))
+            .build().toString()
+    }
+
+    val source = sourceKey(catalogUrl)
+    return games.mapNotNull { game ->
+        if (!game.isCloudRom) return@mapNotNull null
+        val url = CloudRoms.decode(game.pendingEntry)?.catalogUrl ?: return@mapNotNull null
+        game.id.takeIf { sourceKey(url) == source }
+    }
 }
 
 internal fun reconciledLibraryTitle(game: LibraryGame): String {

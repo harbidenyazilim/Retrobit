@@ -147,6 +147,28 @@ fun LibraryDetailScreen(
     val style = consoleStyle(console)
     var fileSize by remember { mutableLongStateOf(-2L) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val catalogPlatform = remember(game.id, game.pendingEntry, game.unpackedPath) { segaPlatform(vm, game) }
+    var archivePlatform by remember(game.filePath) { mutableStateOf<String?>(null) }
+    LaunchedEffect(game.filePath, game.consoleId, game.fileName, catalogPlatform) {
+        if (game.consoleId != "genesis" || catalogPlatform != null || game.isCloudRom) return@LaunchedEffect
+        val location = game.filePath
+        if (game.fileName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) !in setOf("zip", "7z") &&
+            location.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) !in setOf("zip", "7z")) return@LaunchedEffect
+        archivePlatform = withContext(Dispatchers.IO) {
+            val entries = if (location.startsWith("content://")) {
+                runCatching {
+                    com.retrobit.app.data.RomArchives.entriesDirect({
+                        val fd = checkNotNull(context.contentResolver.openFileDescriptor(android.net.Uri.parse(location), "r"))
+                        android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).channel
+                    }, maxCount = 32)
+                }.getOrDefault(emptyList())
+            } else {
+                com.retrobit.app.data.RomArchives.entries(java.io.File(location), maxCount = 32)
+            }
+            if (entries.size > 32) null else entries.mapNotNull { segaPlatformFromFilename(it.name) }.distinct().singleOrNull()
+        }
+    }
+    val platformName = catalogPlatform ?: archivePlatform
     val isIndexedArchive = game.filePath.startsWith("content://")
     LaunchedEffect(game.filePath, game.pendingEntry) {
         fileSize = withContext(Dispatchers.IO) {
@@ -183,7 +205,7 @@ fun LibraryDetailScreen(
 
         Column(Modifier.fillMaxSize().padding(safe)) {
             RetroTopBar(
-                title = (console?.localizedName(isTr) ?: game.consoleId).uppercase(java.util.Locale.ROOT),
+                title = (platformName ?: console?.localizedName(isTr) ?: game.consoleId).uppercase(java.util.Locale.ROOT),
                 subtitle = game.fileName.ifBlank { null },
                 accent = style.accent,
                 onBack = onBack
@@ -204,6 +226,7 @@ fun LibraryDetailScreen(
                     val previewWeight = if (largeTablet) 0.50f else 0.46f
                     Row(Modifier.fillMaxSize()) {
                         PreviewWithCover(
+                            onCoverUnavailable = { vm.recoverCatalogCover(game, it) },
                             snapUrl = snap,
                             console = console,
                             scanlines = settings.uiScanlines,
@@ -219,6 +242,7 @@ fun LibraryDetailScreen(
                             game = game,
                             library = library,
                             console = console,
+                            platformName = platformName,
                             style = style,
                             metadata = metadata,
                             exists = exists,
@@ -243,6 +267,7 @@ fun LibraryDetailScreen(
                     val heroCap = maxHeight * 0.86f
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         PreviewWithCover(
+                            onCoverUnavailable = { vm.recoverCatalogCover(game, it) },
                             snapUrl = snap,
                             console = console,
                             scanlines = settings.uiScanlines,
@@ -260,6 +285,7 @@ fun LibraryDetailScreen(
                             game = game,
                             library = library,
                             console = console,
+                            platformName = platformName,
                             style = style,
                             metadata = metadata,
                             exists = exists,
@@ -325,6 +351,7 @@ private fun DetailBody(
     game: LibraryGame,
     library: List<LibraryGame>,
     console: ConsoleInfo?,
+    platformName: String?,
     style: ConsoleStyle,
     metadata: GameMetadata?,
     exists: Boolean,
@@ -535,7 +562,7 @@ private fun DetailBody(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MetaCell(stringResource(R.string.console), console?.shortName ?: game.consoleId, style.accent, Modifier.weight(1f))
+            MetaCell(stringResource(R.string.console), platformName ?: console?.shortName ?: game.consoleId, style.accent, Modifier.weight(1f))
             MetaCell(stringResource(R.string.meta_format), game.formatLabel(), style.accent, Modifier.weight(1f))
             MetaCell(
                 stringResource(R.string.file_size),
@@ -732,3 +759,26 @@ private fun PlayButton(
         Text(label, style = MaterialTheme.typography.titleMedium, color = content)
     }
 }
+
+private fun segaPlatform(vm: AppViewModel, game: LibraryGame): String? {
+    if (game.consoleId != "genesis") return null
+    val item = vm.catalogItemFor(game)
+    val label = when (item?.platform?.lowercase(java.util.Locale.ROOT)) {
+        "gamegear" -> "Game Gear"
+        "mastersystem" -> "Master System"
+        "sg1000" -> "SG-1000"
+        "megadrive", "genesis" -> "Mega Drive"
+        else -> null
+    }
+    return label ?: sequenceOf(game.pendingEntry, game.unpackedPath, item?.filename, game.fileName, game.filePath)
+        .filterNotNull().firstNotNullOfOrNull(::segaPlatformFromFilename)
+}
+
+private fun segaPlatformFromFilename(path: String): String? =
+    when (path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
+        "gg" -> "Game Gear"
+        "sms" -> "Master System"
+        "sg" -> "SG-1000"
+        "md", "gen", "smd", "68k", "sgd" -> "Mega Drive"
+        else -> null
+    }

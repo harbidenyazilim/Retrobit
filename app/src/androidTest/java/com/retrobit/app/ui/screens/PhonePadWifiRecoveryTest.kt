@@ -1,7 +1,9 @@
 package com.retrobit.app.ui.screens
 
 import android.content.Intent
+import android.content.res.Resources
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
@@ -14,13 +16,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.retrobit.app.R
 import com.retrobit.app.data.ConsoleCatalog
+import com.retrobit.app.data.PhonePadConnectionMethod
 import java.io.Closeable
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -37,9 +40,11 @@ class PhonePadWifiRecoveryTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
+    private lateinit var activityResources: Resources
+
     @Test
     fun tvShowsWifiByDefaultAndKeepsTheStabilityNoteInBluetooth() {
-        ActivityScenario.launch<PhonePadActivity>(intent("receiver", "tv")).use {
+        launchPhonePad("receiver", "tv").use {
             compose.onNodeWithText(text(R.string.pad_wifi_method)).assertIsSelected()
             compose.onNodeWithText(text(R.string.pad_host_steps)).assertExists()
             compose.onNodeWithText(text(R.string.pad_waiting_title)).assertDoesNotExist()
@@ -47,21 +52,20 @@ class PhonePadWifiRecoveryTest {
             compose.onNodeWithText(text(R.string.pad_host_bluetooth)).assertExists()
             compose.onNodeWithText(text(R.string.pad_wifi_preferred)).assertExists()
         }
-        ActivityScenario.launch<PhonePadActivity>(intent("receiver", "tv")).use {
+        launchPhonePad("receiver", "tv").use {
             compose.onNodeWithText(text(R.string.pad_wifi_method)).assertIsSelected()
         }
     }
 
     @Test
     fun senderLongPressToolsAndDoubleBack() =
-        ActivityScenario.launch<PhonePadActivity>(intent("sender", "phone")).use { scenario ->
+        launchPhonePad("sender", "phone").use { scenario ->
             LocalPadHost().use { host ->
                 host.reply = true
-                compose.onNodeWithText(text(R.string.pad_lan_enter_code)).performClick()
-                enterText(R.string.pad_lan_code, host.code)
-                compose.onNodeWithText(text(R.string.pad_lan_join)).performScrollTo().performClick()
+                enterPairingCode(host.code)
+                compose.onNodeWithText(text(R.string.pad_lan_join)).performScrollTo().assertIsEnabled().performClick()
                 awaitText("PSP")
-                compose.onNodeWithText(text(R.string.pad_edit_layout)).performTouchInput { longClick(center) }
+                compose.onNodeWithText(text(R.string.pad_edit_layout)).performScrollTo().performTouchInput { longClick(center) }
                 compose.onNodeWithText(text(R.string.pad_save_layout)).assertExists()
                 compose.onNodeWithText(text(R.string.pad_cancel_layout)).performClick()
                 compose.onNodeWithText(text(R.string.pad_haptic_on)).performScrollTo().performTouchInput { longClick(center) }
@@ -120,13 +124,12 @@ class PhonePadWifiRecoveryTest {
 
     @Test
     fun keepsConsoleLayoutAcrossDisconnectAndAllowsReturningToPairing() =
-        ActivityScenario.launch<PhonePadActivity>(intent("sender", "phone")).use {
+        launchPhonePad("sender", "phone").use {
         LocalPadHost().use { host ->
             val join = text(R.string.pad_lan_join)
             val reconnecting = text(R.string.pad_lan_reconnecting)
-            compose.onNodeWithText(text(R.string.pad_lan_enter_code)).performClick()
-            enterText(R.string.pad_lan_code, host.code)
-            compose.onNodeWithText(join).performScrollTo().performClick()
+            enterPairingCode(host.code)
+            compose.onNodeWithText(join).performScrollTo().assertIsEnabled().performClick()
             awaitText(text(R.string.pad_lan_search))
 
             host.reply = true
@@ -160,16 +163,30 @@ class PhonePadWifiRecoveryTest {
         }
     }
 
-    private fun intent(role: String, layout: String) = Intent(
-        InstrumentationRegistry.getInstrumentation().targetContext, PhonePadActivity::class.java,
-    ).putExtra("role", role).putExtra("layout_mode", layout)
+    private fun launchPhonePad(role: String, layout: String): ActivityScenario<PhonePadActivity> {
+        val intent = Intent(
+            InstrumentationRegistry.getInstrumentation().targetContext, PhonePadActivity::class.java,
+        ).putExtra("role", role).putExtra("layout_mode", layout)
+        if (role == "sender") intent.putExtra("method", PhonePadConnectionMethod.WIFI.storedValue)
+        return ActivityScenario.launch<PhonePadActivity>(intent).also { scenario ->
+            scenario.onActivity { activityResources = it.resources }
+        }
+    }
 
-    private fun text(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
+    private fun text(id: Int) = activityResources.getString(id)
 
-    private fun enterText(id: Int, value: String) {
-        compose.onNode(hasText(text(id)) and hasSetTextAction())
-            .performScrollTo()
-            .performTextInput(value)
+    private fun enterPairingCode(value: String) {
+        val enterCode = text(R.string.pad_lan_enter_code)
+        awaitText(enterCode)
+        compose.onNodeWithText(text(R.string.pad_wifi_method)).assertIsSelected()
+        if (compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText(enterCode).performScrollTo().performClick()
+        }
+        val field = hasText(text(R.string.pad_lan_code)) and hasSetTextAction()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(field).fetchSemanticsNodes().size == 1
+        }
+        compose.onNode(field).performScrollTo().performTextReplacement(value)
     }
 
     private fun awaitText(label: String, present: Boolean = true) {

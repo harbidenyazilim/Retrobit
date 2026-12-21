@@ -309,7 +309,7 @@ fun ArcadeShopScreen(vm: AppViewModel, onClose: () -> Unit) {
     val reducedMotion = settings.reducedMotion
     val padUse = LocalPadUse.current
     val closeFocus = remember { FocusRequester() }
-    val clock = rememberShopClock(enabled = !constrained && !reducedMotion)
+    val clock = rememberShopClock(enabled = !reducedMotion)
     val colors = MaterialTheme.colorScheme
     val previewPrices = BuildConfig.PLAY_BILLING && prices.size < 6
 
@@ -331,14 +331,12 @@ fun ArcadeShopScreen(vm: AppViewModel, onClose: () -> Unit) {
                 border = BorderStroke(1.dp, colors.outlineVariant)
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val landscape = maxWidth >= maxHeight
-                    val scroll = !landscape && (maxWidth < 360.dp || maxHeight < 640.dp * LocalDensity.current.fontScale)
                     val wide = maxWidth >= 600.dp
-                    val gap = (maxHeight * 0.014f).coerceIn(4.dp, 12.dp)
-                    val supporterArtSize = (maxHeight * 0.12f).coerceIn(42.dp, if (wide) 86.dp else 58.dp)
+                    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                    val gap = if (wide) 12.dp else 8.dp
+                    val supporterArtSize = if (wide) 72.dp else 56.dp
                     Column(
                         Modifier.fillMaxSize()
-                            .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                             .padding(horizontal = if (wide) 16.dp else 8.dp, vertical = gap),
                         verticalArrangement = Arrangement.spacedBy(gap)
                     ) {
@@ -356,33 +354,39 @@ fun ArcadeShopScreen(vm: AppViewModel, onClose: () -> Unit) {
                         }
                         LaunchedEffect(padUse) { if (padUse) closeFocus.requestFocus() }
 
-                        CloudPassHeading(wallet.hasUnlimitedPass, previewPrices)
-                        CloudPassOffers(
-                            wide, wallet.hasUnlimitedPass, isTr, prices, clock, ::buy,
-                            if (scroll) Modifier.height(180.dp) else Modifier.weight(1.1f)
-                        )
-                        Column {
-                            ShopHeading(stringResource(R.string.arcade_packs_section))
-                            Text(
-                                stringResource(R.string.arcade_rules_strip),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                                .padding(bottom = gap),
+                            verticalArrangement = Arrangement.spacedBy(gap)
+                        ) {
+                            CloudPassHeading(wallet.hasUnlimitedPass, previewPrices)
+                            CloudPassOffers(
+                                wide, wallet.hasUnlimitedPass, isTr, prices, clock, ::buy,
+                                Modifier.height((if (wide) 166.dp else 204.dp) * fontScale)
+                            )
+                            Column {
+                                ShopHeading(stringResource(R.string.arcade_packs_section))
+                                Text(
+                                    stringResource(R.string.arcade_rules_strip),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant
+                                )
+                            }
+                            TokenOffers(wide, isTr, prices, clock, ::buy, fontScale)
+                            if (BuildConfig.SUPPORTER_TEST_UNLOCK) {
+                                ShopTestControls(wallet.hasUnlimitedPass, vm)
+                            }
+                            SupporterOffer(
+                                artSize = supporterArtSize,
+                                wide = wide,
+                                isTr = isTr,
+                                purchased = settings.supporterPackPurchased,
+                                includedWithPass = settings.supporterViaCloudPass,
+                                price = prices[ArcadeProducts.SUPPORTER_PACK],
+                                clock = clock,
+                                onBuy = { buy(ArcadeProducts.SUPPORTER_PACK) }
                             )
                         }
-                        TokenOffers(isTr, prices, clock, ::buy, if (scroll) Modifier.height(158.dp) else Modifier.weight(1f))
-                        if (BuildConfig.SUPPORTER_TEST_UNLOCK) {
-                            ShopTestControls(wallet.hasUnlimitedPass, vm)
-                        }
-                        SupporterOffer(
-                            artSize = supporterArtSize,
-                            wide = wide,
-                            isTr = isTr,
-                            purchased = settings.supporterPackPurchased,
-                            includedWithPass = settings.supporterViaCloudPass,
-                            price = prices[ArcadeProducts.SUPPORTER_PACK],
-                            clock = clock,
-                            onBuy = { buy(ArcadeProducts.SUPPORTER_PACK) }
-                        )
                     }
                     ShopCelebration(walletState, settingsState, settingsLoaded, constrained, reducedMotion)
                 }
@@ -659,28 +663,37 @@ private fun SupporterOffer(
 
 @Composable
 private fun TokenOffers(
+    wide: Boolean,
     isTr: Boolean,
     prices: Map<String, ArcadePrice>,
     clock: State<Float>?,
     onBuy: (String) -> Unit,
-    modifier: Modifier
+    fontScale: Float
 ) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val cardModifier = Modifier.weight(1f).fillMaxHeight()
+    val offers: @Composable (Modifier) -> Unit = { card ->
         TokenOffer(
             ArcadeProducts.TOKENS_25, R.drawable.shop_pack_tokens_25, stringResource(R.string.arcade_pack_25_title),
-            stringResource(R.string.arcade_pack_25_sub), GoldMid, isTr, prices, onBuy, cardModifier
+            stringResource(R.string.arcade_pack_25_sub), GoldMid, isTr, prices, onBuy, card, horizontal = !wide
         )
         TokenOffer(
             ArcadeProducts.TOKENS_100, R.drawable.shop_pack_tokens_100, stringResource(R.string.arcade_pack_100_title),
-            stringResource(R.string.arcade_pack_100_sub), Cyan, isTr, prices, onBuy, cardModifier,
-            badge = stringResource(R.string.arcade_badge_popular)
+            stringResource(R.string.arcade_pack_100_sub), Cyan, isTr, prices, onBuy, card,
+            badge = stringResource(R.string.arcade_badge_popular), horizontal = !wide
         )
         TokenOffer(
             ArcadeProducts.TOKENS_300, R.drawable.shop_pack_tokens_300, stringResource(R.string.arcade_pack_300_title),
-            stringResource(R.string.arcade_pack_300_sub), Emerald, isTr, prices, onBuy, cardModifier,
-            badge = stringResource(R.string.arcade_badge_jackpot), clock = clock
+            stringResource(R.string.arcade_pack_300_sub), Emerald, isTr, prices, onBuy, card,
+            badge = stringResource(R.string.arcade_badge_jackpot), clock = clock, horizontal = !wide
         )
+    }
+    if (wide) {
+        Row(Modifier.fillMaxWidth().height(198.dp * fontScale), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            offers(Modifier.weight(1f).fillMaxHeight())
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            offers(Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -696,15 +709,33 @@ private fun TokenOffer(
     onBuy: (String) -> Unit,
     modifier: Modifier,
     badge: String? = null,
-    clock: State<Float>? = null
+    clock: State<Float>? = null,
+    horizontal: Boolean = false
 ) {
     val price = prices[product]
     ShopCard(accent, price != null, { onBuy(product) }, modifier, clock) {
-        ShopArtStage(artwork, accent, Modifier.fillMaxWidth().weight(1f), clock = clock)
-        ShopHeading(title)
-        if (badge != null) ShopBadge(badge, GoldLight, clock)
-        Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ShopPrice(price?.formatted ?: examplePrice(product, isTr).formatted, accent, price != null, price == null)
+        val details: @Composable () -> Unit = {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                ArcadeCoinIcon(15.dp)
+                ShopHeading(title)
+            }
+            if (badge != null) ShopBadge(badge, GoldLight, clock)
+            Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ShopPrice(price?.formatted ?: examplePrice(product, isTr).formatted, accent, price != null, price == null)
+        }
+        if (horizontal) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ShopArtStage(artwork, accent, Modifier.size(84.dp), clock = clock)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) { details() }
+            }
+        } else {
+            ShopArtStage(artwork, accent, Modifier.fillMaxWidth().weight(1f), clock = clock)
+            details()
+        }
     }
 }
 

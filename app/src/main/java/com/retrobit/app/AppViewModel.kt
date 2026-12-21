@@ -2,6 +2,7 @@ package com.retrobit.app
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -21,6 +22,7 @@ import com.retrobit.app.data.DeviceClass
 import com.retrobit.app.data.EmulatorInfo
 import com.retrobit.app.data.EmulatorManager
 import com.retrobit.app.data.GameMetadata
+import com.retrobit.app.data.GameRepository
 import com.retrobit.app.data.ImportProgress
 import com.retrobit.app.data.ImportIssue
 import com.retrobit.app.data.ImportResult
@@ -52,7 +54,6 @@ import com.retrobit.app.data.ArcadeWalletState
 import com.retrobit.app.ui.player.RetroPlayerActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -76,7 +77,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -94,8 +97,18 @@ data class UiMessage(
     @StringRes val resId: Int,
     val args: List<Any> = emptyList(),
     /** When non-null, the snackbar shows a "Play" action that navigates to this game. */
-    val playGameId: String? = null
-)
+    val playGameId: String? = null,
+    val skippedInvalidCount: Int = 0
+) {
+    fun text(context: Context): String {
+        val message = context.getString(resId, *args.toTypedArray())
+        if (skippedInvalidCount == 0) return message
+        val skipped = context.resources.getQuantityString(
+            R.plurals.external_import_invalid_skipped, skippedInvalidCount, skippedInvalidCount
+        )
+        return "$message\n$skipped"
+    }
+}
 
 @get:StringRes
 internal val ExternalImportValidationException.messageResId: Int
@@ -240,13 +253,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val coverLoading = mutableSetOf<String>()
+    private val unavailableCatalogCovers = mutableSetOf<String>()
     private var prefetchJob: Job? = null
-    private var hydrationJob: Job? = null
+    private var prefetchBatchJob: Job? = null
+    private val coverWorkMutex = Mutex()
+    private var coverWorkActive = false
+    private var coverScreenKey: String? = null
+    private var coverQuietMs = 750L
+    private var coverBatchSize = 64
+    private var coverIdleUntil = 0L
+    private var coverSnapshot: List<LibraryGame> = emptyList()
+    private var coverCustomSnapshot: Map<String, String> = emptyMap()
+    private var coverCursor = 0
+    private var foregroundCoverOperations = 0
+    private var nearbyCoverUrls: List<String> = emptyList()
+    private var nearbyCoverCursor = 0
 
     private val _gameMetadata = MutableStateFlow<Map<String, GameMetadata>>(emptyMap())
     val gameMetadata: StateFlow<Map<String, GameMetadata>> = _gameMetadata.asStateFlow()
 
-    private fun catalogItemFor(game: LibraryGame): RbPackItem? =
+    fun catalogItemFor(game: LibraryGame): RbPackItem? =
         if (game.isCloudRom) externalImporter.decodeCloudPayload(game.pendingEntry)?.item else null
 
     suspend fun catalogTagsFor(game: LibraryGame): List<String> = withContext(Dispatchers.IO) {
@@ -371,19 +397,116 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // region library
 
+    private val FEATURED_DIACRITICS = Regex("\\p{M}+")
+    private val FEATURED_PUNCTUATION = Regex("[^a-z0-9]+")
+    private val featuredTitles by lazy {
+        runCatching {
+            app.assets.open("featured-games.json").bufferedReader().use { parseFeaturedTitles(it.readText()) }
+        }.getOrDefault(emptyMap())
+    }
+
+    private val _liveFeaturedTitles = MutableStateFlow<Map<String, List<Pair<String, Int>>>?>(null)
+    val liveFeaturedTitles = _liveFeaturedTitles.asStateFlow()
+    private var featuredAttemptAt = -600_000L
+
+    private fun parseFeaturedTitles(body: String): Map<String, List<Pair<String, Int>>> {
+        val json = org.json.JSONObject(body)
+        return json.keys().asSequence().associateWith { console ->
+            val titles = json.getJSONArray(console)
+            require(titles.length() <= 500)
+            (0 until titles.length()).map { index ->
+                featuredKey(titles.getString(index)).also { require(it.isNotBlank()) } to index + 1
+            }.sortedByDescending { it.first.length }
+        }.also { require(it.isNotEmpty() && it.keys.all { id -> ConsoleCatalog.get(id) != null }) }
+    }
+
+    suspend fun refreshFeaturedTitles() {
+        if (library.value.none { it.isCloudRom }) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - featuredAttemptAt < 600_000L) return
+        featuredAttemptAt = now
+        val live = withContext(Dispatchers.IO) {
+            val disk = android.util.AtomicFile(File(app.cacheDir, "official-featured-games.json"))
+            if (_liveFeaturedTitles.value == null) {
+                runCatching { parseFeaturedTitles(disk.readFully().decodeToString()) }.getOrNull()
+                    ?.let { _liveFeaturedTitles.value = it }
+            }
+            val request = okhttp3.Request.Builder()
+                .url("https://retrobit-rom.pages.dev/featured-games.json")
+                .build()
+            try {
+                container.httpClient.newCall(request).execute().use { response ->
+                    val source = response.body?.source() ?: return@use null
+                    if (!response.isSuccessful || response.request.url.host != "retrobit-rom.pages.dev" ||
+                        source.request(128L * 1024L + 1)) return@use null
+                    val text = source.readUtf8()
+                    val ranks = parseFeaturedTitles(text)
+                    runCatching {
+                        val stream = disk.startWrite()
+                        try {
+                            stream.write(text.encodeToByteArray())
+                            disk.finishWrite(stream)
+                        } catch (error: java.io.IOException) {
+                            disk.failWrite(stream)
+                            throw error
+                        }
+                    }
+                    ranks
+                }
+            } catch (_: java.io.IOException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: org.json.JSONException) {
+                null
+            }
+        }
+        if (live != null) _liveFeaturedTitles.value = live
+    }
+
+    private fun featuredKey(title: String): String =
+        java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKD)
+            .replace(FEATURED_DIACRITICS, "")
+            .lowercase(Locale.ROOT).replace("&", " and ")
+            .replace(FEATURED_PUNCTUATION, " ").trim().removePrefix("the ")
+
+    fun featuredGameRank(
+        game: LibraryGame,
+        live: Map<String, List<Pair<String, Int>>>? = _liveFeaturedTitles.value
+    ): Int {
+        fun match(title: String, index: Map<String, List<Pair<String, Int>>>): Int {
+            val key = featuredKey(title)
+            return index[game.consoleId]?.firstOrNull { (prefix, _) ->
+                key == prefix || (key.startsWith("$prefix ") &&
+                    !GameRepository.SEQUEL_START.containsMatchIn(key.substring(prefix.length + 1)))
+            }?.second ?: Int.MAX_VALUE
+        }
+        if (game.isCloudRom) {
+            val payload = externalImporter.decodeCloudPayload(game.pendingEntry)
+            val source = payload?.catalogUrl ?: payload?.item?.url
+            val uri = source?.let { runCatching { java.net.URI(it) }.getOrNull() }
+            val official = uri?.scheme.equals("https", true) &&
+                uri?.host.equals("retrobit-rom.pages.dev", true) && uri?.port in listOf(-1, 443)
+            if (official && live != null) return match(payload?.item?.title ?: game.title, live)
+            payload?.item?.featuredRank?.takeIf { it > 0 }?.let { return it }
+        }
+        return match(game.title, featuredTitles)
+    }
+
     fun consoleGameCount(consoleId: String): Int = library.value.count { it.consoleId == consoleId }
 
     fun ensureCover(game: LibraryGame) {
         if (_importing.value) return
+        onCoverNavigation()
         val key = "lib:${game.id}"
         val custom = settings.value.customCovers[game.id]?.takeIf { it.isNotBlank() }
         if (custom != null) {
             if (_coverUrls.value[key] != custom) _coverUrls.update { it + (key to custom) }
             return
         }
-        if (game.coverUrl != null) return
         val (known, cached) = coverRepository.peekLibraryCover(game)
         if (known) {
+            if (cached != null && cached == game.coverUrl?.trim()) return
             if (_coverUrls.value[key] != cached || !_coverUrls.value.containsKey(key)) {
                 _coverUrls.update { it + (key to cached) }
             }
@@ -401,32 +524,62 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Seeds cached hits, custom covers, and instant offline-indexed covers off the UI thread. */
-    fun hydrateKnownCovers() {
-        val snapshot = library.value
-        if (snapshot.isEmpty() || _importing.value) return
-        val customMap = settings.value.customCovers
-        hydrationJob?.cancel()
-        hydrationJob = viewModelScope.launch(Dispatchers.Default + vmErrorHandler) {
-            coverRepository.ensureCacheLoaded()
-            val currentCovers = _coverUrls.value
-            val batch = HashMap<String, String?>()
-            for (game in snapshot) {
-                if (!isActive) return@launch
-                val key = "lib:${game.id}"
-                val custom = customMap[game.id]?.takeIf { File(it).exists() }
-                if (custom != null) {
-                    if (currentCovers[key] != custom) batch[key] = custom
-                    continue
-                }
-                if (game.coverUrl != null) continue
-                val (known, url) = coverRepository.peekLibraryCover(game)
-                if (known && (!currentCovers.containsKey(key) || currentCovers[key] != url)) {
-                    batch[key] = url
-                }
+    fun recoverCatalogCover(game: LibraryGame, failedUrl: String) {
+        val key = "lib:${game.id}"
+        if (!game.isCloudRom || game.coverUrl?.trim() != failedUrl.trim() ||
+            !settings.value.customCovers[game.id].isNullOrBlank() || _importing.value ||
+            key in coverLoading || !unavailableCatalogCovers.add(key)
+        ) return
+        onCoverNavigation()
+        coverLoading.add(key)
+        viewModelScope.launch(vmErrorHandler) {
+            try {
+                val replacement = coverRepository.coverForLibrary(game.copy(coverUrl = null))
+                _coverUrls.update { it + (key to replacement?.takeUnless { url -> url == failedUrl }) }
+                _coverScanAt.value = System.currentTimeMillis()
+            } finally {
+                coverLoading.remove(key)
             }
-            if (batch.isNotEmpty()) _coverUrls.update { it + batch }
         }
+    }
+
+    /** Check a small, user-requested batch through the same image cache as the shelf. */
+    suspend fun auditCloudCover(game: LibraryGame): Boolean {
+        if (_importing.value || !game.isCloudRom) return false
+        val url = coverLink(game)?.trim() ?: return true
+        if (!url.startsWith("https://", ignoreCase = true)) return true
+        val result = app.imageLoader.execute(
+            ImageRequest.Builder(app).data(url).diskCacheKey(url).size(160)
+                .memoryCachePolicy(CachePolicy.DISABLED).build()
+        )
+        val failure = (result as? coil.request.ErrorResult)?.throwable
+        val status = (failure as? coil.network.HttpException)?.response?.code
+        if (status == 404 || status == 410) recoverCatalogCover(game, url)
+        return failure == null || status != null
+    }
+
+    fun hydrateKnownCovers() = prefetchCovers()
+
+    fun setCoverWorkActive(active: Boolean, constrained: Boolean, screenKey: String?) {
+        coverQuietMs = if (constrained) 750L else 350L
+        coverBatchSize = if (constrained) 64 else 128
+        if (coverScreenKey != screenKey) {
+            coverScreenKey = screenKey
+            nearbyCoverUrls = emptyList()
+            nearbyCoverCursor = 0
+        }
+        coverWorkActive = active
+        if (active) {
+            onCoverNavigation()
+            prefetchCovers()
+        } else {
+            cancelPrefetch()
+        }
+    }
+
+    fun onCoverNavigation() {
+        coverIdleUntil = android.os.SystemClock.uptimeMillis() + coverQuietMs
+        prefetchBatchJob?.cancel()
     }
 
     fun isMissingCover(
@@ -436,7 +589,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         val custom = currentSettings.customCovers[game.id]
         if (!custom.isNullOrBlank()) return false
-        if (!game.coverUrl.isNullOrBlank()) return false
+        if (!covers.containsKey("lib:${game.id}") && !game.coverUrl.isNullOrBlank()) return false
         return covers["lib:${game.id}"].isNullOrBlank()
     }
 
@@ -447,46 +600,153 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         covers: Map<String, String?> = _coverUrls.value
     ): String? =
         currentSettings.customCovers[game.id]?.takeIf { it.isNotBlank() }
-            ?: covers["lib:${game.id}"]
-            ?: game.coverUrl
+            ?: "lib:${game.id}".let { key -> if (covers.containsKey(key)) covers[key] else game.coverUrl }
 
-    /** Only index the current snapshot. Visible misses still use ensureCover. */
     fun prefetchCovers() {
+        if (_importing.value || _syncingCatalog.value) return
         val snapshot = library.value
-        if (snapshot.isEmpty() || prefetchJob?.isActive == true || _importing.value) return
-        hydrateKnownCovers()
-        prefetchJob = viewModelScope.launch(Dispatchers.Default + vmErrorHandler) {
-            if (!isActive || _importing.value) return@launch
-            val resolved = coverRepository.resolveIndexedBatch(snapshot)
-            if (resolved.isNotEmpty()) {
-                _coverUrls.update { current ->
-                    val merged = HashMap(current)
-                    for ((k, v) in resolved) {
-                        if (merged[k].isNullOrBlank()) merged[k] = v
-                    }
-                    merged
+        val customMap = settings.value.customCovers
+        val changed = snapshot !== coverSnapshot || customMap != coverCustomSnapshot
+        if (changed) cancelPrefetch()
+        if (!coverWorkActive || (!changed && prefetchJob?.isActive == true) ||
+            (!changed && coverCursor >= snapshot.size && nearbyCoverCursor >= nearbyCoverUrls.size)
+        ) return
+        val previous = prefetchJob
+        prefetchJob = viewModelScope.launch(vmErrorHandler) {
+            // A cancelled IO batch must finish unwinding before its replacement starts.
+            previous?.join()
+            var reconcile = changed
+            while (coverWorkActive && !_importing.value && !_syncingCatalog.value) {
+                val remaining = coverIdleUntil - android.os.SystemClock.uptimeMillis()
+                if (remaining > 0 || coverLoading.isNotEmpty() || foregroundCoverOperations > 0) {
+                    delay(if (remaining > 0) remaining else coverQuietMs)
+                    continue
                 }
+                if (reconcile) {
+                    val previousSnapshot = coverSnapshot
+                    val sameLibrary = snapshot === previousSnapshot || withContext(Dispatchers.Default) {
+                        snapshot == previousSnapshot
+                    }
+                    if (!sameLibrary || customMap != coverCustomSnapshot) coverCursor = 0
+                    coverSnapshot = snapshot
+                    coverCustomSnapshot = customMap
+                    if (snapshot.isEmpty()) {
+                        nearbyCoverUrls = emptyList()
+                        nearbyCoverCursor = 0
+                    }
+                    reconcile = false
+                    continue
+                }
+                val nearby = nearbyCoverUrls
+                val nearbyUrl = nearby.getOrNull(nearbyCoverCursor)
+                val first = coverCursor
+                if (nearbyUrl == null && first >= snapshot.size) break
+                val end = (first + coverBatchSize).coerceAtMost(snapshot.size)
+                var completed = false
+                val work = launch(Dispatchers.IO) batchWork@ {
+                    coverWorkMutex.withLock {
+                        currentCoroutineContext().ensureActive()
+                        if (nearbyUrl != null) {
+                            app.imageLoader.execute(
+                                ImageRequest.Builder(app).data(nearbyUrl)
+                                    .diskCacheKey(nearbyUrl).size(192)
+                                    .memoryCachePolicy(CachePolicy.DISABLED).build()
+                            )
+                        } else {
+                            coverRepository.ensureCacheLoaded()
+                            val currentCovers = _coverUrls.value
+                            val batch = HashMap<String, String?>()
+                            val candidates = ArrayList<LibraryGame>(end - first)
+                            for (index in first until end) {
+                                currentCoroutineContext().ensureActive()
+                                val game = snapshot[index]
+                                val key = "lib:${game.id}"
+                                val custom = customMap[game.id]?.takeIf { File(it).exists() }
+                                if (custom != null) {
+                                    if (currentCovers[key] != custom) batch[key] = custom
+                                    continue
+                                }
+                                val (known, url) = coverRepository.peekLibraryCover(game)
+                                if (url != game.coverUrl?.trim() || url.isNullOrBlank()) {
+                                    if (known && (!currentCovers.containsKey(key) || currentCovers[key] != url)) {
+                                        batch[key] = url
+                                    }
+                                }
+                                val effective = if (batch.containsKey(key)) batch[key] else currentCovers[key]
+                                if (customMap[game.id].isNullOrBlank() &&
+                                    url.isNullOrBlank() && effective.isNullOrBlank()
+                                ) candidates += game
+                            }
+                            if (candidates.isNotEmpty()) {
+                                val resolved = coverRepository.resolveIndexedBatch(candidates)
+                                for ((key, url) in resolved) {
+                                    val effective = if (batch.containsKey(key)) batch[key] else currentCovers[key]
+                                    if (effective.isNullOrBlank()) batch[key] = url
+                                }
+                            }
+                            currentCoroutineContext().ensureActive()
+                            if (library.value !== snapshot || settings.value.customCovers != customMap ||
+                                _importing.value || _syncingCatalog.value
+                            ) return@batchWork
+                            if (batch.isNotEmpty()) _coverUrls.update { current ->
+                                val updates = batch.filter { (key, url) ->
+                                    current[key] == currentCovers[key] &&
+                                        current.containsKey(key) == currentCovers.containsKey(key) &&
+                                        (!current.containsKey(key) || current[key] != url)
+                                }
+                                if (updates.isEmpty()) current else current + updates
+                            }
+                        }
+                        currentCoroutineContext().ensureActive()
+                        completed = true
+                    }
+                }
+                prefetchBatchJob = work
+                try {
+                    work.join()
+                } finally {
+                    prefetchBatchJob = null
+                }
+                if (completed) {
+                    if (nearbyUrl != null) {
+                        if (nearbyCoverUrls === nearby) nearbyCoverCursor++
+                    } else {
+                        coverCursor = end
+                        if (end == snapshot.size) _coverScanAt.value = System.currentTimeMillis()
+                    }
+                }
+                delay(PREFETCH_GAP_MS)
             }
-            _coverScanAt.value = System.currentTimeMillis()
         }
     }
 
     fun cancelPrefetch() {
-        hydrationJob?.cancel()
-        hydrationJob = null
+        prefetchBatchJob?.cancel()
         prefetchJob?.cancel()
-        prefetchJob = null
     }
 
     /** Re-runs artwork lookup for one game; returns true when a cover was found. */
     suspend fun retryCover(game: LibraryGame): Boolean {
-        val key = "lib:${game.id}"
-        coverRepository.forgetLibraryCover(game.id, game.catalogId)
-        val url = runCatching { coverRepository.coverForLibrary(game) }.getOrNull()
-        _coverUrls.update { it + (key to url) }
-        _coverScanAt.value = System.currentTimeMillis()
-        if (!url.isNullOrBlank()) warmImageCache(url)
-        return !url.isNullOrBlank()
+        onCoverNavigation()
+        foregroundCoverOperations++
+        try {
+            val key = "lib:${game.id}"
+            coverRepository.forgetLibraryCover(game.id, game.catalogId)
+            val source = if (game.isCloudRom && isMissingCover(game)) game.copy(coverUrl = null) else game
+            val url = try {
+                coverRepository.coverForLibrary(source)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            _coverUrls.update { it + (key to url) }
+            _coverScanAt.value = System.currentTimeMillis()
+            if (!url.isNullOrBlank()) warmImageCache(url)
+            return !url.isNullOrBlank()
+        } finally {
+            foregroundCoverOperations--
+        }
     }
 
     private fun warmImageCache(link: String) {
@@ -498,6 +758,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     .build()
             )
         }
+    }
+
+    /** Warm only the next row of already-resolved covers while the list is idle. */
+    suspend fun cacheNearbyCovers(games: List<LibraryGame>) {
+        if (!coverWorkActive || _importing.value || _syncingCatalog.value) return
+        val covers = _coverUrls.value
+        val prefs = settings.value
+        val urls = games.mapNotNull { coverLink(it, prefs, covers)?.trim() }
+            .filter { it.startsWith("https://", ignoreCase = true) }.distinct()
+        if (urls == nearbyCoverUrls) return
+        nearbyCoverUrls = urls
+        nearbyCoverCursor = 0
+        prefetchBatchJob?.cancel()
+        prefetchCovers()
     }
 
     fun setCustomCover(gameId: String, uri: Uri) {
@@ -723,9 +997,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull() == true
     }
 
+    private val catalogLibraryMutex = Mutex()
+
     suspend fun addCustomCatalogSource(url: String, name: String): CustomCatalogSource {
         val source = ExternalImportValidator(settings.value.allowExternalLocalNetwork).source(url, name)
-        settingsRepository.addCustomCatalogSource(source)
+        catalogLibraryMutex.withLock { settingsRepository.addCustomCatalogSource(source) }
         return source
     }
 
@@ -734,8 +1010,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeCustomCatalogSource(source: CustomCatalogSource) {
-        viewModelScope.launch(vmErrorHandler) { settingsRepository.removeCustomCatalogSource(source) }
+        viewModelScope.launch(vmErrorHandler) {
+            catalogLibraryMutex.withLock {
+                libraryRepository.removeCloudGamesFromCatalog(source.url)
+                settingsRepository.removeCustomCatalogSource(source)
+                if (_openCatalogSource.value?.url == source.url) _openCatalogSource.value = null
+            }
+            refreshStorage()
+        }
     }
+
+    private suspend fun addCatalogCloudGames(games: List<LibraryGame>, catalogUrl: String?): List<LibraryGame>? =
+        catalogLibraryMutex.withLock {
+            if (catalogUrl != null && !settingsRepository.hasCustomCatalogSource(catalogUrl)) return@withLock null
+            libraryRepository.addLibraryGames(games)
+        }
 
     fun setAllowExternalLocalNetwork(allowed: Boolean) {
         viewModelScope.launch(vmErrorHandler) { settingsRepository.setAllowExternalLocalNetwork(allowed) }
@@ -833,16 +1122,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()
                 }
             }
+            val skippedInvalidCount = entries.size - games.size
             if (games.isNotEmpty()) {
-                val added = libraryRepository.addLibraryGames(games)
+                val added = addCatalogCloudGames(games, entries.first().second) ?: return@launch
                 val targetGame = added.firstOrNull() ?: games.first()
-                emit(R.string.cloud_game_added, if (added.isNotEmpty()) added.size else games.size)
+                emit(R.string.cloud_game_added, if (added.isNotEmpty()) added.size else games.size,
+                    skippedInvalidCount = skippedInvalidCount)
                 refreshStorage()
                 if (request is ExternalImportRequest.Rom) {
                     playLibrary(targetGame)
                 }
             } else {
-                emit(R.string.external_import_invalid)
+                emit(R.string.external_import_invalid, skippedInvalidCount = skippedInvalidCount)
             }
         }
     }
@@ -883,12 +1174,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()
                 }
             }
+            val skippedInvalidCount = items.size - games.size
             if (games.isNotEmpty()) {
-                val added = libraryRepository.addLibraryGames(games)
-                emit(R.string.cloud_game_added, if (added.isNotEmpty()) added.size else games.size)
+                val added = addCatalogCloudGames(games, catalogUrl) ?: return@launch
+                emit(R.string.cloud_game_added, if (added.isNotEmpty()) added.size else games.size,
+                    skippedInvalidCount = skippedInvalidCount)
                 refreshStorage()
             } else {
-                emit(R.string.external_import_invalid)
+                emit(R.string.external_import_invalid, skippedInvalidCount = skippedInvalidCount)
             }
         }
     }
@@ -1008,21 +1301,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncCatalogToShelf(
         source: CustomCatalogSource,
-        mode: com.retrobit.app.data.external.CatalogShelfSyncMode
+        mode: com.retrobit.app.data.external.CatalogShelfSyncMode,
+        consoles: Set<String> = emptySet()
     ) {
         if (mode == com.retrobit.app.data.external.CatalogShelfSyncMode.NONE || _syncingCatalog.value) return
+        cancelPrefetch()
         _syncingCatalog.value = true
         catalogSyncCancelledByUser = false
         _catalogSyncProgress.value = com.retrobit.app.data.external.CatalogShelfSyncProgress(0, 0, 0)
         catalogSyncJob = viewModelScope.launch(vmErrorHandler) {
             var totalAdded = 0
             try {
-                externalImporter.fetchCatalogShelfPages(
+                val skippedInvalidCount = externalImporter.fetchCatalogShelfPages(
                     source = source,
                     allowLocalNetwork = settings.value.allowExternalLocalNetwork,
-                    verifiedOnly = mode == com.retrobit.app.data.external.CatalogShelfSyncMode.VERIFIED_ONLY
+                    verifiedOnly = mode == com.retrobit.app.data.external.CatalogShelfSyncMode.VERIFIED_ONLY,
+                    consoles = consoles
                 ) { batch, fetchedSoFar, total ->
-                    val added = if (batch.isNotEmpty()) libraryRepository.addLibraryGames(batch) else emptyList()
+                    val added = addCatalogCloudGames(batch, source.url)
+                        ?: throw CancellationException("Catalog source was removed")
                     totalAdded += added.size
                     _catalogSyncProgress.value = com.retrobit.app.data.external.CatalogShelfSyncProgress(
                         addedSoFar = totalAdded,
@@ -1032,8 +1329,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 completeOnboarding()
                 _catalogSyncFinished.value = true
-                if (totalAdded > 0) emit(R.string.catalog_sync_done, totalAdded)
-                else emit(R.string.catalog_sync_already_added)
+                if (totalAdded > 0) {
+                    emit(R.string.catalog_sync_done, totalAdded, skippedInvalidCount = skippedInvalidCount)
+                } else {
+                    emit(R.string.catalog_sync_already_added, skippedInvalidCount = skippedInvalidCount)
+                }
             } catch (error: CancellationException) {
                 if (catalogSyncCancelledByUser) emit(R.string.catalog_sync_cancelled)
                 throw error
@@ -1056,7 +1356,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun confirmExternalImport(
         request: ExternalImportRequest,
-        catalogSyncMode: com.retrobit.app.data.external.CatalogShelfSyncMode = com.retrobit.app.data.external.CatalogShelfSyncMode.NONE
+        catalogSyncMode: com.retrobit.app.data.external.CatalogShelfSyncMode = com.retrobit.app.data.external.CatalogShelfSyncMode.NONE,
+        catalogConsoles: Set<String> = emptySet()
     ) {
         if (_pendingExternalImport.value !== request || _importing.value) return
         cancelExternalImport(request)
@@ -1067,7 +1368,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _openCatalogSource.value = saved
                     emit(R.string.catalog_source_added)
                 } else {
-                    syncCatalogToShelf(saved, catalogSyncMode)
+                    syncCatalogToShelf(saved, catalogSyncMode, catalogConsoles)
                 }
             }
             return
@@ -1082,6 +1383,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         completeOnboarding()
+        cancelPrefetch()
         _importing.value = true
         _importProgress.value = ImportProgress(scanning = true)
         activeImportJob = viewModelScope.launch {
@@ -1151,6 +1453,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         completeOnboarding()
+        cancelPrefetch()
         _importing.value = true
         _importProgress.value = ImportProgress(scanning = true)
         activeImportJob = viewModelScope.launch {
@@ -1183,6 +1486,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // The main UI opens as soon as a ZIP is picked; the import keeps running in the
         // background with a non-blocking status pill instead of holding the user hostage.
         completeOnboarding()
+        cancelPrefetch()
         _importing.value = true
         _importProgress.value = ImportProgress(scanning = true)
         activeImportJob = viewModelScope.launch(vmErrorHandler) {
@@ -1307,6 +1611,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun removeLibraryGame(game: LibraryGame) {
         viewModelScope.launch {
             libraryRepository.removeLibraryGame(game.id)
+            refreshStorage()
+        }
+    }
+
+    fun removeLibrarySelection(consoleId: String?) {
+        if (_importing.value || _syncingCatalog.value || _savingCloudGameId.value != null) return
+        viewModelScope.launch(vmErrorHandler) {
+            libraryRepository.removeLibrarySelection(consoleId)
+            if (consoleId == null) {
+                settingsRepository.clearCustomCatalogSources()
+                _openCatalogSource.value = null
+                withContext(Dispatchers.IO) { externalImporter.clearCloudRomCache() }
+            }
             refreshStorage()
         }
     }
@@ -1630,10 +1947,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.setNeoGeoBiosMode(mode) }
     }
 
-    fun setPs1EnhancedRes(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setPs1EnhancedRes(enabled) }
-    }
-
     fun clearGamepadForGame(gameId: String) {
         viewModelScope.launch { settingsRepository.clearGamepadForGame(gameId) }
     }
@@ -1699,14 +2012,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _arcadePrices.value = result.offers
                 _supporterPrice.value = result.offers[ArcadeProducts.SUPPORTER_PACK]?.formatted
             }
-            // Enter the wallet's non-cancellable transaction even if close raced consumeAsync.
-            is ArcadeStoreResult.TokensPurchased -> viewModelScope.launch(
-                vmErrorHandler, start = CoroutineStart.UNDISPATCHED
-            ) {
-                if (wallet.creditPurchasedTokens(result.amount, result.purchaseToken)) {
-                    emit(R.string.arcade_purchase_success_tokens, result.amount)
-                }
-            }
+            is ArcadeStoreResult.TokensPurchased -> emit(R.string.arcade_purchase_success_tokens, result.amount)
             is ArcadeStoreResult.CloudPassSynced -> viewModelScope.launch(vmErrorHandler) {
                 if (wallet.syncCloudPass(result.active)) emit(R.string.arcade_purchase_success_pass)
             }
@@ -2210,8 +2516,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun emit(@StringRes resId: Int, vararg args: Any) {
-        _messages.tryEmit(UiMessage(resId, args.toList()))
+    private fun emit(@StringRes resId: Int, vararg args: Any, skippedInvalidCount: Int = 0) {
+        _messages.tryEmit(UiMessage(resId, args.toList(), skippedInvalidCount = skippedInvalidCount))
     }
 
     // endregion

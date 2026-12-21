@@ -15,11 +15,13 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -448,7 +450,7 @@ class RomImporter(
         documents: List<ImportDocument>,
         onProgress: (ImportProgress) -> Unit
     ): ImportResult {
-        val batch = Batch(libraryRepository.library.value)
+        val batch = Batch(libraryRepository.library.value, currentCoroutineContext())
         var total = 0
         try {
             documents.forEachIndexed { index, document ->
@@ -495,35 +497,39 @@ class RomImporter(
         coverUrl: String? = null
     ): ImportResult =
         withOperationLock {
-            val batch = Batch(libraryRepository.library.value)
-            val displayName = if (multipart) "$filename.zip" else filename
-            val relativePath = "$platform/$displayName"
-            val outcomes = if (displayName.substringAfterLast('.').lowercase(Locale.ROOT) in archiveExtensions) {
-                handleArchive(
-                    file, displayName, consoleHint(relativePath), batch,
-                    targetConsoleId = consoleId, primaryEntry = filename.takeIf { multipart }
-                )
-            } else {
-                importOne({ file.inputStream() }, { null }, displayName, relativePath, batch,
-                    targetConsoleId = consoleId, stagedDownload = file)
-            }
-            // A catalog entry describes one game. An archive with several members can have
-            // only one new import when its other games are already in the library.
-            val singleGame = outcomes.singleOrNull() as? Outcome.Imported
-            outcomes.forEach { outcome ->
-                when (outcome) {
-                    is Outcome.Imported -> batch.pending += if (outcome === singleGame) {
-                        outcome.game.copy(
-                            title = title?.takeIf(String::isNotBlank) ?: outcome.game.title,
-                            coverUrl = coverUrl?.takeIf(String::isNotBlank) ?: outcome.game.coverUrl
-                        )
-                    } else outcome.game
-                    Outcome.Skipped -> batch.skipped++
-                    Outcome.Failed -> batch.failed++
+            val batch = Batch(libraryRepository.library.value, currentCoroutineContext())
+            try {
+                val displayName = if (multipart) "$filename.zip" else filename
+                val relativePath = "$platform/$displayName"
+                val outcomes = if (displayName.substringAfterLast('.').lowercase(Locale.ROOT) in archiveExtensions) {
+                    handleArchive(
+                        file, displayName, consoleHint(relativePath), batch,
+                        targetConsoleId = consoleId, primaryEntry = filename.takeIf { multipart }
+                    )
+                } else {
+                    importOne({ file.inputStream() }, { null }, displayName, relativePath, batch,
+                        targetConsoleId = consoleId, stagedDownload = file)
                 }
+                // A catalog entry describes one game. An archive with several members can have
+                // only one new import when its other games are already in the library.
+                val singleGame = outcomes.singleOrNull() as? Outcome.Imported
+                outcomes.forEach { outcome ->
+                    when (outcome) {
+                        is Outcome.Imported -> batch.pending += if (outcome === singleGame) {
+                            outcome.game.copy(
+                                title = title?.takeIf(String::isNotBlank) ?: outcome.game.title,
+                                coverUrl = coverUrl?.takeIf(String::isNotBlank) ?: outcome.game.coverUrl
+                            )
+                        } else outcome.game
+                        Outcome.Skipped -> batch.skipped++
+                        Outcome.Failed -> batch.failed++
+                    }
+                }
+                withContext(NonCancellable) { commit(batch) }
+                batch.result(outcomes.size)
+            } finally {
+                withContext(NonCancellable) { commit(batch) }
             }
-            commit(batch)
-            batch.result(outcomes.size)
         }
 
     /** A collection import stages a copy of the ZIP; an interrupted run must not fill storage. */
@@ -570,7 +576,7 @@ class RomImporter(
             return@withOperationLock ImportResult(failed = 1, total = 1, issue = ImportIssue.ReadError)
         }
         if (!looksLikeArchive(uri)) return@withOperationLock ImportResult(invalid = true)
-        val batch = Batch(libraryRepository.library.value)
+        val batch = Batch(libraryRepository.library.value, currentCoroutineContext())
         var source = (if (lowStorage) openDirectArchive(uri) else openArchive(uri, displayName, batch.budget))
             ?: return@withOperationLock ImportResult(
                 failed = 1, total = 1, issue = batch.budget.issue ?: if (lowStorage) ImportIssue.ReadError else null
@@ -612,7 +618,7 @@ class RomImporter(
                     source = staged
                     val retryProgress = CollectionProgress(onProgress)
                     retryProgress.scanning()
-                    val retry = Batch(libraryRepository.library.value)
+                    val retry = Batch(libraryRepository.library.value, currentCoroutineContext())
                     val retryTotal =
                         importArchiveCollection(source.file, retry, retry.seen, retryProgress, 0, collectionName = displayName)
                     commit(retry)
@@ -651,7 +657,7 @@ class RomImporter(
         }
     }
 
-    private fun stageSource(
+    private suspend fun stageSource(
         uri: Uri,
         displayName: String,
         budget: ImportBudget? = null,
@@ -718,7 +724,7 @@ class RomImporter(
      * ZIP doubled the disk traffic and made collection imports look frozen; providers that only
      * expose a stream still fall back to the staged copy.
      */
-    private fun openArchive(
+    private suspend fun openArchive(
         uri: Uri,
         displayName: String,
         budget: ImportBudget? = null
@@ -743,7 +749,8 @@ class RomImporter(
     }
 
     /** Tracks one import session's unpacking budget; the first violation is the reported one. */
-    private class ImportBudget : WriteMeter {
+    private class ImportBudget(private val job: CoroutineContext) : WriteMeter {
+        override fun checkActive() = job.ensureActive()
         var unpackedBytes = 0L
         var nestedArchives = 0
         var issue: ImportIssue? = null
@@ -755,6 +762,7 @@ class RomImporter(
 
         /** Counts bytes while they are written, so a lying member header cannot overdraw. */
         override fun add(bytes: Long) {
+            checkActive()
             unpackedBytes += bytes
             if (unpackedBytes > MAX_SESSION_BYTES) {
                 fail(ImportIssue.TooLarge)
@@ -763,10 +771,10 @@ class RomImporter(
         }
     }
 
-    private class Batch(games: List<LibraryGame>) {
+    private class Batch(games: List<LibraryGame>, job: CoroutineContext) {
         val seen = GameIdentityIndex(games)
         val pending = mutableListOf<LibraryGame>()
-        val budget = ImportBudget()
+        val budget = ImportBudget(job)
         var committed = 0
         var lastGameId: String? = null
         val consoles = LinkedHashMap<String, Int>()
@@ -860,6 +868,7 @@ class RomImporter(
         onProgress: (ImportProgress) -> Unit = {}
     ): Int {
         val archive = source.file
+        val active = cancellationMeter()
         // Open the outer ZIP64 container ONCE and reuse it for listing, cue/gdi reads, and nested peeks.
         val openOuterZip = RomArchives.openZipDirect(source::openChannel)
         try {
@@ -879,11 +888,7 @@ class RomImporter(
             val discs = valid.filter { it.extension in setOf("cue", "gdi") }.mapNotNull { main ->
                 resolveDiscSet(main, valid, byLower, archive) { name ->
                     if (openOuterZip != null) {
-                        runCatching {
-                            val ze = openOuterZip.getEntry(name)
-                                ?: openOuterZip.entries.asSequence().firstOrNull { !it.isDirectory && it.name.replace('\\', '/') == name }
-                            ze?.let { openOuterZip.getInputStream(it).use { s -> String(s.readBytes().take(512 * 1024).toByteArray(), Charsets.UTF_8) } }
-                        }.getOrNull()
+                        RomArchives.readEntryTextFromOpenZip(openOuterZip, name, batch.budget)
                     } else {
                         RomArchives.readEntryTextDirect(source::openChannel, name)
                     }
@@ -917,7 +922,7 @@ class RomImporter(
                 if (!claim(console.id, fileName, batch.seen)) { batch.skipped++; continue }
                 batch.pending += buildGame(cleanTitle(fileName.substringBeforeLast('.')), console,
                     archive, entry.name, fileName, uri.buildUpon().fragment(entry.name).build().toString(), openOuterZip)
-                if (batch.shouldFlush()) commit(batch)
+                if (batch.shouldFlush()) withContext(NonCancellable) { commit(batch) }
             }
             val neoGeoConsole = ConsoleCatalog.get("neogeo")
             for ((idx, outer) in nestedCap.withIndex()) {
@@ -933,7 +938,7 @@ class RomImporter(
                         // Never overwrite a fuller installed BIOS pack (e.g. 1.8 MB neogeo.zip) with a smaller legacy zip.
                         if (!dest.isFile || outer.size > dest.length()) {
                             if (openOuterZip != null) {
-                                runCatching { RomArchives.extractFromOpenZip(openOuterZip, outer.name, dest, MAX_MEMBER_BYTES) }
+                                RomArchives.extractFromOpenZip(openOuterZip, outer.name, dest, MAX_MEMBER_BYTES, active)
                             } else {
                                 extractIndexedArchive(source, outer)?.let { tempBios ->
                                     try { installNeoGeoBiosZip(tempBios, outerFileName) } finally { tempBios.delete() }
@@ -945,7 +950,7 @@ class RomImporter(
                     continue
                 }
                 val nested: List<ArchiveEntry>? = if (openOuterZip != null && outer.extension == "zip") {
-                    RomArchives.inspectNestedZipEntries(openOuterZip, outer.name, context.cacheDir, MAX_ARCHIVE_ENTRIES)
+                    RomArchives.inspectNestedZipEntries(openOuterZip, outer.name, context.cacheDir, MAX_ARCHIVE_ENTRIES, meter = active)
                 } else {
                     val temporary = extractIndexedArchive(source, outer)
                     if (temporary == null) {
@@ -977,7 +982,7 @@ class RomImporter(
                         neoFileName,
                         uri.buildUpon().fragment(pending).build().toString()
                     )
-                    if (batch.shouldFlush()) commit(batch)
+                    if (batch.shouldFlush()) withContext(NonCancellable) { commit(batch) }
                     continue
                 }
                 val cartridges = cartridgeArchiveEntries(nested, hint).filter {
@@ -992,7 +997,7 @@ class RomImporter(
                     val pending = "${outer.name}!/${inner.name}"
                     batch.pending += buildGame(cleanTitle(fileName.substringBeforeLast('.')), console,
                         archive, pending, fileName, uri.buildUpon().fragment(pending).build().toString(), openOuterZip)
-                    if (batch.shouldFlush()) commit(batch)
+                    if (batch.shouldFlush()) withContext(NonCancellable) { commit(batch) }
                 }
             }
             val unsupported = (nestedArchives.size - MAX_NESTED_ARCHIVES).coerceAtLeast(0) +
@@ -1001,23 +1006,27 @@ class RomImporter(
             return total + unsupported
         } finally {
             runCatching { openOuterZip?.close() }
+            withContext(NonCancellable) { commit(batch) }
         }
     }
 
     /** A nested container must be seekable; stage only that container and always delete it. */
-    private fun extractIndexedArchive(source: ArchiveSource, entry: ArchiveEntry): File? {
+    private suspend fun extractIndexedArchive(source: ArchiveSource, entry: ArchiveEntry): File? {
         if (!hasCacheSpaceFor(entry.size)) return null
         val temporary = runCatching { File.createTempFile("nested-index-", ".${entry.extension}", context.cacheDir) }.getOrNull() ?: return null
         var success = false
         try {
-            val budget = ImportBudget()
+            val budget = ImportBudget(currentCoroutineContext())
             var sinceCheck = 0L
-            val meter = WriteMeter { bytes ->
-                budget.add(bytes)
-                sinceCheck += bytes
-                if (sinceCheck >= 2L * 1024 * 1024) {
-                    sinceCheck = 0L
-                    if (!hasCacheSpaceFor(2L * 1024 * 1024)) throw ArchiveLimitException()
+            val meter = object : WriteMeter {
+                override fun checkActive() = budget.checkActive()
+                override fun add(bytes: Long) {
+                    budget.add(bytes)
+                    sinceCheck += bytes
+                    if (sinceCheck >= 2L * 1024 * 1024) {
+                        sinceCheck = 0L
+                        if (!hasCacheSpaceFor(2L * 1024 * 1024)) throw ArchiveLimitException()
+                    }
                 }
             }
             val done = RomArchives.extractEntriesDirect(source::openChannel,
@@ -1039,6 +1048,8 @@ class RomImporter(
         openDirectZip: (() -> org.apache.commons.compress.archivers.zip.ZipFile?)? = null,
         collectionName: String? = null
     ): Int {
+        val active = cancellationMeter()
+        val unpublished = mutableSetOf<CollectionItem>()
         val openZip = openDirectZip?.invoke() ?: RomArchives.openZipFile(archive)
         try {
             val entries = if (openZip != null) {
@@ -1098,7 +1109,9 @@ class RomImporter(
             valid.filter {
                 (it.extension == "cue" || it.extension == "gdi") && it.name.lowercase(Locale.ROOT) !in setMembers
             }.forEach { main ->
-                val members = resolveDiscSet(main, valid, byLower, archive) ?: return@forEach
+                val members = resolveDiscSet(main, valid, byLower, archive,
+                    if (openZip != null) ({ name -> RomArchives.readEntryTextFromOpenZip(openZip, name, active) }) else null)
+                    ?: return@forEach
                 sets += CollectionSet(main, members)
                 members.forEach { setMembers += it.name.lowercase(Locale.ROOT) }
             }
@@ -1182,7 +1195,9 @@ class RomImporter(
             } else emptyList()
             progress.expect(items.size + nestedEntries.size)
             val declaredSizes = valid.associate { it.name to it.size }
+            unpublished += items
             for (chunk in items.chunked(EXTRACT_CHUNK)) {
+                batch.budget.checkActive()
                 if (batch.budget.issue != null) break
                 val chunkBytes = chunk.flatMap { it.targets }
                     .sumOf { (name, _) -> declaredSizes[name] ?: 0L }
@@ -1236,7 +1251,8 @@ class RomImporter(
                     batch.pending += if (item.folder == null) {
                         storeCartridge(item.title, item.console, item.mainTarget)
                     } else buildGame(item.title, item.console, item.mainTarget, null, null)
-                    if (batch.shouldFlush()) commit(batch)
+                    unpublished.remove(item)
+                    if (batch.shouldFlush()) withContext(NonCancellable) { commit(batch) }
                 }
             }
 
@@ -1244,6 +1260,7 @@ class RomImporter(
             if (depth < MAX_NESTED_ARCHIVE_DEPTH && batch.budget.issue == null) {
                 val staging = File(romsRoot(), ".import").apply { mkdirs() }
                 for (entry in nestedEntries) {
+                    batch.budget.checkActive()
                     if (batch.budget.issue != null) break
                     if (batch.budget.nestedArchives >= MAX_NESTED_ARCHIVES) {
                         batch.budget.fail(ImportIssue.TooManyEntries)
@@ -1261,9 +1278,9 @@ class RomImporter(
                                 val dest = File(File(context.filesDir, "system").apply { mkdirs() }, nestedName.lowercase(Locale.ROOT))
                                 if (!dest.isFile || entry.size > dest.length()) {
                                     if (openZip != null) {
-                                        runCatching { RomArchives.extractFromOpenZip(openZip, entry.name, dest, MAX_MEMBER_BYTES) }
+                                        RomArchives.extractFromOpenZip(openZip, entry.name, dest, MAX_MEMBER_BYTES, active)
                                     } else {
-                                        runCatching { RomArchives.extractEntry(archive, entry.name, dest, MAX_MEMBER_BYTES) }
+                                        RomArchives.extractEntry(archive, entry.name, dest, MAX_MEMBER_BYTES, active)
                                     }
                                 }
                             }
@@ -1274,9 +1291,9 @@ class RomImporter(
                         progress.opening(nestedName)
                         val unpacked = try {
                             if (openZip != null) {
-                                RomArchives.extractFromOpenZip(openZip, entry.name, nested, MAX_MEMBER_BYTES)
+                                RomArchives.extractFromOpenZip(openZip, entry.name, nested, MAX_MEMBER_BYTES, active)
                             } else {
-                                RomArchives.extractEntry(archive, entry.name, nested, MAX_MEMBER_BYTES)
+                                RomArchives.extractEntry(archive, entry.name, nested, MAX_MEMBER_BYTES, active)
                             }
                         } catch (_: ArchiveLimitException) {
                             batch.budget.fail(ImportIssue.TooLarge)
@@ -1300,7 +1317,7 @@ class RomImporter(
                                     is Outcome.Imported -> {
                                         batch.pending += outcome.game
                                         nestedTotal++
-                                        if (batch.shouldFlush()) commit(batch)
+                                        if (batch.shouldFlush()) withContext(NonCancellable) { commit(batch) }
                                     }
                                     Outcome.Skipped -> {
                                         batch.skipped++
@@ -1324,7 +1341,9 @@ class RomImporter(
             }
             return items.size + nestedTotal
         } finally {
+            unpublished.forEach(::cleanupFailedItem)
             runCatching { openZip?.close() }
+            withContext(NonCancellable) { commit(batch) }
         }
     }
 
@@ -1569,6 +1588,9 @@ class RomImporter(
         } catch (_: ArchiveLimitException) {
             batch.budget.fail(ImportIssue.TooLarge)
             false
+        } catch (error: CancellationException) {
+            destination.delete()
+            throw error
         } catch (_: Exception) {
             false
         }
@@ -1578,7 +1600,12 @@ class RomImporter(
         }
 
         val title = cleanTitle(displayName.substringBeforeLast('.'))
-        return listOf(Outcome.Imported(storeCartridge(title, console, destination)))
+        return try {
+            listOf(Outcome.Imported(storeCartridge(title, console, destination)))
+        } catch (error: CancellationException) {
+            destination.delete()
+            throw error
+        }
     }
 
     /**
@@ -1650,6 +1677,9 @@ class RomImporter(
             val main = File(folder, launcher.name)
             val extracted = try {
                 RomArchives.extractAll(archive, folder, MAX_MEMBER_BYTES, batch.budget)
+            } catch (error: CancellationException) {
+                folder.deleteRecursively()
+                throw error
             } catch (_: ArchiveLimitException) {
                 batch.budget.fail(ImportIssue.TooLarge)
                 false
@@ -1671,40 +1701,50 @@ class RomImporter(
         }
         if (cartridges.isNotEmpty()) {
             val outcomes = ArrayList<Outcome>(cartridges.size)
-            for (cartridge in cartridges) {
-                currentCoroutineContext().ensureActive()
-                val console = consoleForFile(cartridge.extension, consoleHint(cartridge.name) ?: hint)
-                if (console == null) {
-                    outcomes += Outcome.Failed
-                    continue
+            try {
+                for (cartridge in cartridges) {
+                    batch.budget.checkActive()
+                    val console = consoleForFile(cartridge.extension, consoleHint(cartridge.name) ?: hint)
+                    if (console == null) {
+                        outcomes += Outcome.Failed
+                        continue
+                    }
+                    val entryName = cartridge.name.substringAfterLast('/')
+                    if (!claim(console.id, entryName, batch.seen)) {
+                        outcomes += Outcome.Skipped
+                        continue
+                    }
+                    if (!hasSpaceFor(cartridge.size)) {
+                        batch.budget.fail(ImportIssue.LowStorage)
+                        outcomes += Outcome.Failed
+                        break
+                    }
+                    val destination = uniqueFile(consoleDirectory(console.id), sanitizeFileName(entryName))
+                    var complete = false
+                    try {
+                        val unpacked = try {
+                            RomArchives.extractEntry(
+                                archive, cartridge.name, destination, MAX_MEMBER_BYTES, batch.budget
+                            ) && destination.length() > 0L
+                        } catch (_: ArchiveLimitException) {
+                            batch.budget.fail(ImportIssue.TooLarge)
+                            false
+                        }
+                        if (!unpacked) {
+                            outcomes += Outcome.Failed
+                            continue
+                        }
+                        outcomes += Outcome.Imported(
+                            storeCartridge(cleanTitle(entryName.substringBeforeLast('.')), console, destination)
+                        )
+                        complete = true
+                    } finally {
+                        if (!complete) destination.delete()
+                    }
                 }
-                val entryName = cartridge.name.substringAfterLast('/')
-                if (!claim(console.id, entryName, batch.seen)) {
-                    outcomes += Outcome.Skipped
-                    continue
-                }
-                if (!hasSpaceFor(cartridge.size)) {
-                    batch.budget.fail(ImportIssue.LowStorage)
-                    outcomes += Outcome.Failed
-                    break
-                }
-                val destination = uniqueFile(consoleDirectory(console.id), sanitizeFileName(entryName))
-                val unpacked = try {
-                    RomArchives.extractEntry(
-                        archive, cartridge.name, destination, MAX_MEMBER_BYTES, batch.budget
-                    ) && destination.length() > 0L
-                } catch (_: ArchiveLimitException) {
-                    batch.budget.fail(ImportIssue.TooLarge)
-                    false
-                }
-                if (!unpacked) {
-                    runCatching { destination.delete() }
-                    outcomes += Outcome.Failed
-                    continue
-                }
-                outcomes += Outcome.Imported(
-                    storeCartridge(cleanTitle(entryName.substringBeforeLast('.')), console, destination)
-                )
+            } catch (error: CancellationException) {
+                outcomes.filterIsInstance<Outcome.Imported>().forEach { batch.pending += it.game }
+                throw error
             }
             return outcomes
         }
@@ -1735,6 +1775,9 @@ class RomImporter(
             val extracted = try {
                 RomArchives.extractAll(archive, folder, MAX_MEMBER_BYTES, batch.budget) &&
                     insideFolder(File(folder, disc.name), folder)
+            } catch (error: CancellationException) {
+                folder.deleteRecursively()
+                throw error
             } catch (_: ArchiveLimitException) {
                 batch.budget.fail(ImportIssue.TooLarge)
                 false
@@ -1806,13 +1849,24 @@ class RomImporter(
         return NeoGeoZipConverter.forPlayback(file, folder) { playbackCache.reserve(folder, it) }
     }
 
-    private suspend fun playbackMeter(limit: Long): WriteMeter {
+    private suspend fun cancellationMeter(): WriteMeter {
         val job = currentCoroutineContext()
+        return object : WriteMeter {
+            override fun checkActive() = job.ensureActive()
+            override fun add(bytes: Long) = checkActive()
+        }
+    }
+
+    private suspend fun playbackMeter(limit: Long): WriteMeter {
+        val active = cancellationMeter()
         var left = limit
-        return WriteMeter { bytes ->
-            job.ensureActive()
-            left -= bytes
-            if (left < 0) throw ArchiveLimitException()
+        return object : WriteMeter {
+            override fun checkActive() = active.checkActive()
+            override fun add(bytes: Long) {
+                checkActive()
+                left -= bytes
+                if (left < 0) throw ArchiveLimitException()
+            }
         }
     }
 
@@ -1943,7 +1997,7 @@ class RomImporter(
         ConsoleCatalog.consoleForExtension(entry.extension, hint)
             ?.takeIf { it.id in ConsoleCatalog.discConsoleIds }
 
-    private fun stageFile(
+    private suspend fun stageFile(
         openStream: () -> java.io.InputStream?,
         displayName: String,
         budget: ImportBudget? = null,
@@ -1952,17 +2006,23 @@ class RomImporter(
         val stagingRoot = File(romsRoot(), ".import").apply { mkdirs() }
         val extension = displayName.substringAfterLast('.', "").takeIf { it.length <= 4 } ?: "bin"
         val staged = File(stagingRoot, "import-${UUID.randomUUID()}.$extension")
-        return runCatching {
+        val active = cancellationMeter()
+        var complete = false
+        try {
             openStream()?.use { input ->
                 FileOutputStream(staged).use { output ->
-                    RomArchives.copyBounded(input, output, maxBytes)
+                    RomArchives.copyBounded(input, output, maxBytes, active)
                 }
-            } ?: error("Cannot open archive")
-            staged.takeIf { it.length() > 0L }
-        }.getOrElse { error ->
-            if (error is ArchiveLimitException) { budget?.fail(ImportIssue.TooLarge) }
-            runCatching { staged.delete() }
-            null
+            } ?: return null
+            complete = staged.length() > 0L
+            return staged.takeIf { complete }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (error is ArchiveLimitException) budget?.fail(ImportIssue.TooLarge)
+            return null
+        } finally {
+            if (!complete) staged.delete()
         }
     }
 

@@ -3,9 +3,15 @@ param(
     [string]$SDKRoot = (Join-Path $HOME '.retrobit-toolchain/sdk'),
     [string]$SourceRoot,
     [string]$OriginalAar = (Join-Path $HOME '.gradle/caches/modules-2/files-2.1/com.github.Swordfish90/LibretroDroid/0.14.0/96b33fdd3c839fadf0453d892c9df0a4946bc636/LibretroDroid-0.14.0.aar'),
-    [switch]$SourceArchive
+    [switch]$SourceArchive,
+    [string]$JdkRoot = $env:JAVA_HOME,
+    [string]$LogPath,
+    [string]$OutputPath,
+    [string]$TempParent,
+    [string]$ToolchainManifest
 )
 
+Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1"
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($SourceRoot)) {
@@ -15,14 +21,19 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$logPath = Join-Path $projectRoot 'build-logs/v102-libretrodroid-build.log'
+if ([string]::IsNullOrWhiteSpace($LogPath)) {
+    $LogPath = Join-Path $projectRoot ('build-logs/libretrodroid-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.log')
+}
 $patchPath = Join-Path $projectRoot 'native-patches/libretrodroid-serialization.patch'
-$outputPath = Join-Path $projectRoot 'app/libs/libretrodroid-0.14.0-retrobit.aar'
+if ([string]::IsNullOrWhiteSpace($OutputPath)) { $OutputPath = Join-Path $projectRoot 'app/libs/libretrodroid-0.14.0-retrobit.aar' }
+if ([string]::IsNullOrWhiteSpace($JdkRoot)) { $JdkRoot = Join-Path $projectRoot '../.retrobit-toolchain/jdk-17.0.21.1+2' }
+if ([string]::IsNullOrWhiteSpace($ToolchainManifest)) { throw 'Provide the pinned toolchain/cache preflight manifest.' }
 $utf8 = New-Object Text.UTF8Encoding($false)
 if (-not (Test-Path -LiteralPath (Split-Path $logPath) -PathType Container)) {
     throw 'The engineering build-logs directory must exist.'
 }
-[IO.File]::WriteAllText($logPath, '', $utf8)
+$logFile = [IO.File]::Open($logPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+$logFile.Dispose()
 
 function Write-Log([string]$Text) {
     $Text = $Text.Replace([string][char]0, '')
@@ -38,7 +49,7 @@ function Quote-NativeArgument([string]$Value) {
 }
 
 function Invoke-Native {
-    param([string]$Executable, [string[]]$Arguments)
+    param([string]$Executable, [string[]]$Arguments, [int[]]$AllowedExitCodes = @(0))
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $Executable
     $info.Arguments = (($Arguments | ForEach-Object { Quote-NativeArgument $_ }) -join ' ')
@@ -62,7 +73,7 @@ function Invoke-Native {
         if ($stdout.Length -gt 0) { Write-Log $stdout.TrimEnd() }
         if ($stderr.Length -gt 0) { Write-Log $stderr.TrimEnd() }
         Write-Log ("EXIT {0}" -f $process.ExitCode)
-        if ($process.ExitCode -ne 0) { throw "$Executable failed with exit code $($process.ExitCode)" }
+        if ($AllowedExitCodes -notcontains $process.ExitCode) { throw "$Executable failed with exit code $($process.ExitCode)" }
         return $stdout
     } finally {
         $process.Dispose()
@@ -143,11 +154,23 @@ function Assert-Source {
         'libretrodroid/src/main/cpp/video.h',
         'libretrodroid/src/main/cpp/videolayout.cpp',
         'libretrodroid/src/main/cpp/videolayout.h',
+        'libretrodroid/src/main/cpp/utils/utils.cpp',
+        'libretrodroid/src/main/cpp/utils/utils.h',
+        'libretrodroid/src/main/cpp/vfs/fdwrapper.cpp',
+        'libretrodroid/src/main/cpp/vfs/vfs.cpp',
+        'libretrodroid/src/main/java/com/swordfish/libretrodroid/EmulationThreadQueue.kt',
+        'libretrodroid/src/test/kotlin/com/swordfish/libretrodroid/EmulationThreadQueueTest.kt',
+        'libretrodroid/src/test/cpp/GameFileTest.cpp',
         'libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt',
         'libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java'
     )
     $allowed = $patchFiles + 'README.md'
-    $status = Invoke-Native $script:git @('-C', $SourceRoot, 'status', '--porcelain', '--untracked-files=normal')
+    $untrackedText = Invoke-Native $script:git @('-C', $SourceRoot, 'ls-files', '--others', '--exclude-standard')
+    $untrackedFiles = @($untrackedText -split '\r?\n' | Where-Object { $_.Length -gt 0 } | Sort-Object)
+    foreach ($path in $untrackedFiles) {
+        if ($patchFiles -cnotcontains $path) { throw "Unexpected untracked source: $path" }
+    }
+    $status = Invoke-Native $script:git @('-C', $SourceRoot, 'status', '--porcelain', '--untracked-files=no')
     foreach ($line in ($status -split '\r?\n')) {
         if ($line.Length -eq 0) { continue }
         if ($line.Length -lt 4 -or $allowed -cnotcontains $line.Substring(3)) {
@@ -177,10 +200,34 @@ function Assert-Source {
     # Local source changes must match the recorded patch byte-for-byte.
     $diffPath = Join-Path $script:tempRoot 'current.patch'
     $null = Invoke-Native $script:git (@('-C', $SourceRoot, 'diff', '--binary', '--no-ext-diff', "--output=$diffPath", 'HEAD', '--') + $patchFiles)
+    foreach ($path in $untrackedFiles) {
+        $addition = Invoke-Native $script:git @('-C', $SourceRoot, 'diff', '--binary', '--no-ext-diff', '--no-index', '--', '/dev/null', $path) @(1)
+        [IO.File]::AppendAllText($diffPath, $addition, $utf8)
+    }
+    $null = Invoke-Native $script:git @('-C', $SourceRoot, 'apply', '--reverse', '--check', $patchPath)
     if ((Get-FileHash -LiteralPath $diffPath -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash) {
         throw 'The native sources do not match the recorded patch. Apply that patch before building.'
     }
     Write-Log ("SOURCE VALIDATED revision={0} patch-sha256={1}" -f $revision, (Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash)
+}
+
+function Assert-Inputs {
+    if ((Get-FileHash -LiteralPath $ToolchainManifest -Algorithm SHA256).Hash -cne $script:manifestHash) { throw 'Toolchain manifest changed.' }
+    if ((Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash -cne $script:patchHash) { throw 'Candidate patch changed.' }
+    $manifest = [IO.File]::ReadAllText($ToolchainManifest) | ConvertFrom-Json
+    $toolchainRoot = Split-Path $SDKRoot
+    foreach ($entry in $manifest.tools) {
+        $path = if ($entry.path.StartsWith('jdk-')) { Join-Path $JdkRoot ($entry.path -replace '^[^/]+/', '') } else { Join-Path $toolchainRoot $entry.path }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $entry.sha256) { throw "Toolchain input changed: $($entry.path)" }
+    }
+    $script:cachedJars = @{}
+    foreach ($entry in $manifest.cache_selection) {
+        $path = Join-Path $HOME $entry.path
+        if ($script:cachedJars.ContainsKey($entry.artifact)) { throw "Duplicate cache artifact: $($entry.artifact)" }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $entry.sha256) { throw "Cached input changed: $($entry.artifact)" }
+        $script:cachedJars[$entry.artifact] = $path
+    }
+    Write-Log 'PINNED INPUTS VALIDATED tools=11 cache-jars=11'
 }
 
 function Assert-Library([string]$Abi, [string]$Library, [string]$OriginalLibrary) {
@@ -235,6 +282,11 @@ try {
     $SDKRoot = (Resolve-Path -LiteralPath $SDKRoot).ProviderPath
     $SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).ProviderPath
     $OriginalAar = (Resolve-Path -LiteralPath $OriginalAar).ProviderPath
+    $JdkRoot = (Resolve-Path -LiteralPath $JdkRoot).ProviderPath
+    $ToolchainManifest = (Resolve-Path -LiteralPath $ToolchainManifest).ProviderPath
+    $script:manifestHash = (Get-FileHash -LiteralPath $ToolchainManifest -Algorithm SHA256).Hash
+    $script:patchHash = (Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash
+    Assert-Inputs
     if (-not (Test-Path -LiteralPath $patchPath -PathType Leaf)) { throw 'The recorded serialization patch is missing.' }
     $originalHash = (Get-FileHash -LiteralPath $OriginalAar -Algorithm SHA256).Hash
     if ($originalHash -cne 'CD987ED8D0E2AF1410B1AD81F53DF2163339E3AE4105B8906A7FDC314998B414') {
@@ -260,7 +312,8 @@ try {
     $version = Invoke-Native $cmake @('--version')
     # The Android SDK distribution includes its upstream Git build suffix.
     if ($version -notmatch '^cmake version 3\.22\.1(?:-[0-9A-Za-z.-]+)?(?:\r?\n|$)') { throw 'CMake revision mismatch.' }
-    $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    if ([string]::IsNullOrWhiteSpace($TempParent)) { $TempParent = [IO.Path]::GetTempPath() }
+    $tempParent = [IO.Path]::GetFullPath($TempParent)
     if (-not (Test-Path -LiteralPath $tempParent -PathType Container)) { throw 'Temporary parent directory does not exist.' }
     $script:tempRoot = Join-Path $tempParent ('ld-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     if ($script:tempRoot.Length -gt 80) { throw 'TEMP must point to a short path (build directory must be <=80 characters).' }
@@ -285,10 +338,13 @@ try {
                 "-DCMAKE_MAKE_PROGRAM=$ninja", "-DCMAKE_TOOLCHAIN_FILE=$toolchain",
                 "-DANDROID_NDK=$ndkRoot", "-DANDROID_ABI=$abi", '-DANDROID_PLATFORM=android-21',
                 '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=RelWithDebInfo',
-                '-DCMAKE_OBJECT_PATH_MAX=160', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'
+                '-DCMAKE_OBJECT_PATH_MAX=160', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
+                "-DCMAKE_C_FLAGS=-ffile-prefix-map=$SourceRoot=libretrodroid -ffile-prefix-map=$script:tempRoot=build",
+                "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$SourceRoot=libretrodroid -ffile-prefix-map=$script:tempRoot=build"
             )
             $jobs = [Math]::Max(1, [Math]::Min(8, [Environment]::ProcessorCount))
-            $null = Invoke-Native $cmake @('--build', $buildDir, '--target', 'libretrodroid', '--parallel', [string]$jobs)
+            $null = Invoke-Native $cmake @('--build', $buildDir, '--target', 'libretrodroid', 'game-file-test', '--parallel', [string]$jobs)
+            Write-Log "NATIVE TEST COMPILED abi=$abi (execution requires a separately authorized runtime)"
             $builtLibrary = Join-Path $buildDir 'liblibretrodroid.so'
             if (-not (Test-Path -LiteralPath $builtLibrary -PathType Leaf)) { throw "Missing built binary: $abi" }
             $packageDir = Join-Path $buildDir 'package'
@@ -298,46 +354,65 @@ try {
             $null = Invoke-Native $strip @('--strip-unneeded', $packaged[$abi])
         }
         # Compile updated Java/Kotlin classes into a fresh classes.jar for the AAR.
-        $jdkBin = Join-Path $HOME '.retrobit-toolchain/jdk-17.0.21.1+2/bin'
+        $jdkBin = Join-Path $JdkRoot 'bin'
         $javaExe = Join-Path $jdkBin 'java.exe'
         $javacExe = Join-Path $jdkBin 'javac.exe'
         $jarExe = Join-Path $jdkBin 'jar.exe'
-        $gradleCache = Join-Path $HOME '.gradle/caches'
-        function Find-CachedJar([string]$Pattern) {
-            $hit = Get-ChildItem -Path (Join-Path $gradleCache 'modules-2/files-2.1') -Recurse -Filter $Pattern -File -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $hit) { throw "Required cached JAR not found: $Pattern" }
-            return $hit.FullName
+        function Find-CachedJar([string]$Name) {
+            if (-not $script:cachedJars.ContainsKey($Name)) { throw "Required pinned JAR missing: $Name" }
+            return $script:cachedJars[$Name]
         }
-        $kotlinStdlib = Find-CachedJar 'kotlin-stdlib-2.*.jar'
-        $coroutines = Find-CachedJar 'kotlinx-coroutines-core-jvm-*.jar'
+        $kotlinStdlib = Find-CachedJar 'kotlin-stdlib-2.0.21.jar'
+        $coroutines = Find-CachedJar 'kotlinx-coroutines-core-jvm-1.9.0.jar'
         $kotlincCp = @(
-            $kotlinStdlib, $coroutines,
-            (Find-CachedJar 'kotlin-compiler-embeddable-2.*.jar'),
-            (Find-CachedJar 'kotlin-reflect-*.jar'),
-            (Find-CachedJar 'kotlin-script-runtime-2.*.jar'),
-            (Find-CachedJar 'trove4j-*.jar'),
+            $kotlinStdlib, (Find-CachedJar 'kotlinx-coroutines-core-jvm-1.6.4.jar'),
+            (Find-CachedJar 'kotlin-compiler-embeddable-2.0.21.jar'),
+            (Find-CachedJar 'kotlin-reflect-1.6.10.jar'),
+            (Find-CachedJar 'kotlin-script-runtime-2.0.21.jar'),
+            (Find-CachedJar 'trove4j-1.0.20200330.jar'),
             (Find-CachedJar 'annotations-13.0.jar')
         ) -join ';'
-        $lifecycleCommon = Find-CachedJar 'lifecycle-common-jvm-*.jar'
-        $lifecycleRuntime = Get-ChildItem -Path (Join-Path $gradleCache '8.9/transforms') -Recurse -Filter 'lifecycle-runtime-*-api.jar' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $lifecycleRuntime) {
-            $lifecycleRuntime = Get-ChildItem -Path (Join-Path $gradleCache '8.9/transforms') -Recurse -Filter 'classes.jar' -File -ErrorAction SilentlyContinue | Where-Object { $_.DirectoryName -match 'lifecycle-runtime' } | Select-Object -First 1
-        }
-        if (-not $lifecycleRuntime) { throw 'lifecycle-runtime API jar not found in Gradle cache.' }
+        $lifecycleCommon = Find-CachedJar 'lifecycle-common-jvm-2.8.7.jar'
+        $lifecycleRuntime = Find-CachedJar 'lifecycle-runtime-release-api.jar'
+        $lifecycleRuntimeKtx = Find-CachedJar 'lifecycle-runtime-ktx-release-api.jar'
         $androidJar = Join-Path $SDKRoot 'platforms/android-36/android.jar'
-        $compileCp = @($kotlinStdlib, $coroutines, $lifecycleCommon, $lifecycleRuntime.FullName, $androidJar) -join ';'
+        $compileCp = @($kotlinStdlib, $coroutines, $lifecycleCommon, $lifecycleRuntime, $lifecycleRuntimeKtx, $androidJar) -join ';'
         $jvmSrcDir = Join-Path $SourceRoot 'libretrodroid/src/main/java'
         $jvmOutDir = Join-Path $script:tempRoot 'classes'
         $null = New-Item -ItemType Directory -Path $jvmOutDir
-        $allJvmSources = @(Get-ChildItem -Path $jvmSrcDir -Recurse -File | Where-Object { $_.Extension -in @('.kt', '.java') } | Select-Object -ExpandProperty FullName)
+        $allJvmSources = @(Get-ChildItem -Path $jvmSrcDir -Recurse -File | Where-Object { $_.Extension -in @('.kt', '.java') } | Select-Object -ExpandProperty FullName | Sort-Object)
         $null = Invoke-Native $javaExe (@('-cp', $kotlincCp, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', $compileCp, '-d', $jvmOutDir) + $allJvmSources)
         $javaSources = @($allJvmSources | Where-Object { $_.EndsWith('.java') })
         $null = Invoke-Native $javacExe (@('-source', '17', '-target', '17', '-cp', "$jvmOutDir;$compileCp", '-d', $jvmOutDir) + $javaSources)
+        $testOut = Join-Path $script:tempRoot 'host-tests'
+        $null = New-Item -ItemType Directory -Path $testOut
+        $queueSource = Join-Path $jvmSrcDir 'com/swordfish/libretrodroid/EmulationThreadQueue.kt'
+        $queueTest = Join-Path $SourceRoot 'libretrodroid/src/test/kotlin/com/swordfish/libretrodroid/EmulationThreadQueueTest.kt'
+        $null = Invoke-Native $javaExe @('-cp', $kotlincCp, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', $kotlinStdlib, '-d', $testOut, $queueSource, $queueTest)
+        $testResult = Invoke-Native $javaExe @('-cp', "$testOut;$kotlinStdlib", 'com.swordfish.libretrodroid.EmulationThreadQueueTestKt')
+        if ($testResult -notmatch 'SUCCESSFUL queue-host-tests=15') { throw 'Host queue test completion marker is missing.' }
         $builtClassesJar = Join-Path $script:tempRoot 'classes.jar'
-        $null = Invoke-Native $jarExe @('cf', $builtClassesJar, '-C', $jvmOutDir, '.')
+        $null = Invoke-Native $jarExe @('--create', '--file', $builtClassesJar, '--date=2022-01-01T00:00:00Z', '-C', $jvmOutDir, '.')
         Write-Log ("CLASSES.JAR BUILT bytes={0} sha256={1}" -f (Get-Item -LiteralPath $builtClassesJar).Length, (Get-FileHash -LiteralPath $builtClassesJar -Algorithm SHA256).Hash)
+        $upstreamClasses = Join-Path $script:tempRoot 'upstream-classes.jar'
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($originalZip.GetEntry('classes.jar'), $upstreamClasses, $false)
+        $javap = Join-Path $jdkBin 'javap.exe'
+        foreach ($class in @('com.swordfish.libretrodroid.LibretroDroid', 'com.swordfish.libretrodroid.GLRetroView')) {
+            $oldApi = Invoke-Native $javap @('-public', '-s', '-classpath', $upstreamClasses, $class)
+            $newApi = Invoke-Native $javap @('-public', '-s', '-classpath', $builtClassesJar, $class)
+            $signaturePattern = '(?m)^\s*(public [^\r\n]+);\r?\n\s*descriptor: (\S+)'
+            $newSignatures = @([regex]::Matches($newApi, $signaturePattern) | ForEach-Object { $_.Groups[1].Value + '|' + $_.Groups[2].Value })
+            $oldSignatures = @([regex]::Matches($oldApi, $signaturePattern))
+            if ($oldSignatures.Count -eq 0) { throw "No Java signatures found: $class" }
+            foreach ($signature in $oldSignatures) {
+                $key = $signature.Groups[1].Value + '|' + $signature.Groups[2].Value
+                if ($newSignatures -cnotcontains $key) { throw "Java signature changed: $key" }
+            }
+            Write-Log "JAVA SIGNATURES VALIDATED class=$class preserved=$($oldSignatures.Count)"
+        }
 
         # Recheck after compilation: source changes during a long build must not be packaged.
+        Assert-Inputs
         Assert-Source
         $stagedAar = Join-Path $script:tempRoot 'libretrodroid-0.14.0-retrobit.aar'
         $updateZip = [IO.Compression.ZipFile]::Open($stagedAar, [IO.Compression.ZipArchiveMode]::Create)

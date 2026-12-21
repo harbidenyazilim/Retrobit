@@ -1,0 +1,28 @@
+{
+  "tools": [
+    { "path": "jdk-17/bin/java.exe", "sha256": "5FB34863F076D9478F4B0E0C0501296323D07DCA7F3181C579A95FEA1F8408E6" },
+    { "path": "jdk-17/bin/javac.exe", "sha256": "F3BAF6A44F6E30F7D7A66A14804DF6A646704A2B2D1543EEC514CF6AC6A8ABCC" },
+    { "path": "jdk-17/bin/jar.exe", "sha256": "7CBBABF2B0C072950C5A9644308E5A01259B518DBE4248F0D9735F46BD143F80" },
+    { "path": "sdk/cmake/3.22.1/bin/cmake.exe", "sha256": "41D609BAE2A65A9A8E2060BB222D6E031D33C0546054D354137EB490933CB8AC" },
+    { "path": "sdk/cmake/3.22.1/bin/ninja.exe", "sha256": "D5D6705439AAC3162FF6CFB1509246CDBBECAF9D10D7C846713AF2C07D8D7EE8" },
+    { "path": "sdk/ndk/28.0.13004108/build/cmake/android.toolchain.cmake", "sha256": "DBAD92D9DCFEA0D32B7C5E5F82F5072D878DED5D46A5D3F1F581EA108CA7FE89" },
+    { "path": "sdk/ndk/28.0.13004108/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe", "sha256": "08BEA7E28B739FDA1E5870EE66F588ECABE8A444D5BA9A91EC3656196B2E3C24" },
+    { "path": "sdk/ndk/28.0.13004108/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe", "sha256": "D85B1763A047FC9DA379B78EC5C7C6E045060B0923FA8BA9601DCA98184B33D3" },
+    { "path": "sdk/ndk/28.0.13004108/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-nm.exe", "sha256": "DF566B063BD44124ACC9907FE9AEECEBA61FCCB2C48E9506D787CB56771F5F07" },
+    { "path": "sdk/ndk/28.0.13004108/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-readelf.exe", "sha256": "05BADC6A43B1170127567A85A9B1BBCAB707A95AC85A33B5CCA49DAD6D2F73FE" },
+    { "path": "sdk/platforms/android-36/android.jar", "sha256": "D9EB9DA824D9E247A352F570F01E1169E725B2954BCA9E283A71786C59B59F9A" }
+  ],
+  "cache_selection": [
+    { "pattern": ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.0.21/*/kotlin-stdlib-2.0.21.jar", "artifact": "kotlin-stdlib-2.0.21.jar", "sha256": "F31CC53F105A7E48C093683BBD5437561D1233920513774B470805641BEDBC09" },
+    { "pattern": ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.6.4/*/kotlinx-coroutines-core-jvm-1.6.4.jar", "artifact": "kotlinx-coroutines-core-jvm-1.6.4.jar", "sha256": "C24C8BB27BB320C4A93871501A7E5E0C61607638907B197AEF675513D4C820BE" },
+    { "pattern": ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.9.0/*/kotlinx-coroutines-core-jvm-1.9.0.jar", "artifact": "kotlinx-coroutines-core-jvm-1.9.0.jar", "sha256": "AD89C2892235E670F222D819CB3D81188143CB19A05B59DF9889AE4269F5C70A" },
+    { "pattern": ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable/2.0.21/*/kotlin-compiler-embeddable-2.0.21.jar", "artifact": "kotlin-compiler-embeddable-2.0.21.jar", "sha256": "9FA8CDD1DE0DCCFFE154C997D423EC6B5F53CD6D9177E3A77A9B0DE03FB1BC81" },
+    { "pattern": ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-reflect/1.6.10/*/kotlin-reflect-1.6.10.jar", "artifact": "kotlin-reflect-1.6.10.jar", "sha256": "3277AC102AE17AAD10A55ABEC75FF5696C8D109790396434B496E75087854203" },
+    { "pattern": ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-script-runtime/2.0.21/*/kotlin-script-runtime-2.0.21.jar", "artifact": "kotlin-script-runtime-2.0.21.jar", "sha256": "9C111F8D08ADE455566272D561921ADC2B2CB6B7A4CCEE38D9829C5E3A1CA6A3" },
+    { "pattern": ".gradle/caches/modules-2/files-2.1/org.jetbrains.intellij.deps/trove4j/1.0.20200330/*/trove4j-1.0.20200330.jar", "artifact": "trove4j-1.0.20200330.jar", "sha256": "C5FD725BFFAB51846BF3C77DB1383C60AAAEBFE1B7FE2F00D23FE1B7DF0A439D" },
+    { "pattern": ".gradle/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/*/annotations-13.0.jar", "artifact": "annotations-13.0.jar", "sha256": "ACE2A10DC8E2D5FD34925ECAC03E4988B2C0F851650C94B8CEF49BA1BD111478" },
+    { "pattern": ".gradle/caches/modules-2/files-2.1/androidx.lifecycle/lifecycle-common-jvm/2.8.7/*/lifecycle-common-jvm-2.8.7.jar", "artifact": "lifecycle-common-jvm-2.8.7.jar", "sha256": "61C873A7327C946EC033C310BB98F3F92EEABCEDE0E1A5200AB8A1896483C7BF" },
+    { "pattern": ".gradle/caches/8.9/transforms/*/transformed/lifecycle-runtime-release-api.jar", "artifact": "lifecycle-runtime-release-api.jar", "sha256": "9624F29018FE0DEBDF4A816C3492AB9EC4FDBD67398D0F5A7D00148A58880D95" },
+    { "pattern": ".gradle/caches/8.9/transforms/*/transformed/lifecycle-runtime-ktx-release-api.jar", "artifact": "lifecycle-runtime-ktx-release-api.jar", "sha256": "A89F730D907B8850BDF8A87D887233E11D7F941B83CFC13CC06E46D49EC9AE29" }
+  ]
+}

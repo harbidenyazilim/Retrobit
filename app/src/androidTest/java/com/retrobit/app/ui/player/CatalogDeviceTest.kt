@@ -97,12 +97,12 @@ class CatalogDeviceTest {
             val field = RetroPlayerActivity::class.java.getDeclaredField("controller").apply { isAccessible = true }
             val controller = field.get(activity) as PlayerController
             button(android.view.KeyEvent.KEYCODE_BUTTON_L1, 0)
-            button(android.view.KeyEvent.KEYCODE_BUTTON_R2, 0)
+            button(android.view.KeyEvent.KEYCODE_BUTTON_R1, 0)
             SystemClock.sleep(750)
             check(controller.fastForwardSpeed == 1)
             SystemClock.sleep(600)
             check(controller.fastForwardSpeed > 1) { "Speed hold inactive" }
-            button(android.view.KeyEvent.KEYCODE_BUTTON_R2, 1)
+            button(android.view.KeyEvent.KEYCODE_BUTTON_R1, 1)
             button(android.view.KeyEvent.KEYCODE_BUTTON_L1, 1)
         }
         SystemClock.sleep(args.getString("wait")?.toLongOrNull() ?: 1000L)

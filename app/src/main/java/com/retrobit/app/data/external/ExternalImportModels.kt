@@ -1,6 +1,7 @@
 package com.retrobit.app.data.external
 
 import kotlinx.serialization.Serializable
+
 import java.net.URI
 
 // A run of encoded ampersands can prefix another entity, as in &amp;amp;quot;.
@@ -71,7 +72,9 @@ data class RbPackItem(
     val genre: String? = null,
     val year: Int? = null,
     val region: String? = null,
-    val tags: List<String>? = null
+    val tags: List<String>? = null,
+    val turkish: Boolean = false,
+    @kotlinx.serialization.SerialName("featured_rank") val featuredRank: Int = 0
 ) {
     val files: List<RbPackPart> get() =
         if (parts.any { it.filename.equals(filename, ignoreCase = true) }) parts
@@ -112,6 +115,7 @@ data class OpenCatalogItem(
     val year: Int? = null,
     val turkish: Boolean = false,
     val verified: Boolean = false,
+    @kotlinx.serialization.SerialName("featured_rank") val featuredRank: Int = 0,
     val boxart: String? = null,
     val snap: String? = null,
     val parts: List<RbPackPart> = emptyList(),
@@ -124,7 +128,9 @@ data class OpenCatalogItem(
         genre = genre,
         year = year,
         region = region,
-        tags = tags
+        tags = tags,
+        turkish = turkish,
+        featuredRank = featuredRank
     )
 }
 

@@ -255,7 +255,6 @@ data class SettingsData(
     val miniGameHighScores: Map<String, Int> = emptyMap(),
     val ps1BiosMode: String = PS1_BIOS_AUTO,
     val neogeoBiosMode: String = NEOGEO_BIOS_AUTO,
-    val ps1EnhancedRes: Boolean = false,
     val confirmExit: Boolean = true,
     val screenSize: String = SCREEN_SIZE_ORIGINAL,
     val viewportAlignment: String = VIEWPORT_CENTER,
@@ -374,7 +373,7 @@ data class SettingsData(
             }
             return SessionBackdropRoll.pick(consoleId, pool)
         }
-        return consoleBackdrops[consoleId] ?: BACKDROP_DEFAULT
+        return consoleBackdrops[consoleId] ?: if (consoleId == "psp") BACKDROP_ART1 else BACKDROP_DEFAULT
     }
 
     /** Whether the individual effect preference is enabled, independent of the master switch. */

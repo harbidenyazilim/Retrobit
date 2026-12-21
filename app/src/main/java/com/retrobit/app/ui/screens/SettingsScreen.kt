@@ -119,6 +119,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -154,6 +155,7 @@ import com.retrobit.app.ui.components.ConsoleIcon
 import com.retrobit.app.ui.components.ConsoleWordmark
 import com.retrobit.app.ui.components.consoleBackdropName
 import com.retrobit.app.ui.components.consoleBackdropOptions
+import com.retrobit.app.ui.components.sectionSwipe
 import com.retrobit.app.ui.components.LocalIsTv
 import com.retrobit.app.data.UiEffect
 import com.retrobit.app.ui.components.LocalConstrained
@@ -176,6 +178,7 @@ import com.retrobit.app.ui.components.lcdOverlay
 import com.retrobit.app.ui.components.onAccent
 import com.retrobit.app.ui.components.pixelFontSafe
 import com.retrobit.app.ui.theme.TechFont
+import java.text.NumberFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import androidx.compose.ui.focus.FocusRequester
@@ -857,6 +860,7 @@ private fun SettingsContent(
     val context = LocalContext.current
     val isTv = LocalIsTv.current
     val padNavigation = isTv || LocalPadUse.current
+    val focusManager = LocalFocusManager.current
     val buyFocus = remember { FocusRequester() }
     var showPremiumPreview by remember { mutableStateOf(false) }
     var previewHighlight by remember { mutableStateOf<String?>(null) }
@@ -871,6 +875,10 @@ private fun SettingsContent(
     val pickFiles = rememberImportLauncher(vm)
     val pickZip = rememberRomZipLauncher(vm)
     var confirmClear by remember { mutableStateOf(false) }
+    var cleanupSelection by remember { mutableStateOf<String?>(null) }
+    val catalogSyncing by vm.syncingCatalog.collectAsStateWithLifecycle()
+    val savingCloudId by vm.savingCloudGameId.collectAsStateWithLifecycle()
+    val cleanupReady = !importing && !catalogSyncing && savingCloudId == null
     var confirmClearCovers by remember { mutableStateOf(false) }
     var confirmCleanUnusedRoms by remember { mutableStateOf(false) }
     var viewingCorrupt by remember { mutableStateOf<CorruptSettingsBackup?>(null) }
@@ -934,6 +942,10 @@ private fun SettingsContent(
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     LaunchedEffect(selectedTab) {
         vm.lastSettingsTab = selectedTab
+        if (focusedTab >= 0 && focusedTab != selectedTab) {
+            focusManager.clearFocus(force = true)
+        }
+        tabListState.scrollToItem(selectedTab)
         if (!restoreStudioFocus) listState.scrollToItem(0)
         if (tabs[selectedTab].labelRes == R.string.settings_tab_storage) {
             vm.refreshStorage()
@@ -967,7 +979,9 @@ private fun SettingsContent(
     }
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().then(
+        modifier = Modifier.fillMaxSize().sectionSwipe(!isTv, selectedTab) { step ->
+            selectedTab = (selectedTab + step).coerceIn(tabs.indices)
+        }.then(
             if (animateTabChange) Modifier.graphicsLayer {
                 alpha = 0.78f + 0.22f * tabMotion.value
             } else Modifier
@@ -1675,13 +1689,6 @@ private fun SettingsContent(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    SettingSwitchRow(
-                        title = stringResource(R.string.settings_ps1_enhanced_res),
-                        description = stringResource(R.string.settings_ps1_enhanced_res_desc),
-                        checked = settings.ps1EnhancedRes,
-                        onCheckedChange = { vm.setPs1EnhancedRes(it) }
-                    )
-                    Spacer(Modifier.height(14.dp))
                     SettingLabel(stringResource(R.string.bios_files_title))
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -1917,6 +1924,14 @@ private fun SettingsContent(
                         Spacer(Modifier.width(5.dp))
                         Text(stringResource(R.string.clear_library))
                     }
+                    TextButton(
+                        onClick = { cleanupSelection = "" },
+                        enabled = cleanupReady && (settings.customCatalogSources.isNotEmpty() || library.any { it.isCloudRom })
+                    ) { Text(stringResource(R.string.storage_remove_online_catalog)) }
+                    TextButton(
+                        onClick = { cleanupSelection = "*" },
+                        enabled = cleanupReady && library.isNotEmpty()
+                    ) { Text(stringResource(R.string.storage_remove_by_console)) }
                     TextButton(
                         onClick = { confirmCleanUnusedRoms = true },
                         enabled = storageUsage.romsBytes > 0L,
@@ -2320,6 +2335,67 @@ private fun SettingsContent(
                 TextButton(onClick = { confirmDeleteCorrupt = null }) {
                     Text(stringResource(R.string.cancel))
                 }
+            }
+        )
+    }
+    cleanupSelection?.let { selection ->
+        val chooseConsole = selection == "*"
+        val removeCatalog = selection.isEmpty()
+        val consoleName = ConsoleCatalog.get(selection)?.localizedName(isTr) ?: selection
+        AlertDialog(
+            onDismissRequest = { cleanupSelection = null },
+            title = {
+                Text(when {
+                    chooseConsole -> stringResource(R.string.storage_remove_by_console)
+                    removeCatalog -> stringResource(R.string.storage_remove_online_catalog)
+                    else -> consoleName
+                })
+            },
+            text = {
+                if (chooseConsole) {
+                    val configuration = LocalConfiguration.current
+                    val columns = if (isTv || configuration.screenWidthDp >= 600) 2 else 1
+                    val locale = configuration.locales[0]
+                    val formatCount = remember(locale) { NumberFormat.getIntegerInstance(locale) }
+                    val consoles = ConsoleCatalog.consoles.filter { it.id in consoleCounts }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.storage_remove_console_help))
+                        Column(
+                            Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+                        ) {
+                            consoles.chunked(columns).forEach { row ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    row.forEach { console ->
+                                        val count = formatCount.format(consoleCounts.getValue(console.id))
+                                        TextButton(
+                                            onClick = { cleanupSelection = console.id },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                        ) {
+                                            Text("${console.localizedName(isTr)} · $count")
+                                        }
+                                    }
+                                    if (row.size < columns) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(stringResource(if (removeCatalog) R.string.storage_remove_catalog_confirm
+                        else R.string.storage_remove_console_confirm))
+                }
+            },
+            confirmButton = {
+                if (!chooseConsole) TextButton(enabled = cleanupReady, onClick = {
+                    vm.removeLibrarySelection(selection.ifEmpty { null })
+                    cleanupSelection = null
+                }) { Text(stringResource(R.string.storage_remove_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { cleanupSelection = null }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -2839,11 +2915,15 @@ private fun SettingsSection(
                 Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val upperTitle = title.uppercase(LocalConfiguration.current.locales[0])
+                val headerFont = pixelFontSafe(upperTitle)
                 Text(
-                    title.uppercase(androidx.compose.ui.platform.LocalConfiguration.current.locales[0]),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = headerColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold
+                    upperTitle,
+                    fontFamily = headerFont,
+                    fontWeight = if (headerFont == FontFamily.Default) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.sp,
+                    color = headerColor ?: MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (headerTrailing != null) {
                     Spacer(Modifier.width(8.dp))
@@ -3971,7 +4051,7 @@ private fun MiniConsoleCard(
 ) {
     val style = consoleStyle(console)
     val reducedMotion = LocalReducedMotion.current
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         if (selected) 1.07f else 0.94f,
         tween(if (reducedMotion) 0 else 240),
         label = "miniCardScale"
@@ -3981,7 +4061,7 @@ private fun MiniConsoleCard(
         modifier
             .height(60.dp)
             .focusProperties { canFocus = false }
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .clip(shape)
             .background(Color.Black)
             .border(

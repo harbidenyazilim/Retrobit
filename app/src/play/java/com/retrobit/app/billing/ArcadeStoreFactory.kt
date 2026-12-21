@@ -261,7 +261,12 @@ internal class PlayArcadeStoreGateway(
             }
             val amount = ArcadeProducts.tokenGrantFor(id)
             if (amount > 0) {
-                if (purchase.purchaseToken !in consumed) consume(purchase, id, Math.multiplyExact(amount, purchase.quantity))
+                if (purchase.purchaseToken !in consumed) {
+                    val total = Math.multiplyExact(amount, purchase.quantity)
+                    if (fulfillVerifiedTokens(wallet, total, purchase.purchaseToken) { consume(purchase) }) {
+                        onResult(ArcadeStoreResult.TokensPurchased(id, total, purchase.purchaseToken))
+                    }
+                }
                 continue
             }
             if (!purchase.isAcknowledged && !acknowledge(purchase)) {
@@ -292,24 +297,24 @@ internal class PlayArcadeStoreGateway(
         client.acknowledgePurchase(params) { continuation.resume(it.responseCode == BillingResponseCode.OK) }
     }
 
-    private suspend fun consume(purchase: Purchase, id: String, amount: Int) {
+    private suspend fun consume(purchase: Purchase): Boolean {
         val token = purchase.purchaseToken
         val params = ConsumeParams.newBuilder().setPurchaseToken(token).build()
-        suspendCancellableCoroutine<Unit> { continuation ->
+        return suspendCancellableCoroutine { continuation ->
             consuming = true
             try {
                 client.consumeAsync(params) { result, returned ->
                     consuming = false
+                    val success = result.responseCode == BillingResponseCode.OK && returned == token
                     try {
-                        if (result.responseCode == BillingResponseCode.OK && returned == token) {
+                        if (success) {
                             consumed += token
-                            onResult(ArcadeStoreResult.TokensPurchased(id, amount, token))
                         } else if (!closed) {
                             onResult(ArcadeStoreResult.Failed("consume ${result.responseCode}"))
                         }
                     } finally {
                         if (closed) client.endConnection()
-                        continuation.resume(Unit)
+                        continuation.resume(success)
                     }
                 }
             } catch (error: Exception) {

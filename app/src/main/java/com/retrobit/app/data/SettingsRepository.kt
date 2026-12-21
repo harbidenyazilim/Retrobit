@@ -130,7 +130,6 @@ class SettingsRepository(private val context: Context) {
         val MINI_GAME_HIGH_SCORES = stringPreferencesKey("mini_game_high_scores")
         val PS1_BIOS_MODE = stringPreferencesKey("ps1_bios_mode")
         val NEOGEO_BIOS_MODE = stringPreferencesKey("neogeo_bios_mode")
-        val PS1_ENHANCED_RES = booleanPreferencesKey("ps1_enhanced_res")
         val CONFIRM_EXIT = booleanPreferencesKey("confirm_exit")
         val SCREEN_SIZE = stringPreferencesKey("screen_size")
         val VIEWPORT_ALIGNMENT = stringPreferencesKey("viewport_alignment")
@@ -262,7 +261,7 @@ class SettingsRepository(private val context: Context) {
             disabledUiEffects = prefs[Keys.DISABLED_UI_EFFECTS].orEmpty(),
             supporterAmbientFx = prefs[Keys.SUPPORTER_AMBIENT_FX] ?: true,
             consoleBackdrops = parseStringMap(prefs[Keys.CONSOLE_BACKDROPS].orEmpty()),
-            randomBackdropOnLaunch = prefs[Keys.RANDOM_BACKDROP_ON_LAUNCH] ?: false,
+            randomBackdropOnLaunch = prefs[Keys.RANDOM_BACKDROP_ON_LAUNCH] ?: (source != null),
             uiSounds = prefs[Keys.UI_SOUNDS] ?: true,
             autoSaveState = prefs[Keys.AUTO_SAVE_STATE] ?: true,
             startupBehavior = prefs[Keys.STARTUP_BEHAVIOR] ?: SettingsData.STARTUP_RESUME,
@@ -295,7 +294,6 @@ class SettingsRepository(private val context: Context) {
             miniGameHighScores = parseMiniGameScores(prefs[Keys.MINI_GAME_HIGH_SCORES].orEmpty()),
             neogeoBiosMode = SettingsData.normalizeNeoGeoBios(prefs[Keys.NEOGEO_BIOS_MODE]),
             ps1BiosMode = SettingsData.normalizePs1Bios(prefs[Keys.PS1_BIOS_MODE]),
-            ps1EnhancedRes = prefs[Keys.PS1_ENHANCED_RES] ?: false,
             confirmExit = prefs[Keys.CONFIRM_EXIT] ?: true,
             screenSize = prefs[Keys.SCREEN_SIZE] ?: SettingsData.SCREEN_SIZE_ORIGINAL,
             viewportAlignment = prefs[Keys.VIEWPORT_ALIGNMENT] ?: SettingsData.VIEWPORT_CENTER,
@@ -631,8 +629,12 @@ class SettingsRepository(private val context: Context) {
         } else null
         context.settingsDataStore.edit {
             if (seal == null) it.remove(SupporterSeal.proof) else it[SupporterSeal.proof] = seal
+            val alreadyUnlocked = it[Keys.SUPPORTER_UNLOCKED] == true
             it[Keys.SUPPORTER_UNLOCKED] = unlocked
             if (unlocked) {
+                if (!alreadyUnlocked || it[Keys.RANDOM_BACKDROP_ON_LAUNCH] == null) {
+                    it[Keys.RANDOM_BACKDROP_ON_LAUNCH] = true
+                }
                 it[Keys.SUPPORTER_SOURCE] = source
                 // Automatically activate every supporter perk on unlock so no toggle needs manual chasing.
                 it[Keys.RETRO_THEME_TEST] = true
@@ -829,10 +831,6 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.LAST_FAST_FORWARD_SPEED] = speed.coerceAtLeast(1) }
     }
 
-    suspend fun setPs1EnhancedRes(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.PS1_ENHANCED_RES] = enabled }
-    }
-
     suspend fun setTouchSensitivity(sensitivity: String) {
         context.settingsDataStore.edit { it[Keys.TOUCH_SENSITIVITY] = sensitivity }
     }
@@ -947,6 +945,14 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CUSTOM_CATALOG_SOURCES] = json.encodeToString(catalogSourcesSerializer, updated)
         }
     }
+
+    suspend fun clearCustomCatalogSources() {
+        context.settingsDataStore.edit { it.remove(Keys.CUSTOM_CATALOG_SOURCES) }
+    }
+
+    suspend fun hasCustomCatalogSource(url: String): Boolean =
+        decodeCatalogSources(context.settingsDataStore.data.first()[Keys.CUSTOM_CATALOG_SOURCES])
+            .any { it.url == url }
 
     suspend fun removeCustomCatalogSource(source: CustomCatalogSource) {
         context.settingsDataStore.edit { prefs ->

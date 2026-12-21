@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.sp
@@ -132,6 +133,7 @@ import com.retrobit.app.data.NeoGeoZipConverter
 import com.retrobit.app.data.RomCacheLimitException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.ensureActive
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -210,6 +212,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retrobit.app.R
 import com.retrobit.app.RetrobitApplication
+import com.retrobit.app.ui.components.regionBadge
 import com.retrobit.app.billing.ArcadeReviewTrigger
 import com.retrobit.app.billing.ArcadeShopNavigator
 import com.retrobit.app.data.ArcadeWalletRepository
@@ -299,13 +302,12 @@ internal class ShoulderChord {
         }
     }
 
-    private fun active(bits: Int) = bits and 1 != 0 && bits and 6 != 0
+    private fun active(bits: Int) = bits == 3
 
-    // Some pads report R2 twice. Releasing either source must leave the other active.
-    fun update(device: Int, key: Int, down: Boolean, axis: Boolean = false): Boolean {
+    fun update(device: Int, key: Int, down: Boolean): Boolean {
         val bit = when (key) {
             KeyEvent.KEYCODE_BUTTON_L1 -> 1
-            KeyEvent.KEYCODE_BUTTON_R2 -> if (axis) 4 else 2
+            KeyEvent.KEYCODE_BUTTON_R1 -> 2
             else -> return false
         }
         val old = held[device] ?: 0
@@ -1127,7 +1129,7 @@ private fun PlayerContent(
     val isTv = deviceLayout == SettingsData.LAYOUT_TV
     val padPresent = isTv || rememberGamepadPresent()
     val padUse = padPresent
-    val animatePlayer = !app.container.constrained && storedSettings.animates(UiEffect.PLAYER)
+    val animatePlayer = storedSettings.animates(UiEffect.PLAYER)
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
 
     val sramFile = remember(game.id) { File(coreManager.savesDirectory, "${game.id}.srm") }
@@ -1218,7 +1220,6 @@ private fun PlayerContent(
     val supporterUnlocked = storedSettings.supporterUnlocked
     val effectiveSmoothSound = displayOverride?.smoothSound ?: consoleDisplay?.smoothSound ?: storedSettings.smoothSound
     val effectiveScreenSize = displayOverride?.screenSize ?: consoleDisplay?.screenSize ?: storedSettings.screenSize
-    val effectivePs1Enhanced = displayOverride?.ps1EnhancedRes ?: consoleDisplay?.ps1EnhancedRes ?: storedSettings.ps1EnhancedRes
     val requestedShader = displayOverride?.shader ?: consoleDisplay?.shader ?: storedSettings.defaultShader
     controller.romName = romName
     val preferredShader = if (lightGeolith && requestedShader != SettingsData.SHADER_CRT) SettingsData.SHADER_DEFAULT else requestedShader.let {
@@ -1516,6 +1517,18 @@ private fun PlayerContent(
     var hleInUse by remember(game.id) { mutableStateOf(false) }
     var runtimeVars by remember(game.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var uiSpeed by remember(game.id) { mutableIntStateOf(controller.fastForwardSpeed) }
+    val speedSteps = remember(game.consoleId) {
+        listOf(1, 2, 3, 4, 6, 8).filter { it <= CoreManager.maxFastForwardSpeed(game.consoleId) }
+    }
+    val cycleSpeed: () -> Unit = {
+        val next = speedSteps[(speedSteps.indexOf(controller.fastForwardSpeed) + 1) % speedSteps.size]
+        controller.applySpeed(next)
+        uiSpeed = next
+        if (next > 1) scope.launch {
+            app.container.settingsRepository.setLastFastForwardSpeed(next)
+        }
+        status = context.getString(R.string.player_speed_row, "${next}×")
+    }
     val lastSpeed by rememberUpdatedState(storedSettings.lastFastForwardSpeed)
     DisposableEffect(controller, game.id) {
         controller.onSpeedHold = {
@@ -1556,6 +1569,7 @@ private fun PlayerContent(
                     val cost = if (alreadyCached || wallet.state.value.hasUnlimitedPass) 0
                         else ArcadeWalletRepository.COST_CLOUD_PLAY
                     var playable: File? = null
+                    var saveRequested = false
                     val allowed = wallet.withCharge(cost) { commit ->
                         var cacheHit = false
                         playable = externalImporter.prepareCloudRom(
@@ -1563,11 +1577,31 @@ private fun PlayerContent(
                             cacheOnly = alreadyCached, onCacheHit = { cacheHit = true }
                         ) { progress -> cloud.progress.value = progress }
                         // A concurrent launch may have populated the cache during the debit.
-                        if (!cacheHit) commit()
+                        cloud.acceptingSave = false
+                        saveRequested = cloud.keepOnDevice
+                        if (!cacheHit && !saveRequested) commit()
                     }
                     if (!allowed) {
                         tokenBlocked = true
                         return@LaunchedEffect
+                    }
+                    if (saveRequested) {
+                        val saveCost = if (wallet.state.value.hasUnlimitedPass) 0 else ArcadeWalletRepository.COST_CLOUD_SAVE
+                        val saved = wallet.withCharge(saveCost) { commit ->
+                            val permanent = externalImporter.persistCloudRomToLibrary(
+                                game, storedSettings.allowExternalLocalNetwork
+                            ) { cloud.progress.value = it }
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            withContext(NonCancellable) {
+                                app.container.libraryRepository.updateGameStorage(game.id, permanent.absolutePath, null)
+                                commit()
+                            }
+                            playable = permanent
+                        }
+                        if (!saved) {
+                            tokenBlocked = true
+                            return@LaunchedEffect
+                        }
                     }
                     checkNotNull(playable)
                 } finally {
@@ -1626,14 +1660,10 @@ private fun PlayerContent(
                 "core=${coreManager.coreFile(selected).name} mode=$mode rom=${resolved.name} " +
                 "biosCount=${bios.size} bios=[${bios.joinToString(",")}]")
             val gameOpts = storedSettings.gameDisplayOverrides[game.id]?.coreOptions.orEmpty()
-            val ps1Override = if (game.consoleId == "ps1" && displayOverride?.ps1EnhancedRes != null) {
-                val flag = if (effectivePs1Enhanced) "enabled" else "disabled"
-                mapOf("pcsx_rearmed_neon_enhancement_enable" to flag)
-            } else emptyMap()
             val variables = neoVariables ?: coreManager.runtimeInitVariables(
                 consoleId = game.consoleId,
                 settings = storedSettings,
-                userOptions = gameOpts + ps1Override,
+                userOptions = gameOpts,
                 smoothSound = effectiveSmoothSound,
                 constrained = controller.constrainedDevice || pspConstrained,
                 performanceMode = activePerformanceMode,
@@ -2069,7 +2099,7 @@ private fun PlayerContent(
     }
 
     CompositionLocalProvider(
-        LocalConstrained provides controller.constrainedDevice,
+        LocalConstrained provides (controller.constrainedDevice && !storedSettings.coolAnimations),
         LocalIsTv provides isTv,
         LocalUiEffects provides storedSettings,
         LocalPadUse provides padUse
@@ -2381,7 +2411,7 @@ private fun PlayerContent(
                 cloudFailure is ExternalImportHtmlException -> cloudFailure?.message
                 else -> null
             }
-            CloudLaunchOverlay(game, isTr, animatePlayer, cloud, romFailed, failureMessage,
+            CloudLaunchOverlay(game, storedSettings.customCovers[game.id], isTr, animatePlayer, cloud, romFailed, failureMessage,
                 onRetry = { attempt++ }, onExit = exitPlayer)
         } else if (startupChoice != null && !startupFailed && (coreFailed || romFailed || core == null)) {
             CoreSetup(
@@ -2487,6 +2517,8 @@ private fun PlayerContent(
                         custom = touchLayout,
                         ps1Digital = effectivePs1Digital,
                         onMenu = openMenu,
+                        speed = uiSpeed,
+                        onCycleSpeed = cycleSpeed,
                         onExit = exitPlayer,
                         onQuickSave = {
                             if (controller.hasState(activeSlot)) {
@@ -2497,13 +2529,6 @@ private fun PlayerContent(
                         },
                         onQuickLoad = { quickLoad() },
                         onHideTouch = if (padPresent) ({ touchForced = false }) else null,
-                        speed = uiSpeed,
-                        onCycleSpeed = {
-                            val next = when (controller.fastForwardSpeed) { 1 -> 2; 2 -> 3; else -> 1 }
-                            controller.applySpeed(next)
-                            uiSpeed = next
-                            status = context.getString(R.string.player_speed_row, "${next}×")
-                        },
                         localFloatingDpad = storedSettings.touchFloatingDpad
                     )
                 }
@@ -2744,18 +2769,7 @@ private fun PlayerContent(
                     autoSaveStamp = autoSaveStamp,
                     currentShader = currentShader,
                     fastForwardSpeed = uiSpeed,
-                    onCycleSpeed = {
-                        val maxSpeed = CoreManager.maxFastForwardSpeed(game.consoleId)
-                        val steps = listOf(1, 2, 4, 6, 8).filter { it <= maxSpeed }
-                        val idx = steps.indexOf(controller.fastForwardSpeed)
-                        val next = steps[(idx + 1) % steps.size]
-                        controller.applySpeed(next)
-                        uiSpeed = next
-                        if (next > 1) {
-                            scope.launch { app.container.settingsRepository.setLastFastForwardSpeed(next) }
-                        }
-                        status = context.getString(R.string.player_speed_row, "${next}×")
-                    },
+                    onCycleSpeed = cycleSpeed,
                     onCycleNeoGeoBios = {
                         val next = when (storedSettings.neogeoBiosMode) {
                             SettingsData.NEOGEO_BIOS_AUTO -> SettingsData.NEOGEO_BIOS_AES
@@ -2767,17 +2781,6 @@ private fun PlayerContent(
                             status = context.getString(R.string.player_core_option_restart_hint)
                         }
                     },
-                    onTogglePs1Enhanced = {
-                        val next = !effectivePs1Enhanced
-                        val flag = if (next) "enabled" else "disabled"
-                        scope.launch {
-                            app.container.settingsRepository.updateGameDisplayPrefs(game.id) {
-                                it.copy(ps1EnhancedRes = next)
-                            }
-                            status = context.getString(R.string.player_restart_to_apply)
-                        }
-                    },
-                    ps1EnhancedEnabled = effectivePs1Enhanced,
                     ps1DigitalActive = effectivePs1Digital,
                     onTogglePs1Controller = { selectPs1Controller(!effectivePs1Digital) },
                     smoothSoundEnabled = effectiveSmoothSound,
@@ -3030,6 +3033,7 @@ private fun PlayerModal(
     onBack: (() -> Unit)? = null,
     backModifier: Modifier = Modifier,
     scrollBody: Boolean = true,
+    maxWidth: androidx.compose.ui.unit.Dp = 540.dp,
     content: @Composable () -> Unit
 ) {
     Box(
@@ -3039,7 +3043,7 @@ private fun PlayerModal(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), contentAlignment = Alignment.Center) {
             Surface(
-                modifier = Modifier.widthIn(max = 540.dp).fillMaxWidth().heightIn(max = maxHeight),
+                modifier = Modifier.widthIn(max = maxWidth).fillMaxWidth().heightIn(max = maxHeight),
                 shape = RoundedCornerShape(18.dp)
             ) {
                 Column(Modifier.padding(18.dp).focusGroup()) {
@@ -3246,6 +3250,8 @@ private fun PlayerMenuHeading(label: Int) {
 private class CloudLaunch {
     val progress = MutableStateFlow<CloudLoadProgress?>(null)
     var job: kotlinx.coroutines.Job? = null
+    var keepOnDevice by mutableStateOf(false)
+    var acceptingSave by mutableStateOf(true)
 }
 
 @Composable
@@ -3297,23 +3303,44 @@ private fun OutOfJetonsOverlay(
 
 @Composable
 private fun CloudLaunchOverlay(
-    game: LibraryGame, isTr: Boolean, animate: Boolean, launch: CloudLaunch, failed: Boolean, failureMessage: String?,
+    game: LibraryGame, customCover: String?, isTr: Boolean, animate: Boolean, launch: CloudLaunch, failed: Boolean, failureMessage: String?,
     onRetry: () -> Unit, onExit: () -> Unit
 ) {
     val progress by launch.progress.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
     val console = remember(game.consoleId) { ConsoleCatalog.get(game.consoleId) }
     val app = LocalContext.current.applicationContext as RetrobitApplication
-    var cover by remember(game) { mutableStateOf(game.coverUrl) }
-    LaunchedEffect(game) {
-        if (cover.isNullOrBlank()) {
-            try {
-                cover = app.container.coverRepository.coverForLibrary(game)
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // An unavailable cover must not block game launch.
-            }
+    val walletState by remember(app) { ArcadeWalletRepository.get(app) }.state.collectAsStateWithLifecycle()
+    var offerSave by remember(launch) { mutableStateOf(false) }
+    LaunchedEffect(launch, failed, progress?.stage) {
+        if (!failed && progress?.stage == CloudLoadStage.GAME) {
+            delay(240_000L)
+            offerSave = true
+        }
+    }
+    val metadata = remember(game.pendingEntry) {
+        app.container.externalDownloadImporter.decodeCloudPayload(game.pendingEntry)?.item
+    }
+    val region = metadata?.region?.trim()?.takeIf { it.isNotEmpty() } ?: game.regionBadge()
+    val covers = app.container.coverRepository
+    val scope = rememberCoroutineScope()
+    var cover by remember(game.id, customCover) { mutableStateOf(customCover ?: game.coverUrl) }
+    var recovering by remember(game.id) { mutableStateOf(false) }
+    suspend fun artwork(candidate: LibraryGame): String? = try {
+        covers.coverForLibrary(candidate)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+    LaunchedEffect(game, customCover) {
+        if (customCover == null) cover = artwork(game)
+    }
+    fun recoverCover() {
+        if (recovering || customCover != null || cover != game.coverUrl) return
+        recovering = true
+        scope.launch {
+            cover = artwork(game.copy(coverUrl = null))
         }
     }
     val accent = consoleColor(console)
@@ -3329,7 +3356,7 @@ private fun CloudLaunchOverlay(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 com.retrobit.app.ui.components.GameCover(cover, game.title, console,
-                    Modifier.width(78.dp).height(98.dp), framed = false)
+                    Modifier.width(100.dp).height(132.dp), framed = false, onUnavailable = { recoverCover() })
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(consoleGradient(accent)),
@@ -3341,6 +3368,10 @@ private fun CloudLaunchOverlay(
                     }
                     Text(game.title, style = MaterialTheme.typography.titleLarge, maxLines = 2,
                         overflow = TextOverflow.Ellipsis, color = Color.White)
+                    Text(
+                        stringResource(R.string.cloud_region, region ?: stringResource(R.string.cloud_metadata_unknown)),
+                        color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
             if (failed) {
@@ -3352,6 +3383,21 @@ private fun CloudLaunchOverlay(
                 }
             } else {
                 CloudTransferBar(progress, accent, animate)
+                if (launch.keepOnDevice) {
+                    Text(stringResource(R.string.cloud_save_permanent_progress), color = Color.White)
+                } else if (offerSave && launch.acceptingSave && progress?.stage == CloudLoadStage.GAME) {
+                    TextButton(onClick = { launch.keepOnDevice = true }) {
+                        Text(stringResource(R.string.cloud_save_to_device), color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        if (walletState.hasUnlimitedPass) {
+                            Text("∞", color = Color.White)
+                        } else {
+                            com.retrobit.app.ui.screens.ArcadeCoinIcon(16.dp)
+                            Spacer(Modifier.width(4.dp))
+                            Text(ArcadeWalletRepository.COST_CLOUD_SAVE.toString(), color = Color.White)
+                        }
+                    }
+                }
                 PlayerAction(stringResource(R.string.cancel), true, onExit, Modifier.focusRequester(focus))
             }
         }
@@ -3625,8 +3671,6 @@ private fun PlayerMenu(
     fastForwardSpeed: Int,
     onCycleSpeed: () -> Unit,
     onCycleNeoGeoBios: () -> Unit,
-    onTogglePs1Enhanced: () -> Unit,
-    ps1EnhancedEnabled: Boolean,
     ps1DigitalActive: Boolean,
     onTogglePs1Controller: () -> Unit,
     smoothSoundEnabled: Boolean,
@@ -3992,14 +4036,6 @@ private fun PlayerMenu(
                                     )
                                 }
                                 if (game.consoleId == "ps1") {
-                                    MenuRow(
-                                        Icons.Rounded.Tv,
-                                        stringResource(
-                                            if (ps1EnhancedEnabled) R.string.player_ps1_res_3d
-                                            else R.string.player_ps1_res_2d
-                                        ),
-                                        true, onTogglePs1Enhanced, compact = true
-                                    )
                                     MenuRow(
                                         Icons.Rounded.SportsEsports,
                                         "${stringResource(R.string.player_controller_type)}: ${stringResource(if (ps1DigitalActive) R.string.controller_ps1_digital else R.string.controller_ps1_dualshock)}",
@@ -4607,8 +4643,7 @@ private fun PlayerGamepadEditor(
     val l2r2Swapped = isPairSwapped(draft.mapping, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)
     val activeRateHz = (draft.turboRateHz ?: defaultTurboRateHz).coerceIn(5, 20)
 
-    PlayerModal(stringResource(R.string.player_gamepad_edit), onBack = onDismiss) {
-        ControllerDiagram(consoleId, consoleName, romName, preset, draft, deviceLayout)
+    val options: @Composable () -> Unit = {
         Text(
             stringResource(R.string.player_gamepad_instant_save_hint),
             style = MaterialTheme.typography.labelSmall,
@@ -4705,6 +4740,23 @@ private fun PlayerGamepadEditor(
             { saveToConsole() }, compact = true
         )
         MenuRow(Icons.Rounded.Close, stringResource(R.string.close), true, onDismiss, compact = true)
+    }
+    PlayerModal(stringResource(R.string.player_gamepad_edit), onBack = onDismiss, maxWidth = 760.dp) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 580.dp) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    ControllerDiagram(consoleId, consoleName, romName, preset, draft, deviceLayout,
+                        Modifier.weight(0.40f))
+                    Column(Modifier.weight(0.60f)) { options() }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ControllerDiagram(consoleId, consoleName, romName, preset, draft, deviceLayout,
+                        Modifier.widthIn(max = 220.dp))
+                    Column(Modifier.fillMaxWidth()) { options() }
+                }
+            }
+        }
     }
     LaunchedEffect(padUse) { withFrameNanos { }; runCatching { firstFocus.requestFocus() } }
     RequestFocusOnWindowFocus(firstFocus)
@@ -4949,6 +5001,10 @@ private fun MenuRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = if (compact) 34.dp else 46.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                role = Role.Button
+            }
             .onFocusChanged { focused = it.isFocused }
             .then(
                 if (focused && enabled && LocalConstrained.current) Modifier.border(2.dp, halo, shape)
