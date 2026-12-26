@@ -128,6 +128,57 @@ description: "A retro game library for Android TV and phone. Explore Retrobit an
   background: #8BF4E7;
 }
 
+.retrobit-showcase .retrobit-social {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .625rem;
+}
+
+.retrobit-showcase .retrobit-social-btn {
+  display: inline-flex;
+  min-height: 2.375rem;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  padding: .375rem .7rem;
+  border: 1px solid #3C5070;
+  border-radius: .625rem;
+  background: #101C30;
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+}
+
+.retrobit-showcase .retrobit-social-btn svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+
+.retrobit-showcase .retrobit-social-btn:hover {
+  border-color: var(--turquoise);
+  color: var(--text);
+}
+
+.retrobit-showcase .retrobit-social-btn:focus-visible {
+  outline: 2px solid var(--turquoise);
+  outline-offset: 2px;
+}
+
+.retrobit-showcase .retrobit-social-btn.retrobit-social-ig {
+  border-color: var(--fuchsia);
+  background: #FF4E9B1A;
+  color: var(--text);
+}
+
+.retrobit-showcase .retrobit-social-btn.retrobit-social-ig:hover {
+  border-color: #FF88BC;
+  background: #FF4E9B2E;
+}
+
 .retrobit-showcase .retrobit-features {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -190,6 +241,20 @@ description: "A retro game library for Android TV and phone. Explore Retrobit an
         <a class="retrobit-button" href="#english">Privacy Policy EN</a>
         <a class="retrobit-button" href="#türkçe" lang="tr">Gizlilik Politikası TR</a>
       </nav>
+      <nav class="retrobit-social" aria-label="Retrobit community links">
+        <a class="retrobit-social-btn retrobit-social-ig" href="https://www.instagram.com/retrobitapp/" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+          <span>Instagram @retrobitapp</span>
+        </a>
+        <a class="retrobit-social-btn" href="https://www.tiktok.com/@retrobitapp" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg>
+          <span>TikTok @retrobitapp</span>
+        </a>
+        <a class="retrobit-social-btn" href="https://www.youtube.com/@Harbidenyazilim" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.3 31.3 0 0 0 0 12a31.3 31.3 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.3 31.3 0 0 0 24 12a31.3 31.3 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg>
+          <span>YouTube @Harbidenyazilim</span>
+        </a>
+      </nav>
     </div>
     <img class="retrobit-banner" src="assets/retrobit-banner.jpeg" width="3404" height="1216" alt="">
   </header>
@@ -242,7 +307,7 @@ Retrobit makes network requests for game metadata and cover images. These lookup
 - Game and system names may be sent over HTTPS to Wikipedia and Wikidata to retrieve game descriptions and metadata. Wikipedia images may also be requested from Wikimedia image servers.
 - Cover image paths derived from game and system names may be requested over HTTPS from the libretro-thumbnails project hosted by GitHub.
 - Opening the web cover picker starts a Bing image search using the game title, the system label when available, and a box-art suffix. Searches submitted in that picker send the entered query to Microsoft Bing. Result previews and the selected cover are loaded over HTTPS from third-party image hosts identified by the search results, so those hosts also receive image requests and connection information; cleartext HTTP traffic to public hosts is blocked by Android's network security configuration.
-- When the user explicitly downloads a cheat pack, Retrobit requests the libretro-database index and selected cheat file over HTTPS from jsDelivr CDN (`data.jsdelivr.com`, `cdn.jsdelivr.net`, `fastly.jsdelivr.net`) and, as a fallback, GitHub (`api.github.com`, `raw.githubusercontent.com`). The selected request path can identify the game or cheat pack. ROM-name matching is performed locally.
+- When the user explicitly downloads a cheat pack, Retrobit matches filenames against a bundled or cached index. It requests the selected cheat file and periodic libretro-database index updates over HTTPS from jsDelivr CDN (`data.jsdelivr.com`, `cdn.jsdelivr.net`, `fastly.jsdelivr.net`) and, as a fallback, GitHub (`api.github.com`, `raw.githubusercontent.com`). The selected request path can identify the game or cheat pack. ROM-name matching is performed locally.
 - If the user adds a custom catalog feed or opens an external `.rbpack` / `retrobit://import` / `retrobit://catalog` link, Retrobit connects directly to the user-specified HTTPS address (or a user-enabled local network address) to fetch the catalog, cover previews, or selected files. Retrobit does not operate or host custom catalog servers; the privacy practices of the server chosen by the user apply.
 - Optional Supporter Pack purchases are processed by Google Play Billing. On app startup, Retrobit automatically queries the `supporter_pack` product and existing Google Play purchases to determine price and restore entitlement; this does not start a payment. Google receives purchase information such as the product identifier, purchase token and order information, and processes payment information under its own terms and privacy policy. Retrobit uses the purchase response for local entitlement and acknowledgement; it stores the local entitlement state and purchase source, not payment card or bank details. Formatted price text is kept only in memory for display.
 - On Google Play builds, after several completed play sessions, Retrobit may invoke the official Google Play In-App Review sheet so the user can optionally rate the app on Google Play. Review eligibility counters are stored strictly on-device; any rating or review is handled directly by Google Play under Google's privacy policy.
@@ -301,7 +366,7 @@ Retrobit, oyun üst verileri ve kapak görselleri için ağ istekleri yapar. Bu 
 - Oyun açıklamalarını ve üst verilerini almak için oyun ve sistem adları HTTPS üzerinden Wikipedia ve Wikidata'ya gönderilebilir. Wikipedia görselleri Wikimedia görsel sunucularından da istenebilir.
 - Oyun ve sistem adlarından türetilen kapak görseli yolları, HTTPS üzerinden GitHub'da barındırılan libretro-thumbnails projesinden istenebilir.
 - Web kapak seçicisini açmak, oyun adı, varsa sistem etiketi ve `box art` ifadesiyle bir Bing görsel araması başlatır. Bu seçicide yapılan aramalar, girilen sorguyu Microsoft Bing'e gönderir. Sonuç önizlemeleri ve seçilen kapak, arama sonuçlarının işaret ettiği üçüncü taraf görsel sunucularından HTTPS üzerinden yüklenir; bu sunucular da görsel isteğini ve bağlantı bilgilerini alır. Genel internet adreslerine şifresiz HTTP bağlantıları Android ağ güvenliği yapılandırmasıyla engellenir.
-- Kullanıcı açıkça bir hile paketi indirdiğinde Retrobit, libretro-database dizinini ve seçilen hile dosyasını HTTPS üzerinden önce jsDelivr CDN (`data.jsdelivr.com`, `cdn.jsdelivr.net`, `fastly.jsdelivr.net`), yedek olarak da GitHub (`api.github.com`, `raw.githubusercontent.com`) üzerinden ister. Seçilen istek yolu oyunu veya hile paketini belirleyebilir. ROM adıyla eşleştirme yerel olarak yapılır.
+- Kullanıcı açıkça bir hile paketi indirdiğinde Retrobit, dosya adlarını uygulamadaki veya önbellekteki dizinle eşleştirir. Seçilen hile dosyasını ve dönemsel libretro-database dizin güncellemelerini HTTPS üzerinden önce jsDelivr CDN (`data.jsdelivr.com`, `cdn.jsdelivr.net`, `fastly.jsdelivr.net`), yedek olarak da GitHub (`api.github.com`, `raw.githubusercontent.com`) üzerinden ister. Seçilen istek yolu oyunu veya hile paketini belirleyebilir. ROM adıyla eşleştirme yerel olarak yapılır.
 - Kullanıcı özel bir katalog kaynağı eklerse veya harici bir `.rbpack` / `retrobit://import` / `retrobit://catalog` bağlantısı açarsa Retrobit, kataloğu, kapak önizlemelerini veya seçilen dosyaları almak için doğrudan kullanıcının belirttiği HTTPS adresine (veya kullanıcı izin verdiyse yerel ağ adresine) bağlanır. Retrobit özel katalog sunucusu işletmez veya barındırmaz; kullanıcının seçtiği sunucunun kendi gizlilik uygulamaları geçerlidir.
 - İsteğe bağlı Destekçi Paketi satın alımları Google Play Billing tarafından işlenir. Uygulama başlangıcında Retrobit, fiyatı ve mevcut hakkı belirlemek için `supporter_pack` ürününü ve Google Play satın alımlarını otomatik sorgular; bu sorgu ödeme başlatmaz. Google, ürün kimliği, satın alma belirteci ve sipariş bilgisi gibi satın alma verilerini alır; ödeme bilgilerini kendi koşulları ve gizlilik politikası kapsamında işler. Retrobit satın alma yanıtını yerel hak ve onay işlemi için kullanır; ödeme kartı veya banka bilgileri yerine yerel hak durumunu ve satın alma kaynağını saklar. Biçimlendirilmiş fiyat metni yalnızca ekranda göstermek için bellekte tutulur.
 - Google Play sürümlerinde, birkaç tamamlanmış oyun oturumunun ardından Retrobit, kullanıcının uygulamayı isteğe bağlı olarak Google Play'de puanlayabilmesi için resmî Google Play Uygulama İçi Değerlendirme (In-App Review) ekranını açabilir. Uygunluk sayaçları yalnızca cihazda tutulur; puan ve yorumlar doğrudan Google Play tarafından kendi gizlilik politikası kapsamında işlenir.
