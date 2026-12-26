@@ -1,0 +1,335 @@
+{
+    "schema":  "retrobit-open-catalog/v1",
+    "name":  "Retrobit Open-Source Starter Pack",
+    "version":  "1.0.0",
+    "generated":  "2026-12-27",
+    "total":  14,
+    "offset":  0,
+    "limit":  50,
+    "consoles":  [
+                     "nes",
+                     "snes",
+                     "gb",
+                     "gba",
+                     "genesis"
+                 ],
+    "packs":  [
+
+              ],
+    "bios":  [
+
+             ],
+    "items":  [
+                  {
+                      "id":  "nova-the-squirrel",
+                      "console":  "nes",
+                      "platform":  "NES",
+                      "title":  "Nova the Squirrel",
+                      "developer":  "NovaSquirrel",
+                      "genre":  "Platform",
+                      "description":  "Colorful open-source 8-bit NES platformer with custom power-ups and worlds.",
+                      "license":  "GPL-3.0+",
+                      "source_url":  "https://github.com/NovaSquirrel/NovaTheSquirrel",
+                      "filename":  "nova.nes",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/nes/nova.nes",
+                      "size":  262160,
+                      "sha256":  "e4780e90b9d1587489bfb797d2ca395be21371ea9262fa9f87f99324ec6960ab",
+                      "verified":  true,
+                      "featured_rank":  1,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "8bit-table-tennis",
+                      "console":  "nes",
+                      "platform":  "NES",
+                      "title":  "8-Bit Table Tennis",
+                      "developer":  "mike42",
+                      "genre":  "Sports",
+                      "description":  "Fast 2-player retro table tennis homebrew game for the NES.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/mike42/8bit-table-tennis",
+                      "filename":  "table-tennis.nes",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/nes/table-tennis.nes",
+                      "size":  40976,
+                      "sha256":  "05122457672f95fcf2ee518c3f37e506617725c2d031100b1b1c8b7785068ea3",
+                      "verified":  true,
+                      "featured_rank":  2,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "codemaster-nes",
+                      "console":  "nes",
+                      "platform":  "NES",
+                      "title":  "CodeMaster",
+                      "developer":  "Daniel Vukelich",
+                      "genre":  "Puzzle",
+                      "description":  "Classic code-breaking logic puzzle written in 6502 assembly for NES.",
+                      "license":  "GPL-3.0",
+                      "source_url":  "https://github.com/DanielVukelich/Codemaster-NES-homebrew",
+                      "filename":  "codemaster.nes",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/nes/codemaster.nes",
+                      "size":  24592,
+                      "sha256":  "ca5c79562c8b87eea91c4c79d668fceb812ab8c7f1c1f1e79ac890341977a03d",
+                      "verified":  true,
+                      "featured_rank":  3,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "castle-platformer",
+                      "console":  "snes",
+                      "platform":  "SNES",
+                      "title":  "Castle Platformer",
+                      "developer":  "undisbeliever",
+                      "genre":  "Platform",
+                      "description":  "Crisp 16-bit SNES castle platformer homebrew written from scratch.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/undisbeliever/castle_platformer",
+                      "filename":  "castle-platformer.sfc",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/snes/castle-platformer.sfc",
+                      "size":  131072,
+                      "sha256":  "8b325cbc3b5eee257b906f11b0a0bced2925c503293e9f242ca0492f23804df8",
+                      "verified":  true,
+                      "featured_rank":  4,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "horizontal-shooter",
+                      "console":  "snes",
+                      "platform":  "SNES",
+                      "title":  "Horizontal Shooter",
+                      "developer":  "undisbeliever",
+                      "genre":  "Shoot \u0027em up",
+                      "description":  "Side-scrolling space shooter showcase built for SNES hardware.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/undisbeliever/horizontal-shooter",
+                      "filename":  "horizontal-shooter.sfc",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/snes/horizontal-shooter.sfc",
+                      "size":  131072,
+                      "sha256":  "7b61cfed57c716f1829319aa28e483ebb540f31123bd1b934ae6c3780a9a84aa",
+                      "verified":  true,
+                      "featured_rank":  5,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ],
+                      "snap":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/media/horizontal-shooter.png"
+                  },
+                  {
+                      "id":  "pipes-snes",
+                      "console":  "snes",
+                      "platform":  "SNES",
+                      "title":  "Pipes",
+                      "developer":  "undisbeliever",
+                      "genre":  "Puzzle",
+                      "description":  "Relaxing pipe-connecting puzzle game for Super Nintendo.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/undisbeliever/pipes",
+                      "filename":  "pipes.sfc",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/snes/pipes.sfc",
+                      "size":  131072,
+                      "sha256":  "2675243671ceec5ac9688e2d78c6c0948d341840d5bee8f576f97d5ced043dca",
+                      "verified":  true,
+                      "featured_rank":  6,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "elevator-madness-dx",
+                      "console":  "snes",
+                      "platform":  "SNES",
+                      "title":  "Elevator Madness DX",
+                      "developer":  "undisbeliever",
+                      "genre":  "Action",
+                      "description":  "Fast-paced arcade elevator action game for SNES.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/undisbeliever/elevator-madness-dx",
+                      "filename":  "elevator-madness-dx.sfc",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/snes/elevator-madness-dx.sfc",
+                      "size":  131072,
+                      "sha256":  "fef374b41df826b30ae5bfd6d73aa4611efbf49e360b86d121ddd307b9bd7b6e",
+                      "verified":  true,
+                      "featured_rank":  7,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "ucity",
+                      "console":  "gb",
+                      "platform":  "GBC",
+                      "title":  "uCity",
+                      "developer":  "AntonioND",
+                      "genre":  "Simulation",
+                      "description":  "Open-source city builder for Game Boy Color with deep simulation.",
+                      "license":  "GPL-3.0",
+                      "source_url":  "https://github.com/AntonioND/ucity",
+                      "filename":  "ucity.gbc",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/gb/ucity.gbc",
+                      "size":  131072,
+                      "sha256":  "9422ee2ca7b7ea1d46b58b2a429fff3f354dfd3e732dee1e7ae6220f148ce6e0",
+                      "verified":  true,
+                      "featured_rank":  8,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ],
+                      "snap":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/media/ucity.png"
+                  },
+                  {
+                      "id":  "geometrix",
+                      "console":  "gb",
+                      "platform":  "GBC",
+                      "title":  "Geometrix",
+                      "developer":  "AntonioND",
+                      "genre":  "Puzzle",
+                      "description":  "Clean match-3 geometric puzzle game for Game Boy and Game Boy Color.",
+                      "license":  "GPL-3.0",
+                      "source_url":  "https://github.com/AntonioND/geometrix",
+                      "filename":  "geometrix.gbc",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/gb/geometrix.gbc",
+                      "size":  32768,
+                      "sha256":  "56efdf82118e5faf22511c18dd1fc2ab8bc0c5e44cd634b8e06050ff08124586",
+                      "verified":  true,
+                      "featured_rank":  9,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ],
+                      "snap":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/media/geometrix.png"
+                  },
+                  {
+                      "id":  "solar-guard",
+                      "console":  "gba",
+                      "platform":  "GBA",
+                      "title":  "Solar Guard",
+                      "developer":  "Deft-Spade",
+                      "genre":  "Shoot \u0027em up",
+                      "description":  "Arcade space shooter crafted for GBA Jam 2021 with custom audio and art.",
+                      "license":  "GPL-3.0",
+                      "source_url":  "https://github.com/Deft-Spade/Solar-Guard",
+                      "filename":  "solar-guard.gba",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/gba/solar-guard.gba",
+                      "size":  4272776,
+                      "sha256":  "cfd07990e0fa05611fb36b3230d68cea4b65ae11482e822b5b6f97a32a8b88b0",
+                      "verified":  true,
+                      "featured_rank":  10,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "blind-jump",
+                      "console":  "gba",
+                      "platform":  "GBA",
+                      "title":  "Blind Jump",
+                      "developer":  "Evan Bowman",
+                      "genre":  "Action RPG",
+                      "description":  "Atmospheric roguelite sci-fi adventure built natively for Game Boy Advance.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/evanbowman/blind-jump-portable",
+                      "filename":  "blind-jump.gba",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/gba/blind-jump.gba",
+                      "size":  16565008,
+                      "sha256":  "597d11e93567f14f97ba4bc44bf41691b5e0fbac8dd169e6b559bb9086a1739d",
+                      "verified":  true,
+                      "featured_rank":  11,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "tank-battle-md",
+                      "console":  "genesis",
+                      "platform":  "MegaDrive",
+                      "title":  "Tank Battle",
+                      "developer":  "Luis Montes",
+                      "genre":  "Action",
+                      "description":  "Top-down retro tank combat arena built with SGDK for Mega Drive / Genesis.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/monteslu/retro-homebrew-games",
+                      "filename":  "tank-battle.bin",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/genesis/tank-battle.bin",
+                      "size":  131072,
+                      "sha256":  "0cdb580a87c88e6f81248253f8a2a549d41ded5632344c656b8b5ff8e06caff6",
+                      "verified":  true,
+                      "featured_rank":  12,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "space-shooter-md",
+                      "console":  "genesis",
+                      "platform":  "MegaDrive",
+                      "title":  "Space Shooter",
+                      "developer":  "Luis Montes",
+                      "genre":  "Shoot \u0027em up",
+                      "description":  "Vertical arcade space shooter built with SGDK for Mega Drive / Genesis.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/monteslu/retro-homebrew-games",
+                      "filename":  "space-shooter.bin",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/genesis/space-shooter.bin",
+                      "size":  131072,
+                      "sha256":  "de2fafcbcb669260ed383e1e8ee48493d5df4ee03b57b01b44cb790fd7339515",
+                      "verified":  true,
+                      "featured_rank":  13,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  },
+                  {
+                      "id":  "snake-arena-md",
+                      "console":  "genesis",
+                      "platform":  "MegaDrive",
+                      "title":  "Snake Arena",
+                      "developer":  "Luis Montes",
+                      "genre":  "Arcade",
+                      "description":  "Classic competitive snake arena built with SGDK for Mega Drive / Genesis.",
+                      "license":  "MIT",
+                      "source_url":  "https://github.com/monteslu/retro-homebrew-games",
+                      "filename":  "snake-arena.bin",
+                      "url":  "https://harbidenyazilim.github.io/Retrobit/starter-pack/genesis/snake-arena.bin",
+                      "size":  131072,
+                      "sha256":  "3169306a1396a0cf6c1f4d08f4ed55caa0e5e70627a6e0be689df027b31a5738",
+                      "verified":  true,
+                      "featured_rank":  14,
+                      "tags":  [
+                                   "homebrew",
+                                   "starter-pack",
+                                   "free"
+                               ]
+                  }
+              ]
+}
