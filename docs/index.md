@@ -1,6 +1,6 @@
 ---
 title: "Retrobit — Every Era. One Universe."
-description: "A retro game library for Android TV and phone. Explore Retrobit and read its English and Turkish privacy policy."
+description: "Retro emulator for NES, SNES, PS1, PSP, N64, GBA & Sega on Android TV, Fire TV & phone. Download on Google Play or GitHub Releases, and read the EN/TR privacy policy."
 ---
 
 <style>
@@ -235,13 +235,19 @@ description: "A retro game library for Android TV and phone. Explore Retrobit an
         <span>Retrobit</span>
       </div>
       <h1 id="retrobit-slogan" class="retrobit-slogan">Every Era. <span>One Universe.</span></h1>
-      <p class="retrobit-intro">Turn your own game backups into a retro library with automatic cover art, ready to play on Android TV or your phone.</p>
+      <p class="retrobit-intro">Nine classic consoles in one clean library with automatic cover art, Android TV D-pad navigation, and 4-player PhonePad wireless controllers. Free forever, zero ads.</p>
       <nav class="retrobit-actions" aria-label="Get Retrobit and read the privacy policy">
         <a class="retrobit-button retrobit-primary" href="https://play.google.com/store/apps/details?id=com.retrobit.app">Get it on Google Play <span aria-hidden="true">↗</span></a>
+        <a class="retrobit-button" href="https://github.com/harbidenyazilim/Retrobit/releases">Fire TV &amp; APK Releases <span aria-hidden="true">↗</span></a>
+        <a class="retrobit-button" href="https://github.com/harbidenyazilim/Retrobit#faq--troubleshooting">FAQ &amp; Support <span aria-hidden="true">↗</span></a>
         <a class="retrobit-button" href="#english">Privacy Policy EN</a>
         <a class="retrobit-button" href="#türkçe" lang="tr">Gizlilik Politikası TR</a>
       </nav>
       <nav class="retrobit-social" aria-label="Retrobit community links">
+        <a class="retrobit-social-btn" href="https://github.com/harbidenyazilim/Retrobit" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+          <span>GitHub</span>
+        </a>
         <a class="retrobit-social-btn retrobit-social-ig" href="https://www.instagram.com/retrobitapp/" target="_blank" rel="noopener noreferrer">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
           <span>Instagram @retrobitapp</span>
@@ -261,27 +267,27 @@ description: "A retro game library for Android TV and phone. Explore Retrobit an
   <section class="retrobit-features" aria-label="Retrobit features">
     <article class="retrobit-card">
       <h2>9 Built-in Consoles</h2>
-      <p>Play across nine console families in one library. Import ZIP or 7z archives in one step.</p>
+      <p>NES, SNES, N64, GB/GBC, GBA, SEGA, PS1, PSP &amp; Neo Geo with 10 bundled cores. Import ZIP, 7z, folders, or custom JSON feeds.</p>
     </article>
     <article class="retrobit-card">
-      <h2>Android TV &amp; Phonepad</h2>
-      <p>Navigate with your TV remote’s D-pad, or turn your phone into a wireless gamepad with Wi-Fi QR pairing or Bluetooth.</p>
+      <h2>Android TV &amp; 4-Player PhonePad</h2>
+      <p>Navigate with your TV remote’s D-pad, or turn up to 4 phones into wireless gamepads via Wi-Fi QR pairing or Bluetooth.</p>
     </article>
     <article class="retrobit-card">
-      <h2>4-Player Co-op</h2>
-      <p>Play together on the couch with up to four players in supported games.</p>
+      <h2>Shaders, Cheats &amp; Fast-Forward</h2>
+      <p>CRT/LCD shaders, built-in cheat codes, up to 8× fast-forward, auto-recovery save states, Touch Studio, and ZIP save backups.</p>
     </article>
     <article class="retrobit-card">
       <h2>Zero Ads &amp; Zero Tracking</h2>
-      <p>Play for free with zero ads, zero tracking SDKs, and zero Retrobit accounts.</p>
+      <p>Free forever with zero ads, zero tracking SDKs, and no Retrobit account. Bring your own game backups.</p>
     </article>
     <article class="retrobit-card">
-      <h2>8 Languages</h2>
-      <p>English, Turkish, Spanish, Brazilian Portuguese, German, French, Japanese, and Italian.</p>
+      <h2>Fire TV &amp; Android 8.0+</h2>
+      <p>Available on Google Play for Android TV &amp; mobile, plus matching Universal APK releases on GitHub for Fire OS 7 &amp; 8 devices.</p>
     </article>
     <article class="retrobit-card">
-      <h2>One-Time Supporter Pack</h2>
-      <p>Unlock retro worlds, themes, shaders, and extras for life. Try 12-second live previews before you buy.</p>
+      <h2>Optional Arcade Shop</h2>
+      <p>Lifetime Supporter Pack (themes, shaders, worlds, 12s live previews), Unlimited Cloud Pass, and token packs with daily free refills.</p>
     </article>
   </section>
 </div>
