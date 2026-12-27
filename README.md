@@ -54,7 +54,7 @@ For **Amazon Fire TV** and Android devices without Google Play, official store-c
 - **9 Built-in Classic Consoles (10 Bundled Libretro Cores):** NES, SNES, Nintendo 64 (N64), Game Boy / Game Boy Color (GB/GBC), Game Boy Advance (GBA), SEGA (Genesis / Mega Drive, Master System, Game Gear, SG-1000), PlayStation 1 (PS1), PSP, and Neo Geo (AES / MVS) — ready to play out of the box with no external emulator setup required.
 - **Built for Android TV & 4-Player Couch Co-op:** Full D-pad remote navigation from the first launch. **PhonePad** turns up to 4 phones into wireless gamepads via local Wi-Fi QR pairing or Bluetooth HID.
 - **One-Step Import & Automatic Box Art:** Import a ZIP, 7z archive, or folder (on phone/tablet), or connect your own custom JSON library feed. Retrobit sorts games by console and fetches cover art and metadata automatically.
-- **Modern Player Features:** Fast-forward (up to 8×, touch & L1+R1), CRT/LCD shaders, built-in cheat codes, auto-recovery save states, Touch Studio custom layouts, and ZIP save backups.
+- **Modern Player Features:** Fast-forward (touch & L1+R1), CRT/LCD shaders, built-in cheat codes, auto-recovery save states, Touch Studio custom layouts, and ZIP save backups.
 - **Free Forever, Optional Extras:** Zero ads, zero tracking SDKs, no developer account required. Optional visual upgrades and cloud conveniences are available in the Arcade Shop (Lifetime Supporter Pack with 12-second live previews, Unlimited Cloud Pass, and token packs with free daily refills).
 - **Bring Your Own Backups:** Retrobit includes **no commercial ROMs or BIOS files**.
 

@@ -275,7 +275,7 @@ description: "Retro emulator for NES, SNES, PS1, PSP, N64, GBA & Sega on Android
     </article>
     <article class="retrobit-card">
       <h2>Shaders, Cheats &amp; Fast-Forward</h2>
-      <p>CRT/LCD shaders, built-in cheat codes, up to 8× fast-forward, auto-recovery save states, Touch Studio, and ZIP save backups.</p>
+      <p>CRT/LCD shaders, built-in cheat codes, fast-forward, auto-recovery save states, Touch Studio, and ZIP save backups.</p>
     </article>
     <article class="retrobit-card">
       <h2>Zero Ads &amp; Zero Tracking</h2>
