@@ -10,6 +10,9 @@
     <a href="https://github.com/harbidenyazilim/Retrobit/releases">
       <img src="https://img.shields.io/badge/GitHub%20Releases-v1.25.9%20APK-8B78FF?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Releases" />
     </a>
+    <a href="#fire-tv-installation-guide">
+      <img src="https://img.shields.io/badge/Downloader%20Code-8270554-FF9900?style=for-the-badge&logo=amazon&logoColor=08111F" alt="Downloader Code 8270554" />
+    </a>
     <a href="https://harbidenyazilim.github.io/Retrobit/">
       <img src="https://img.shields.io/badge/Website%20%26%20Privacy-Retrobit-FF4E9B?style=for-the-badge&logo=githubpages&logoColor=white" alt="Website & Privacy Policy" />
     </a>
@@ -73,13 +76,14 @@ Retrobit requires **Android 8.0 or higher (API 26+)**. Check your Fire TV compat
 1. On your Fire TV, go to **Settings → My Fire TV → About**, select your device name **7 times** to unlock **Developer Options**.
 2. Install the **Downloader** app (by AFTVnews) from the Amazon Appstore.
 3. Go to **Settings → My Fire TV → Developer Options → Install unknown apps** and enable **Downloader**.
-4. Open **Downloader** and navigate to:
+4. Open **Downloader** and enter the official Downloader code:
    ```text
-   https://github.com/harbidenyazilim/Retrobit/releases
+   8270554
    ```
-5. Download the latest **Universal `.apk`** asset (e.g. `retrobit-1.25.9-universal.apk`) and confirm **Install**.
+   *(Direct short link: `http://aftv.news/8270554` — always downloads the latest official `retrobit-universal.apk` from GitHub Releases.)*
+5. When the download finishes, confirm **Install**.
 
-> **Important:** Always download the **Universal APK** from the official [GitHub Releases](https://github.com/harbidenyazilim/Retrobit/releases) page. Installing a partial/split APK from third-party mirrors will cause crashes or installation errors on Fire TV.
+> **Important:** Always install the official **Universal APK** (`retrobit-universal.apk`) via Downloader code **`8270554`** or [GitHub Releases](https://github.com/harbidenyazilim/Retrobit/releases). Installing a partial/split APK from third-party mirrors will cause crashes or installation errors on Fire TV.
 
 ---
 

@@ -283,7 +283,7 @@ description: "Retro emulator for NES, SNES, PS1, PSP, N64, GBA & Sega on Android
     </article>
     <article class="retrobit-card">
       <h2>Fire TV &amp; Android 8.0+</h2>
-      <p>Available on Google Play for Android TV &amp; mobile, plus matching Universal APK releases on GitHub for Fire OS 7 &amp; 8 devices.</p>
+      <p>Available on Google Play for Android TV &amp; mobile, plus matching Universal APK releases on GitHub (Fire TV Downloader code: <strong>8270554</strong>).</p>
     </article>
     <article class="retrobit-card">
       <h2>Optional Arcade Shop</h2>
